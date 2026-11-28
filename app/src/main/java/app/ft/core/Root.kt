@@ -7,13 +7,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Optional root (`su`) shell runner for non-Play builds.
+ *
+ * Probes for a working `su` binary, caches its path and grant [State], and provides
+ * bounded helpers for system permissions, radios, Wi-Fi SoftAp, and Android Auto server control.
+ */
 object Root {
     enum class State { UNKNOWN, NONE, DENIED, GRANTED }
 
+    /** Result of a shell command execution. */
     data class Out(val code: Int, val stdout: String, val stderr: String) {
         val ok: Boolean get() = code == 0
     }
 
+    /** Parsed SoftAp hotspot configuration read from Android's Wi-Fi config store. */
     data class SoftAp(val ssid: String, val passphrase: String, val open: Boolean, val band: Int)
 
     private val candidates = listOf("su", "/system/bin/su", "/debug_ramdisk/su", "/sbin/su", "/system/xbin/su")
@@ -27,6 +35,7 @@ object Root {
 
     val granted: Boolean get() = _state.value == State.GRANTED
 
+    /** Probes `su` availability and `uid=0` access, updating [stateFlow]. Always [State.NONE] on Play builds. */
     fun refresh(): State {
         if (app.ft.BuildConfig.PLAY) {
             _state.value = State.NONE
@@ -39,16 +48,30 @@ object Root {
             else -> State.DENIED
         }
         checkedAt = android.os.SystemClock.elapsedRealtime()
-        if (next != _state.value) DiagLog.i("Root", "root check: $next")
+        if (next != _state.value) {
+            val desc = when (next) {
+                State.GRANTED -> "granted"
+                State.DENIED -> "denied"
+                State.NONE -> "unavailable (no su binary or Play build)"
+                State.UNKNOWN -> "unknown"
+            }
+            DiagLog.i("Root", "Root access status changed to $desc | state=$next")
+        }
         _state.value = next
         return next
     }
 
+    /** Returns whether root is granted, re-probing if unknown or older than [maxAgeMs]. */
     fun ensure(maxAgeMs: Long = 10_000): Boolean {
         if (state == State.UNKNOWN || android.os.SystemClock.elapsedRealtime() - checkedAt > maxAgeMs) refresh()
         return granted
     }
 
+    /**
+     * Executes [commands] sequentially in a fresh `su` shell with a 15-second timeout.
+     *
+     * Returns `null` on Play builds, missing binary, interruption, or execution failure.
+     */
     fun run(vararg commands: String): Out? {
         // The Play build never asks for root.
         if (app.ft.BuildConfig.PLAY) return null
@@ -59,7 +82,8 @@ object Root {
             Thread.currentThread().interrupt()
             null
         } catch (t: Exception) {
-            DiagLog.d("Root", "su run failed: ${t.message}")
+            DiagLog.d("Root", "Root shell execution failed; clearing cached su path | error=${t.message ?: t.javaClass.simpleName}")
+            // Clear cached path so the next probe can rediscover su if it moved or disappeared.
             if (binary == su) binary = null
             null
         }
@@ -81,7 +105,7 @@ object Root {
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
-            DiagLog.d("Root", "AA root command failed (${e.javaClass.simpleName})")
+            DiagLog.d("Root", "Android Auto root command failed | error=${e.javaClass.simpleName}")
             false
         }
     }
@@ -100,6 +124,7 @@ object Root {
 
     fun whitelistBattery(pkg: String) = ok("dumpsys deviceidle whitelist +$pkg")
 
+    /** Appends [component] to `enabled_accessibility_services` (if absent) and enables accessibility. */
     fun enableAccessibility(pkg: String, component: String): Boolean {
         val current = run("settings get secure enabled_accessibility_services")?.stdout?.trim().orEmpty()
         if (current.contains(component)) return ok("settings put secure accessibility_enabled 1")
@@ -108,19 +133,23 @@ object Root {
             ok("settings put secure accessibility_enabled 1")
     }
 
+    /** Reads and parses the device's saved SoftAp configuration via root. */
     fun readSoftAp(): SoftAp? {
         val xml = run("cat $SOFTAP_STORE")?.takeIf { it.ok }?.stdout ?: return null
         return parseSoftAp(xml)
     }
 
+    /** Extracts SSID, passphrase, security mode, and band (5 GHz vs 2.4 GHz) from SoftAp XML. */
     internal fun parseSoftAp(xml: String): SoftAp? {
         val ssid = tag(xml, "SSID") ?: tag(xml, "WifiSsid") ?: return null
         val passphrase = tag(xml, "Passphrase") ?: tag(xml, "PreSharedKey").orEmpty()
         val security = intAttr(xml, "SecurityType") ?: if (passphrase.isBlank()) 0 else 1
         val band = intAttr(xml, "ApBand") ?: intAttr(xml, "Band") ?: 0
+        // Android stores 5 GHz as ApBand/Band == 1; cmd wifi start-softap expects band 5 or 2.
         return SoftAp(ssid, passphrase, open = security == 0, band = if (band == 1) 5 else 2)
     }
 
+    /** Starts the phone Wi-Fi hotspot with [ap] parameters using `cmd wifi start-softap`. */
     fun startHotspot(ap: SoftAp): Boolean {
         if (ap.ssid.isBlank()) return false
         val auth = if (ap.open) "open" else "wpa2"
@@ -178,6 +207,10 @@ object Root {
 
     private fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
+    /**
+     * Runs [process] to completion within [timeoutMs], feeding [commands] to stdin and draining
+     * stdout/stderr concurrently on daemon threads to avoid pipe buffer deadlocks.
+     */
     internal fun collect(process: Process, timeoutMs: Long, commands: List<String>? = null): Out {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         fun remaining() = (deadline - System.nanoTime()).coerceAtLeast(0)

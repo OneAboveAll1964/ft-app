@@ -49,6 +49,12 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
+/**
+ * Backup and restore settings screen. Supports:
+ * - Exporting/importing single-profile or all-car JSON backups via Storage Access Framework.
+ * - Scheduling automatic backups and choosing a persistent SAF backup directory.
+ * - Sharing or importing CarLook style configurations via QR code or text link.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BackupSettings() {
@@ -81,6 +87,7 @@ fun BackupSettings() {
         }
     }
 
+    // Re-apply runtime singletons after restoring settings so UI, theme, and car styles update immediately.
     fun reloadEverything() {
         Lang.init(prefs)
         Lang.set(Language.of(prefs.language))
@@ -111,6 +118,7 @@ fun BackupSettings() {
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        // Refuse restore while a car session is active or if the active profile changed in the meantime.
         if (CarConnection.isBusy || prefs.profileId != FTApp.instance.prefs.profileId) {
             Toast.makeText(context, R.string.cars_backup_idle, Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
@@ -123,7 +131,11 @@ fun BackupSettings() {
             reloadEverything()
             refreshAutoBackup()
         }
-        DiagLog.i("Backup", "restored $count settings from a file")
+        if (count > 0) {
+            DiagLog.i("Backup", "Restored settings from backup file | restoredCount=$count")
+        } else {
+            DiagLog.w("Backup", "Could not restore settings from backup file (unreadable or invalid format) | readable=${text != null} restoredCount=0")
+        }
         Toast.makeText(
             context,
             if (count > 0) context.getString(R.string.backup_restored, count) else context.getString(R.string.backup_failed),
@@ -317,6 +329,7 @@ fun BackupSettings() {
     }
 }
 
+/** Encodes [text] into a 512x512 monochrome QR code bitmap, or returns null on failure. */
 private fun qr(text: String): Bitmap? = runCatching {
     val size = 512
     val hints = mapOf(

@@ -4,6 +4,14 @@ import app.ft.core.NavigationInfo
 import app.ft.core.ProtoWriter
 import java.util.concurrent.CountDownLatch
 
+/**
+ * Coordinates turn-by-turn navigation HUD updates (`CMD_NAVI_NEXT_TURN_INFO`) and
+ * `MODULE_NAVI` ownership on the CarLife link.
+ *
+ * State transitions are mutated under [lock] and queued into a single-consumer [pending]
+ * queue drained via [dispatch], guaranteeing ordered side effects without holding [lock]
+ * during I/O.
+ */
 class NavigationRelay(
     private val send: (action: Int, info: NavigationInfo, totalDistance: Int) -> Unit,
     private val module: (Boolean) -> Unit,
@@ -22,17 +30,27 @@ class NavigationRelay(
     private var shown: NavigationInfo? = null
     private var total = 0
     private var lastUpdateAt = 0L
+    /** Whether `MODULE_NAVI` is currently claimed on the head unit. */
     @Volatile var active = false
         private set
 
+    /** Publishes updated navigation state from Android Auto / the navigation source. */
     fun update(info: NavigationInfo) = change {
         lastUpdateAt = clock()
         latest = info
         publish()
     }
+    /** Sets whether the head unit has subscribed to navigation turn updates. */
     fun subscribe(on: Boolean) = change { subscribed = on; publish() }
+    /** Enables or disables relaying turn-by-turn updates to the head unit. */
     fun enable(on: Boolean) = change { enabled = on; publish() }
+    /** Claims or releases `MODULE_NAVI` for TTS/voice guidance independently of turn cards. */
     fun voice(on: Boolean) = change { voice = on; updateModule() }
+
+    /**
+     * Updates voice guidance state and blocks until the corresponding `MODULE_NAVI`
+     * change has been drained, or until [reset] unblocks waiters.
+     */
     fun voiceAndWait(on: Boolean, current: () -> Boolean = { true }) {
         val done = CountDownLatch(1)
         try {
@@ -57,12 +75,17 @@ class NavigationRelay(
         }
     }
 
+    /**
+     * Dismisses the currently displayed maneuver if no fresh navigation update has arrived
+     * within [ZERO_DISTANCE_STALE_MS] (when <= 10m from the turn) or [GENERAL_STALE_MS].
+     */
     fun checkStale(now: Long = clock()) = change {
         if (shown == null) return@change
         val isZeroDistance = (latest.distanceMeters ?: Int.MAX_VALUE) <= 10
         val zeroTimeout = isZeroDistance && (now - lastUpdateAt >= ZERO_DISTANCE_STALE_MS)
         val generalTimeout = (now - lastUpdateAt >= GENERAL_STALE_MS)
         if (zeroTimeout || generalTimeout) {
+            // Action 3 with maneuver 39 clears the maneuver banner on the head unit.
             pending.addLast { send(3, NavigationInfo(maneuver = 39), 0) }
             shown = null
             total = 0
@@ -70,6 +93,7 @@ class NavigationRelay(
         }
     }
 
+    /** Clears queued effects, unblocks any [voiceAndWait] callers, and resets session state. */
     fun reset() = synchronized(lock) {
         pending.clear()
         voiceWaiters.forEach { it.countDown() }
@@ -79,6 +103,7 @@ class NavigationRelay(
         lastUpdateAt = 0L
     }
 
+    /** Applies [block] under [lock] and schedules [drain] if new effects were queued and no drainer is running. */
     private fun change(block: () -> Unit) {
         val start = synchronized(lock) {
             block()
@@ -92,6 +117,7 @@ class NavigationRelay(
         }
     }
 
+    /** Drains queued side effects sequentially outside [lock] until [pending] is empty. */
     private fun drain() {
         while (true) {
             val effect = synchronized(lock) {
@@ -104,11 +130,13 @@ class NavigationRelay(
         }
     }
 
+    /** Reconciles [active] module state against current voice and navigation demand. */
     private fun updateModule() {
         val wanted = voice || (enabled && subscribed && latest.active)
         if (wanted != active) { active = wanted; pending.addLast { module(wanted) } }
     }
 
+    /** Computes and queues HUD start (1), update (2), or stop (3) packets based on state deltas. */
     private fun publish() {
         if (enabled && subscribed && latest.active) updateModule()
         val previous = shown
@@ -117,6 +145,7 @@ class NavigationRelay(
             shown = null
             total = 0
         } else if (latest.distanceMeters != null && latest != previous) {
+            // Reset the total leg distance whenever the upcoming maneuver, road, or exit changes.
             val changed = previous == null || previous.maneuver != latest.maneuver ||
                 previous.road != latest.road || previous.exit != latest.exit
             if (changed) total = latest.distanceMeters ?: 0
@@ -130,9 +159,12 @@ class NavigationRelay(
     }
 
     companion object {
+        /** Timeout before clearing an imminent turn (<= 10m remaining) if updates stop arriving. */
         const val ZERO_DISTANCE_STALE_MS = 5_000L
+        /** General timeout before clearing any displayed maneuver if updates stop arriving. */
         const val GENERAL_STALE_MS = 25_000L
 
+        /** Maps an internal/Android Auto [maneuver] ID to the corresponding CarLife turn code. */
         fun turnCode(maneuver: Int): Int = when (maneuver) {
             1 -> 23
             3, 5, 13, 21, 25, 27 -> 8
@@ -150,6 +182,7 @@ class NavigationRelay(
             else -> 1
         }
 
+        /** Encodes a `CMD_NAVI_NEXT_TURN_INFO` protobuf payload for [action], [info], [totalDistance], and [icon]. */
         fun payload(action: Int, info: NavigationInfo, totalDistance: Int, icon: ByteArray): ByteArray =
             ProtoWriter().int32(1, action).int32(2, turnCode(info.maneuver))
                 .string(3, info.road).int32(4, totalDistance.coerceAtLeast(0))

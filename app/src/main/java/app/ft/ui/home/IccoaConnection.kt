@@ -39,8 +39,19 @@ import app.ft.iccoa.IccoaService
 import app.ft.iccoa.IccoaState
 import app.ft.ui.components.ReportButton
 
+/**
+ * Coordinates ICCOA permission checks and service start/rescan actions.
+ *
+ * @property denied `true` if the user denied one or more required Bluetooth/location/Wi-Fi permissions.
+ * @property start Requests permissions if missing, then starts [IccoaService] (or triggers a BLE
+ *   rescan when `scanAgain` is `true` and the service is already running).
+ */
 class IccoaConnectionActions(val denied: Boolean, val start: (scanAgain: Boolean) -> Unit)
 
+/**
+ * Remembers an [IccoaConnectionActions] handler that gates ICCOA discovery behind the runtime
+ * Location, Bluetooth (API 31+), and Nearby Wi-Fi (API 33+) permissions.
+ */
 @Composable
 internal fun rememberIccoaConnectionActions(): IccoaConnectionActions {
     val context = LocalContext.current
@@ -61,6 +72,7 @@ internal fun rememberIccoaConnectionActions(): IccoaConnectionActions {
         }.toTypedArray()
     }
     val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        // Ignore stale permission results if the active car profile changed while the dialog was open.
         if (FTApp.instance.prefs.profileId != requestedProfileId) return@rememberLauncherForActivityResult
         // Coarse is requested alongside Fine for Android 12's location permission dialog.
         denied = permissions.any { it != Manifest.permission.ACCESS_COARSE_LOCATION && result[it] != true }
@@ -86,11 +98,16 @@ internal fun rememberIccoaConnectionActions(): IccoaConnectionActions {
     return IccoaConnectionActions(denied, ::start)
 }
 
+/**
+ * Renders the ICCOA connection status summary, Wi-Fi-off prompt, 6-digit pairing PIN entry,
+ * scan/disconnect controls, saved-car forget confirmation, and diagnostic report shortcut.
+ */
 @Composable
 internal fun IccoaConnectionControls(state: IccoaState, actions: IccoaConnectionActions, wifiEnabled: Boolean) {
     val context = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var forgetConfirmation by remember { mutableStateOf(false) }
+    // Clear any leftover PIN input whenever the pairing prompt toggles.
     LaunchedEffect(state.pinRequired) { pin = "" }
     val scan = state.discovery
     val scanning = state.running && scan.phase in listOf(IccoaPhase.SCANNING, IccoaPhase.INSPECTING)
@@ -170,6 +187,10 @@ internal fun IccoaConnectionControls(state: IccoaState, actions: IccoaConnection
     }
 }
 
+/**
+ * Appends discovered BLE peers into the parent `LazyColumn` while idle/scanning, allowing the
+ * user to connect, run GATT inspection, or trigger normal pairing with a fresh PIN.
+ */
 internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wifiEnabled: Boolean) {
     val scan = state.discovery
     val busy = scan.phase in listOf(IccoaPhase.SCANNING, IccoaPhase.INSPECTING)

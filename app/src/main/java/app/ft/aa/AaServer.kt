@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import app.ft.core.DiagLog
 import app.ft.core.Root
 
+/**
+ * Root-backed helper for inspecting and toggling Android Auto's built-in developer head unit server
+ * (`DeveloperHeadUnitNetworkService`) without interacting with its UI.
+ */
 object AaServer {
     private const val TAG = "AA"
     const val PACKAGE = "com.google.android.projection.gearhead"
@@ -14,8 +18,13 @@ object AaServer {
 
     private data class Part(val kind: Kind, val name: String)
 
+    /** Returns true if Android Auto's head unit server socket/process is currently up. */
     fun up(): Boolean = Root.aaServerUp()
 
+    /**
+     * Attempts to start the known head unit service directly via `am` under root,
+     * trying foreground-service start first and falling back to `startservice`.
+     */
     fun start(context: Context): Boolean {
         if (up()) return true
         if (!Root.granted) return false
@@ -26,26 +35,28 @@ object AaServer {
             for (command in tried) {
                 Root.runAaCommand(command)
                 if (settles()) {
-                    DiagLog.i(TAG, "Android Auto's head unit server switched on from ${part.name.substringAfterLast('.')}, nothing tapped")
+                    DiagLog.i(TAG, "Started Android Auto head-unit server directly via root without UI interaction | service=${part.name.substringAfterLast('.')} cmd=${command.substringBefore(" -n")}")
                     return true
                 }
             }
         }
-        DiagLog.i(TAG, "Android Auto's known head unit service could not be started directly")
+        DiagLog.i(TAG, "Could not start Android Auto head-unit server directly via root | service=${KNOWN.substringAfterLast('.')}")
         return false
     }
 
+    /** Stops the known head unit service under root and waits briefly for it to exit. */
     fun stop(context: Context): Boolean {
         if (!up()) return true
         if (!Root.granted) return false
         Root.runAaCommand("am stopservice -n $PACKAGE/$KNOWN")
         if (gone()) {
-            DiagLog.i(TAG, "Android Auto's head unit server stopped")
+            DiagLog.i(TAG, "Stopped Android Auto head-unit server via root | service=${KNOWN.substringAfterLast('.')}")
             return true
         }
         return false
     }
 
+    // Poll up to ~2.4 s for the head unit server to go down after stopservice.
     private fun gone(): Boolean {
         repeat(24) {
             Thread.sleep(100)
@@ -54,6 +65,7 @@ object AaServer {
         return false
     }
 
+    // Poll up to ~2.0 s for the head unit server socket/process to come up.
     private fun settles(): Boolean {
         repeat(20) {
             Thread.sleep(100)
@@ -62,6 +74,7 @@ object AaServer {
         return false
     }
 
+    /** Queries Gearhead's manifest components (including disabled ones) for head-unit-related parts. */
     private fun look(context: Context): List<Part> {
         val wanted = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS
@@ -80,5 +93,6 @@ object AaServer {
         return lower.contains("headunit") || lower.contains("head_unit")
     }
 
+    /** Returns component class names in Android Auto related to the head unit server, for diagnostics. */
     fun parts(context: Context): List<String> = look(context).map { it.name }
 }

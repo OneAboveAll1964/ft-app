@@ -13,6 +13,7 @@ import app.ft.core.ProtoWriter
  * not proof that the HU will actually provide GPS.
  */
 internal object IccoaNavigation {
+    /** Control lane method ID for `ControlIndex.notify_navigation_info`. */
     const val CONTROL_METHOD = 11
 
     /** Enable the OEM GPS producer only during a live AA projection or guided route.
@@ -25,8 +26,10 @@ internal object IccoaNavigation {
     ): NavigationInfo =
         if ((aaConnected || ftProjectionActive) && !info.active) info.copy(active = true) else info
 
+    /** Serializes [info] into the `ucar.proto` navigation notification payload. */
     fun encode(info: NavigationInfo): ByteArray = ProtoWriter()
         .bool(1, info.active)
+        // Clamp negative distances before formatting the wire distance string.
         .string(3, info.distanceMeters?.coerceAtLeast(0)?.toString() ?: "")
         .string(4, "m")
         .string(6, info.road)

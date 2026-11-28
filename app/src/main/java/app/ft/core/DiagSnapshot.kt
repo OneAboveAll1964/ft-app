@@ -30,6 +30,10 @@ import app.ft.aa.AaStarterAccessibilityService
 import app.ft.carlife.CarLifeService
 import java.net.NetworkInterface
 
+/**
+ * Collects point-in-time device, app, radio, Android Auto, audio, and codec diagnostics
+ * with sensitive fields (secrets, third-party MACs, and location settings) redacted by default.
+ */
 object DiagSnapshot {
     private val UUID_NAMES = mapOf(
         "a45bc7e5-bb50-4949-9de1-f78299cf6d78" to "CarLife",
@@ -53,6 +57,7 @@ object DiagSnapshot {
     private fun line(label: String, block: () -> Any?): String =
         "$label: " + (runCatching { block()?.toString() ?: "-" }.getOrElse { "error ${it.javaClass.simpleName} ${it.message ?: ""}" })
 
+    /** Returns hardware, OS build, memory, battery, thermal, and display metrics. */
     fun device(c: Context): List<String> = buildList {
         add(line("ft") { pkg(c, c.packageName)?.let { "${it.versionName} (code ${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0}), installed ${java.util.Date(it.firstInstallTime)}, updated ${java.util.Date(it.lastUpdateTime)}" } })
         add(line("installer") { if (Build.VERSION.SDK_INT >= 30) c.packageManager.getInstallSourceInfo(c.packageName).installingPackageName else null })
@@ -86,6 +91,7 @@ object DiagSnapshot {
         })
     }
 
+    /** Returns FT permissions, accessibility/overlay status, and active protocol service states. */
     fun app(c: Context): List<String> = buildList {
         val pm = c.getSystemService(PowerManager::class.java)
         val am = c.getSystemService(ActivityManager::class.java)
@@ -119,6 +125,7 @@ object DiagSnapshot {
         add(line("android auto bridge state") { AaHeadUnitService.state.value })
     }
 
+    /** Returns modified user preferences, redacting secrets and location keys unless coordinate logging is enabled. */
     fun settings(c: Context): List<String> = runCatching {
         val prefs = Prefs(c)
         val recordCoordinates = prefs.vehicleCoordinateLogging
@@ -136,6 +143,7 @@ object DiagSnapshot {
             }
     }.getOrElse { listOf("settings: error ${it.message}") }
 
+    /** Returns Wi-Fi, USB, network interface, hotspot, P2P, and Bluetooth state (masking non-car MACs). */
     @SuppressLint("MissingPermission")
     fun radios(c: Context): List<String> = buildList {
         val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -154,6 +162,7 @@ object DiagSnapshot {
         })
         add(line("network") {
             NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.joinToString(" | ") { n ->
+                // Omit carrier IP addresses from cellular interfaces to avoid leaking subscriber IPs.
                 val mobile = Regex("^(rmnet|ccmni|v4-rmnet|clat|ipa|ifb|dummy|r_rmnet)").containsMatchIn(n.name)
                 val addrs = if (mobile) "mobile data" else n.inetAddresses.toList().joinToString { a -> a.hostAddress.orEmpty().substringBefore('%') }
                 "${n.name} [$addrs]"
@@ -183,6 +192,7 @@ object DiagSnapshot {
             .filter { prefs.showOtherDevicesInLogs || carAddress.isNotBlank() && it.address.equals(carAddress, true) }.forEach { d ->
             add(line("paired") {
                 val name = runCatching { d.name }.getOrNull() ?: "?"
+                // Reveal full MAC only for the configured vehicle; mask unrelated devices.
                 val address = if (d.address.equals(carAddress, true)) d.address else d.address.substring(0, 8) + ":xx:xx:xx"
                 val cls = runCatching { Integer.toHexString(d.bluetoothClass?.deviceClass ?: 0) }.getOrNull()
                 val uuids = runCatching { d.uuids?.joinToString { u -> UUID_NAMES[u.uuid.toString().lowercase()] ?: u.uuid.toString() } }.getOrNull()
@@ -191,6 +201,7 @@ object DiagSnapshot {
         }
     }
 
+    /** Returns Android Auto (Gearhead), head-unit server, and competing projection app details. */
     fun androidAuto(c: Context): List<String> = buildList {
         val selfPort = runCatching { Prefs(c).aaSelfPort }.getOrDefault(5277)
         add(line("android auto") { pkg(c, GEARHEAD)?.let { "${it.versionName} (code ${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0}) enabled=${it.applicationInfo?.enabled}" } ?: "not installed" })
@@ -204,6 +215,7 @@ object DiagSnapshot {
         }
     }
 
+    /** Returns audio routing mode, mixer sample rate/buffer, music volume, and active output devices. */
     fun audio(c: Context): List<String> = buildList {
         val am = c.getSystemService(AudioManager::class.java)
         add(line("audio") { "mode=${am.mode} music active=${am.isMusicActive} rate=${am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)} frames=${am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)} volume=${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}" })
@@ -217,6 +229,7 @@ object DiagSnapshot {
         })
     }
 
+    /** Enumerates AVC/HEVC hardware and software codecs with resolution, bitrate mode, and surface support. */
     fun codecs(): List<String> = runCatching {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
             info.supportedTypes.any { it.equals("video/avc", true) || it.equals("video/hevc", true) }
@@ -236,12 +249,17 @@ object DiagSnapshot {
         }
     }.getOrElse { listOf("codecs: error ${it.message}") }
 
+    /** Returns a compact pre-connect snapshot (app, radios, Android Auto) logged at session startup. */
     fun connectionStart(c: Context): List<String> = buildList {
         addAll(app(c).filterNot { it.startsWith("carlife state") || it.startsWith("android auto bridge state") })
         addAll(radios(c))
         addAll(androidAuto(c))
     }
 
+    /**
+     * Returns the frequency (MHz) of an active Wi-Fi network if connected (`0` if connected with
+     * unknown frequency), or `null` when no Wi-Fi transport is active.
+     */
     fun otherWifiMhz(c: Context): Int? = runCatching {
         val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
         @Suppress("DEPRECATION")
@@ -253,6 +271,7 @@ object DiagSnapshot {
         mhz?.takeIf { it > 0 } ?: 0
     }.getOrNull()
 
+    /** Maps a Wi-Fi channel frequency in MHz to a human-readable band label. */
     fun band(mhz: Int): String = when {
         mhz <= 0 -> "unknown band"
         mhz < 3000 -> "2.4 GHz"

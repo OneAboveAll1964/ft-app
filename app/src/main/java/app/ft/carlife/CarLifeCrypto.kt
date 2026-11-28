@@ -8,6 +8,14 @@ import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
+/**
+ * Manages Baidu CarLife's optional session content encryption.
+ *
+ * Handshake progression:
+ * 1. [aesKeyRequest] generates a 16-byte ASCII AES-128 key and wraps it with the head unit's RSA public key.
+ * 2. [armIncoming] enables decryption of incoming messages once the AES key request is sent.
+ * 3. [enableOutgoing] activates encryption of outgoing payloads after `HU_AES_REC_RESPONSE`.
+ */
 class CarLifeCrypto {
     @Volatile var started = false
     @Volatile private var key: SecretKeySpec? = null
@@ -15,8 +23,10 @@ class CarLifeCrypto {
     @Volatile private var outgoing = false
     private var decryptFailureLogged = false
 
+    /** Whether outgoing encryption is fully active. */
     val active: Boolean get() = outgoing
 
+    /** Clears all key material and encryption state for a new or reset session. */
     @Synchronized
     fun reset() {
         started = false
@@ -26,6 +36,10 @@ class CarLifeCrypto {
         decryptFailureLogged = false
     }
 
+    /**
+     * Generates a fresh 16-byte ASCII AES key, stores it as the pending session key, and returns
+     * the Base64-encoded RSA/PKCS1-wrapped key for `CMD_MD_AES_KEY_SEND_REQUEST`, or `null` if invalid.
+     */
     @Synchronized
     fun aesKeyRequest(rsaPublicKeyBase64: String): String? {
         key = null
@@ -37,6 +51,7 @@ class CarLifeCrypto {
             val pub = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(spki))
             val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
             val rnd = SecureRandom()
+            // Baidu CarLife uses a 16-character alphanumeric ASCII string as the raw 128-bit AES key.
             val k = String(CharArray(16) { alphabet[rnd.nextInt(alphabet.length)] })
             val c = Cipher.getInstance("RSA/ECB/PKCS1Padding")
             c.init(Cipher.ENCRYPT_MODE, pub)
@@ -47,9 +62,14 @@ class CarLifeCrypto {
         }.getOrNull()
     }
 
+    /** Enables decryption of incoming payloads once the wrapped AES key has been sent to the head unit. */
     @Synchronized
     fun armIncoming() { incoming = true }
 
+    /**
+     * Activates outgoing AES encryption after the head unit acknowledges the AES key.
+     * Returns `false` if no key is pending, incoming decryption isn't armed, or outgoing is already active.
+     */
     @Synchronized
     fun enableOutgoing(): Boolean {
         if (key == null || !incoming || outgoing) return false
@@ -57,6 +77,7 @@ class CarLifeCrypto {
         return true
     }
 
+    /** Encrypts [payload] with AES/ECB/PKCS5Padding when outgoing encryption is active; otherwise returns it unchanged. */
     fun encryptOut(payload: ByteArray): ByteArray {
         if (payload.isEmpty()) return payload
         val k = synchronized(this) { if (outgoing) key else null } ?: return payload
@@ -65,6 +86,10 @@ class CarLifeCrypto {
         return c.doFinal(payload)
     }
 
+    /**
+     * Decrypts [payload] with AES/ECB/PKCS5Padding when incoming decryption is armed.
+     * Falls back to returning the original bytes if decryption fails, as late handshake messages may still be plaintext.
+     */
     fun decryptIn(payload: ByteArray): ByteArray {
         if (payload.isEmpty()) return payload
         val k = synchronized(this) { if (incoming) key else null } ?: return payload
@@ -73,12 +98,13 @@ class CarLifeCrypto {
             c.init(Cipher.DECRYPT_MODE, k)
             c.doFinal(payload)
         } catch (e: java.security.GeneralSecurityException) {
+            // Log at most once per key incarnation to avoid flooding diagnostics on unencrypted replies.
             val report = synchronized(this) {
                 if (key !== k || decryptFailureLogged) false
                 else { decryptFailureLogged = true; true }
             }
             // Handshake replies can still be plaintext after incoming AES is armed.
-            if (report) DiagLog.d("CarLife", "incoming AES did not decode ${payload.size} bytes (${e.javaClass.simpleName}); trying plaintext")
+            if (report) DiagLog.d("CarLife", "Incoming AES decryption failed, falling back to plaintext | bytes=${payload.size} error=${e.javaClass.simpleName}")
             payload
         }
     }

@@ -100,6 +100,7 @@ import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/** Top-level destinations in the Settings navigation hierarchy. */
 enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int) {
     LOOK(R.string.settings_look_title, R.string.settings_look_about),
     CAR_SCREEN(R.string.settings_car_screen_title, R.string.settings_car_screen_about),
@@ -126,6 +127,10 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
     SettingsPage.ABOUT -> Icons.Filled.Info
 }
 
+/**
+ * Root settings screen. Renders either the categorized settings index when [page] is null,
+ * the Car Screen customizer with a sticky live preview header, or the selected sub-page.
+ */
 @Composable
 fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPage) -> Unit) {
     val modern = LocalModernPhoneUi.current
@@ -135,6 +140,7 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
     val list = remember(page) { LazyListState() }
     val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     LazyColumn(
+        // Apply top scaffold padding on the container for CAR_SCREEN so the sticky preview pins right below the top bar.
         if (carPage) Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()) else Modifier.fillMaxSize(),
         state = list,
         contentPadding = PaddingValues(
@@ -357,6 +363,10 @@ private fun PageContent(page: SettingsPage) {
     }
 }
 
+/**
+ * Displays the currently remembered CarLife head-unit (name and MAC/address) and offers
+ * a confirmation dialog to forget it and stop the active CarLife service.
+ */
 @Composable
 private fun RememberedCarSetting() {
     val p = FTApp.instance.prefs
@@ -423,6 +433,10 @@ private fun GuidanceSetting() {
     Text(stringResource(GUIDANCE[chosen].third), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/**
+ * Shows and toggles `QuietShare` (Android's `PROJECT_MEDIA` AppOp), letting the user copy or
+ * share the ADB command to grant or revoke silent screen-capture permission.
+ */
 @Composable
 private fun QuietShareSetting() {
     val context = LocalContext.current
@@ -434,6 +448,7 @@ private fun QuietShareSetting() {
     var allowed by remember { mutableStateOf(QuietShare.allowed(context)) }
     LaunchedEffect(resumed) { allowed = QuietShare.allowed(context) }
     DisposableEffect(Unit) {
+        // Watch AppOps changes live so granting QuietShare via ADB updates the badge immediately.
         val ops = context.getSystemService(AppOpsManager::class.java)
         val watch = AppOpsManager.OnOpChangedListener { _, _ -> allowed = QuietShare.allowed(context) }
         runCatching { ops?.startWatchingMode(QuietShare.OP, context.packageName, watch) }
@@ -507,6 +522,7 @@ private fun TextSetting(label: String, initial: String, onChange: (String) -> Un
     )
 }
 
+/** Reusable toggle row backed by a Material3 [Switch]. */
 @Composable
 internal fun BoolSetting(label: String, initial: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
     var on by remember { mutableStateOf(initial) }
@@ -557,9 +573,14 @@ private val RATE_CHOICES = listOf(2_000_000 to "2", 2_560_000 to "2.56", 3_000_0
 
 private val FLOOR_CHOICES = listOf(0 to "", 18 to "18", 22 to "22", 26 to "26")
 
+/**
+ * CarLife video-encoding settings (resolution, FPS, bitrate, QP floor, density, power saving)
+ * plus a status card comparing the live projecting stream against the saved profile.
+ */
 @Composable
 private fun PictureSettings() {
     val p = FTApp.instance.prefs
+    // Incrementing rev forces remembered field states to re-read from Prefs after Reset.
     var rev by remember { mutableIntStateOf(0) }
     var size by remember(rev) { mutableIntStateOf(p.videoSize) }
     var fps by remember(rev) { mutableIntStateOf(p.videoFps) }

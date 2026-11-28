@@ -58,6 +58,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
+/**
+ * Settings for launching apps inside the car screen via SuperCast: switches between standard
+ * mirroring and virtual-display execution, configures screen-off / app whitelist options,
+ * and presents expandable setup guides for Root, Shizuku, Wireless ADB, and Computer ADB.
+ */
 @Composable
 fun SuperCastSettings() {
     val context = LocalContext.current
@@ -72,6 +77,7 @@ fun SuperCastSettings() {
     var shizukuRunning by remember { mutableStateOf(ShizukuSupport.isRunning()) }
     var shizukuGranted by remember { mutableStateOf(ShizukuSupport.hasPermission()) }
 
+    /** Starts the privileged SuperCast helper asynchronously and ensures the request handle is closed. */
     fun setUp() {
         failed = false
         val request = SuperCast.prepareStart()
@@ -92,6 +98,7 @@ fun SuperCastSettings() {
         }
     }
 
+    // Keep Shizuku running/permission state synchronized while this screen is visible.
     LifecycleResumeEffect(Unit) {
         shizukuRunning = ShizukuSupport.isRunning()
         shizukuGranted = ShizukuSupport.hasPermission()
@@ -250,10 +257,12 @@ fun SuperCastSettings() {
     }
 }
 
+/** Displays the current ADB shell command (with fresh helper token) and a one-tap Copy button. */
 @Composable
 internal fun SuperCastComputerCommand() {
     val context = LocalContext.current
     var command by remember { mutableStateOf(Helper.computerCommand(context, SuperCast.token)) }
+    // Keep Shizuku running/permission state synchronized while this screen is visible.
     LifecycleResumeEffect(Unit) {
         command = Helper.computerCommand(context, SuperCast.token)
         onPauseOrDispose { }
@@ -309,6 +318,7 @@ private fun Status(ready: Boolean, busy: Boolean) {
     }
 }
 
+/** Expandable card describing one setup method (Root, Shizuku, Wireless ADB, or Computer ADB). */
 @Composable
 private fun Way(
     index: Int,

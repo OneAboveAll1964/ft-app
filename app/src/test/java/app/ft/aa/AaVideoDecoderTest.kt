@@ -277,4 +277,34 @@ class AaVideoDecoderTest {
             }
         }
     }
+
+    @Test fun codecErrorIncrementsMissedAndNotifiesCallback() {
+        val errorNotified = CountDownLatch(1)
+        val codec = mock(MediaCodec::class.java)
+        val format = mock(MediaFormat::class.java)
+        `when`(codec.dequeueInputBuffer(anyLong())).thenReturn(-1)
+        `when`(codec.dequeueOutputBuffer(any(MediaCodec.BufferInfo::class.java), anyLong()))
+            .thenThrow(IllegalStateException("DEAD_OBJECT -32"))
+        mockStatic(MediaFormat::class.java).use { formats ->
+            formats.`when`<MediaFormat> {
+                MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 1280, 720)
+            }.thenReturn(format)
+            mockStatic(MediaCodec::class.java).use { codecs ->
+                codecs.`when`<MediaCodec> {
+                    MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                }.thenReturn(codec)
+                val decoder = AaVideoDecoder(1280, 720).apply {
+                    onCodecError = { errorNotified.countDown() }
+                }
+                try {
+                    decoder.setSurface(mock(Surface::class.java))
+                    decoder.onConfig(byteArrayOf(1, 2, 3))
+                    assertTrue("onCodecError was not invoked", errorNotified.await(5, TimeUnit.SECONDS))
+                    assertTrue(decoder.diagnosticState().contains("missed=1"))
+                } finally {
+                    decoder.reset()
+                }
+            }
+        }
+    }
 }

@@ -13,28 +13,40 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.security.SecureRandom
 
+/**
+ * Client-side coordinator and Binder IPC bridge to the privileged SuperCast helper process,
+ * which manages virtual displays, app panes, input injection, and screen power controls.
+ */
 object SuperCast {
     private const val TAG = "SuperCast"
 
+    /** Shared secret authenticating [SuperCastProvider] handshakes and every helper Binder call. */
     val token: String
         get() {
             val stored = FTApp.instance.prefs.supercastToken
             return if (stored.isNotEmpty()) stored else freshToken()
         }
     @Volatile private var server: IFtServer? = null
+    /** UID of the currently attached helper process (typically shell 2000 or root 0), or -1. */
     @Volatile var helperUid: Int = -1
 
     private val _ready = MutableStateFlow(false)
+    /** Emits `true` while an authenticated [IFtServer] helper Binder is connected and alive. */
     val ready: StateFlow<Boolean> = _ready
+    // Guards server attachment, token rotation, ready state, and active startup count.
     private val lifecycleLock = Any()
+    // Incremented on drop() so queued async tasks from a dead session become no-ops.
     private val generation = java.util.concurrent.atomic.AtomicLong()
+    // Tracks in-flight startup reservations so concurrent callers wait instead of rotating the token.
     private val starting = java.util.concurrent.atomic.AtomicInteger()
+    /** True when the helper is connected or a startup handshake is currently in progress. */
     val isBusy: Boolean get() = _ready.value || starting.get() > 0
 
+    /** Binder callback endpoint handed to the helper via [SuperCastProvider]. */
     val client: IFtClient = object : IFtClient.Stub() {
         override fun onServer(bound: IFtServer?, sent: String?) = synchronized(lifecycleLock) {
             if (sent != token) {
-                DiagLog.w(TAG, "a helper offered itself with the wrong token, ignoring it")
+                DiagLog.w(TAG, "Rejected SuperCast helper registration with mismatched handshake token")
                 return
             }
             if (bound == null) {
@@ -44,22 +56,24 @@ object SuperCast {
             server = bound
             runCatching {
                 bound.asBinder().linkToDeath({
+                    // Guard against clobbering a newer server if a reconnect raced with death.
                     synchronized(lifecycleLock) { if (server === bound) drop() }
-                    DiagLog.w(TAG, "the SuperCast helper went away")
+                    DiagLog.w(TAG, "SuperCast helper process died; dropping active session | uid=$helperUid")
                 }, 0)
             }.onFailure { drop(); return }
             _ready.value = true
             CarConnection.lifecycleChanged()
-            DiagLog.i(TAG, "the SuperCast helper is connected")
+            DiagLog.i(TAG, "SuperCast helper connected and ready | uid=$helperUid")
         }
 
         override fun onEvent(event: Bundle?) {
-            DiagLog.i(TAG, "helper event: ${event?.getString("event")}")
+            DiagLog.i(TAG, "Received event from SuperCast helper | event=${event?.getString("event") ?: "unknown"}")
         }
 
         override fun onAudio(pcm: ByteArray?, sampleRate: Int, channels: Int) = Unit
     }
 
+    /** Generates and persists a new 24-byte hex handshake token, invalidating prior helpers. */
     fun freshToken(): String {
         val bytes = ByteArray(24)
         SecureRandom().nextBytes(bytes)
@@ -68,6 +82,7 @@ object SuperCast {
         return made
     }
 
+    /** Detaches the current helper, rotates [token], bumps [generation], and notifies listeners. */
     fun drop() = synchronized(lifecycleLock) {
         // A disconnected helper cannot reattach after a profile becomes selectable.
         freshToken()
@@ -77,11 +92,16 @@ object SuperCast {
         CarConnection.lifecycleChanged()
     }
 
+    /** Sends an authenticated command [request] to the helper, dropping the session if IPC fails. */
     fun call(request: Bundle): Bundle? {
         val bound = server ?: return null
         request.putString("token", token)
         return runCatching { bound.call(request) }
-            .onFailure { DiagLog.w(TAG, "the helper did not answer: ${it.message}"); if (server === bound) drop() }
+            .onFailure {
+                val cmd = request.getString("do") ?: "unknown"
+                DiagLog.w(TAG, "SuperCast helper IPC call failed; dropping session | command=$cmd error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
+                if (server === bound) drop()
+            }
             .getOrNull()
     }
 
@@ -89,15 +109,21 @@ object SuperCast {
         val bound = server ?: return null
         request.putString("token", token)
         return runCatching { bound.withSurface(surface, request) }
-            .onFailure { DiagLog.w(TAG, "the helper did not answer: ${it.message}"); if (server === bound) drop() }
+            .onFailure {
+                val cmd = request.getString("do") ?: "unknown"
+                DiagLog.w(TAG, "SuperCast helper surface IPC call failed; dropping session | command=$cmd error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
+                if (server === bound) drop()
+            }
             .getOrNull()
     }
 
     private fun ask(what: String, build: Bundle.() -> Unit = {}): Bundle? =
         call(Bundle().apply { putString("do", what); build() })
 
+    /** Verifies round-trip Binder connectivity with the helper. */
     fun ping(): Boolean = ask("ping")?.getString("pong") == "ft"
 
+    /** Creates or reattaches a virtual display pane backed by [surface] and optionally launches [packageName]. */
     fun openPane(name: String, surface: Surface, width: Int, height: Int, dpi: Int, packageName: String?): Int {
         val answer = callWith(surface, Bundle().apply {
             putString("do", "open")
@@ -122,29 +148,35 @@ object SuperCast {
         return if (answer.getBoolean("ok")) null else answer.getString("error", "display")
     }
 
+    /** Queries the current assistant pane state (`"helper"` if the helper is unreachable). */
     fun alicePaneStatus(name: String): String =
         ask("assistant-status") { putString("name", name) }?.getString("state") ?: "helper"
 
+    /** Destroys the named virtual display pane and its hosted tasks on the helper side. */
     fun closePane(name: String) {
         ask("close") { putString("name", name) }
     }
 
+    /** Detaches the output [Surface] from [name] while keeping its virtual display alive. */
     fun detachPane(name: String) {
         ask("detach") { putString("name", name) }
     }
 
+    /** Launches [packageName] onto the already-open virtual display [name]. */
     fun launch(name: String, packageName: String): Boolean =
         ask("launch") { putString("name", name); putString("package", packageName) }?.getBoolean("ok") == true
 
+    // Serialized off-main worker for display/lifecycle IPCs so they don't block Compose or Binder threads.
     private val queue = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "ft-supercast").apply { isDaemon = true }
     }
 
+    /** Enqueues [block] on the SuperCast worker thread, skipping execution if [drop] occurs first. */
     fun later(block: () -> Unit) {
         val expected = generation.get()
         runCatching { queue.execute {
             if (generation.get() == expected) {
-                runCatching(block).onFailure { DiagLog.w(TAG, "helper call failed: ${it.message}") }
+                runCatching(block).onFailure { DiagLog.w(TAG, "Queued SuperCast helper operation failed | error=${it.javaClass.simpleName} detail=${it.message ?: "none"}") }
             }
         } }
     }
@@ -157,7 +189,7 @@ object SuperCast {
                 try {
                     if (generation.get() == expected) block(surface)
                 } catch (e: Exception) {
-                    DiagLog.w(TAG, "surface call failed: " + e.message)
+                    DiagLog.w(TAG, "Queued SuperCast surface operation failed | error=${e.javaClass.simpleName} detail=${e.message ?: "none"}")
                 } finally {
                     surface.release()
                 }
@@ -167,15 +199,18 @@ object SuperCast {
         }
     }
 
+    // Dedicated thread for touch injection so pointer events never queue behind slow pane operations.
     private val touchThread = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "ft-supercast-touch").apply { isDaemon = true }
     }
     private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** Forwards a pointer event in view coordinates to the helper for injection on pane [name]. */
     fun touch(name: String, action: Int, x: Float, y: Float, fromWidth: Int, fromHeight: Int) {
         if (server == null) return
         val expected = generation.get()
         val moving = action == android.view.MotionEvent.ACTION_MOVE
+        // Coalesce/drop excess MOVE events under IPC backpressure while preserving DOWN/UP edges.
         if (moving && waiting.get() > 2) return
         waiting.incrementAndGet()
         runCatching {
@@ -197,10 +232,12 @@ object SuperCast {
         }.onFailure { waiting.decrementAndGet() }
     }
 
+    /** Injects an Android key event into the virtual display [name]. */
     fun key(name: String, keyCode: Int) {
         ask("key") { putString("name", name); putInt("key", keyCode) }
     }
 
+    /** Queries the helper for launchable `(packageName, label)` pairs available to SuperCast. */
     fun apps(): List<Pair<String, String>> {
         val answer = ask("apps") ?: return emptyList()
         val packages = answer.getStringArrayList("packages") ?: return emptyList()
@@ -208,19 +245,24 @@ object SuperCast {
         return packages.mapIndexed { index, pkg -> pkg to (labels.getOrNull(index) ?: pkg) }
     }
 
+    /** Requests the helper to toggle the phone's physical screen power state. */
     fun phoneScreen(on: Boolean): Boolean? =
         ask("screen") { putBoolean("on", on) }?.getBoolean("ok")
 
+    /** Requests the helper to dim/blank the phone display while optionally auto-managing wake state. */
     fun manageScreen(darkenByItself: Boolean): Boolean? =
         ask("screen") { putBoolean("on", false); putBoolean("auto", darkenByItself) }?.getBoolean("ok")
 
+    /** Notifies the helper that the phone power button was pressed so screen management can yield. */
     fun powerPressed() {
         ask("power")
     }
 
+    /** Controls whether the helper holds a wake lock / keep-screen-on state on the phone. */
     fun keepAwake(on: Boolean, wake: Boolean = false): Boolean? =
         ask("awake") { putBoolean("on", on); putBoolean("wake", wake) }?.getBoolean("ok")
 
+    /** Stops the remote helper process and clears local Binder state. */
     fun stopAll() {
         ask("stop")
         drop()
@@ -233,16 +275,22 @@ object SuperCast {
         return StartRequest(prefs, bridge)
     }
 
+    /**
+     * Scoped startup reservation created by [prepareStart]. Guarantees the [starting] counter is
+     * decremented exactly once whether [start] completes or [close] is invoked on cancellation.
+     */
     class StartRequest internal constructor(private val prefs: Prefs, private val bridge: Boolean) : AutoCloseable {
+        // 0 = pending, 1 = start() active, 2 = completed or cancelled.
         private val state = java.util.concurrent.atomic.AtomicInteger()
 
+        /** Runs the helper startup flow; no-ops and returns false if already started or closed. */
         fun start(context: android.content.Context): Boolean {
             if (!state.compareAndSet(0, 1)) return false
             try {
                 return if (bridge) startOverBridge(context) else start(context, prefs)
             } catch (error: Exception) {
                 if (error is java.util.concurrent.CancellationException) throw error
-                DiagLog.w(TAG, "could not start the helper: ${error.message}")
+                DiagLog.w(TAG, "SuperCast helper startup failed | mode=${if (bridge) "bridge" else "auto"} error=${error.javaClass.simpleName} detail=${error.message ?: "none"}")
                 return false
             } finally {
                 state.set(2)
@@ -260,12 +308,13 @@ object SuperCast {
         }
     }
 
+    /** Starts the helper on a background thread using a [prepareStart] reservation. */
     fun startAsync(context: android.content.Context, bridge: Boolean = false) {
         val request = prepareStart(bridge)
         try {
             Thread {
                 runCatching { request.start(context) }
-                    .onFailure { DiagLog.w(TAG, "helper setup failed: ${it.message}") }
+                    .onFailure { DiagLog.w(TAG, "Background SuperCast helper setup failed | bridge=$bridge error=${it.javaClass.simpleName} detail=${it.message ?: "none"}") }
             }.start()
         } catch (error: Throwable) {
             request.close()
@@ -273,8 +322,10 @@ object SuperCast {
         }
     }
 
+    /** Synchronously starts the helper using the app's default [Prefs]. */
     fun start(context: android.content.Context): Boolean = start(context, FTApp.instance.prefs)
 
+    // Attempts launch backends in priority order: remembered root, Shizuku, root fallback, then local ADB.
     private fun start(context: android.content.Context, prefs: Prefs): Boolean {
         if (_ready.value) return true
         val fresh = beginStart()
@@ -282,7 +333,7 @@ object SuperCast {
         try {
             if (prefs.supercastWay == WAY_ROOT && Root.ensure()) {
                 if (Helper.startWithRoot(context, fresh) { _ready.value }) {
-                    DiagLog.i(TAG, "apps on the car are ready, set up with root")
+                    DiagLog.i(TAG, "SuperCast helper is ready via remembered root mode | way=$WAY_ROOT uid=$helperUid")
                     return true
                 }
             }
@@ -291,38 +342,38 @@ object SuperCast {
                     val up = waitForHandshake()
                     if (up) {
                         prefs.supercastWay = WAY_SHIZUKU
-                        DiagLog.i(TAG, "apps on the car are ready, set up through Shizuku")
+                        DiagLog.i(TAG, "SuperCast helper is ready via Shizuku | way=$WAY_SHIZUKU uid=$helperUid")
                         return true
                     } else {
-                        DiagLog.w(TAG, "helper started via Shizuku but did not come back to FT")
+                        DiagLog.w(TAG, "SuperCast helper launched via Shizuku but did not connect within 6s; trying next backend")
                     }
                 }
             }
             if (Root.ensure()) {
                 if (Helper.startWithRoot(context, fresh) { _ready.value }) {
                     prefs.supercastWay = WAY_ROOT
-                    DiagLog.i(TAG, "apps on the car are ready, set up with root")
+                    DiagLog.i(TAG, "SuperCast helper is ready via root | way=$WAY_ROOT uid=$helperUid")
                     return true
                 }
-                DiagLog.w(TAG, "root is there but the helper did not come back to FT")
+                DiagLog.w(TAG, "Root access is available but SuperCast helper failed to connect; trying local ADB bridge")
             }
             return when (Helper.startWithAdb(context, fresh)) {
                 Helper.Adb.STARTED -> {
                     val up = waitForHandshake()
                     if (up) {
                         prefs.supercastWay = WAY_BRIDGE
-                        DiagLog.i(TAG, "apps on the car are ready, set up through the phone's debug bridge")
+                        DiagLog.i(TAG, "SuperCast helper is ready via local ADB bridge | way=$WAY_BRIDGE uid=$helperUid")
                     } else {
-                        DiagLog.w(TAG, "the helper started over the debug bridge but did not come back to FT")
+                        DiagLog.w(TAG, "SuperCast helper launched over local ADB bridge but did not connect within 6s")
                     }
                     up
                 }
                 Helper.Adb.NOT_ALLOWED -> {
-                    DiagLog.w(TAG, "the phone has not allowed FT on its debug bridge yet")
+                    DiagLog.w(TAG, "Local ADB bridge rejected connection; user must allow USB debugging prompt on phone | result=NOT_ALLOWED")
                     false
                 }
                 Helper.Adb.NO_BRIDGE -> {
-                    DiagLog.w(TAG, "the phone's debug bridge is not switched on, so FT cannot set this up on its own")
+                    DiagLog.w(TAG, "Local ADB TCP bridge is not active; cannot start SuperCast helper automatically | result=NO_BRIDGE")
                     false
                 }
                 Helper.Adb.FAILED -> false
@@ -333,6 +384,7 @@ object SuperCast {
         }
     }
 
+    // Polls up to 6 seconds (24 x 250ms) for the spawned helper to call back via SuperCastProvider.
     private fun waitForHandshake(): Boolean {
         repeat(24) {
             if (_ready.value) return true
@@ -341,12 +393,19 @@ object SuperCast {
         return _ready.value
     }
 
+    /** Starts the helper explicitly via the local ADB debug bridge (used by guided setup). */
     fun startOverBridge(context: android.content.Context): Boolean {
         val fresh = beginStart()
         CarConnection.lifecycleChanged()
         try {
             val result = Helper.startWithAdb(context, fresh)
-            DiagLog.i(TAG, "bridge start result: $result")
+            val reason = when (result) {
+                Helper.Adb.STARTED -> "helper launched"
+                Helper.Adb.NOT_ALLOWED -> "ADB authorization required"
+                Helper.Adb.NO_BRIDGE -> "ADB TCP bridge unavailable"
+                Helper.Adb.FAILED -> "launch failed"
+            }
+            DiagLog.i(TAG, "Guided local ADB bridge launch finished ($reason) | result=$result")
             return result == Helper.Adb.STARTED && waitForHandshake()
         } finally {
             finishStart()

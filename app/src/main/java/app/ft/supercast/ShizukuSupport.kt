@@ -7,33 +7,43 @@ import android.net.Uri
 import app.ft.core.DiagLog
 import rikka.shizuku.Shizuku
 
+/**
+ * Integrates with the Shizuku service (`moe.shizuku.privileged.api`) so FT can launch the
+ * privileged SuperCast helper process with shell permissions without root or local ADB.
+ */
 object ShizukuSupport {
     private const val TAG = "SuperCast"
+    /** Request code passed to [Shizuku.requestPermission] and matched in permission callbacks. */
     const val REQUEST_CODE = 4201
 
+    /** Returns whether the Shizuku manager package is installed on the device. */
     fun isInstalled(context: Context): Boolean = runCatching {
         context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0) != null
     }.getOrDefault(false)
 
+    /** Returns whether the Shizuku binder service is currently alive and reachable. */
     fun isRunning(): Boolean = runCatching {
         Shizuku.pingBinder()
     }.getOrDefault(false)
 
+    /** Returns true if Shizuku is running and has granted runtime permission to FT. */
     fun hasPermission(): Boolean = runCatching {
         if (!isRunning()) false
         else Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
+    /** Triggers Shizuku's runtime permission prompt if the service is active. */
     fun requestPermission() {
         runCatching {
             if (isRunning()) {
                 Shizuku.requestPermission(REQUEST_CODE)
             }
         }.onFailure {
-            DiagLog.w(TAG, "could not request Shizuku permission: ${it.message}")
+            DiagLog.w(TAG, "Failed to request Shizuku permission | error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
         }
     }
 
+    /** Opens the Shizuku app if installed, or falls back to its download page in a browser. */
     fun openShizukuApp(context: Context) {
         val launchIntent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
         if (launchIntent != null) {
@@ -47,6 +57,7 @@ object ShizukuSupport {
         }
     }
 
+    // Shizuku.newProcess is marked private/restricted in newer API versions; invoke via reflection.
     private fun newProcess(cmd: Array<String>, env: Array<String>? = null, dir: String? = null): Process {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
@@ -57,20 +68,25 @@ object ShizukuSupport {
         return method.invoke(null, cmd, env, dir) as Process
     }
 
+    /**
+     * Spawns the SuperCast helper process through Shizuku, replacing any existing instance and
+     * detaching it with `setsid nohup` so it outlives the spawning shell process.
+     */
     fun startHelper(context: Context, token: String): Boolean {
         if (!hasPermission()) {
-            DiagLog.w(TAG, "cannot start helper via Shizuku: permission not granted")
+            DiagLog.w(TAG, "Cannot start SuperCast helper via Shizuku because permission is not granted")
             return false
         }
         val apk = Helper.apkPath(context) ?: return false
         val cmd = "pkill -f ${Helper.MAIN}; rm -f ${Helper.LOG}; setsid nohup ${Helper.viaEnv(apk, token)} >${Helper.LOG} 2>&1 </dev/null &"
         return runCatching {
             val process = newProcess(arrayOf("sh", "-c", cmd))
-            process.waitFor()
-            DiagLog.i(TAG, "SuperCast helper start command dispatched via Shizuku")
+            // Wait only for the detached wrapper shell to exit, not the long-lived helper itself.
+            val exitCode = process.waitFor()
+            DiagLog.i(TAG, "Dispatched SuperCast helper launch command via Shizuku; awaiting Binder handshake | exitCode=$exitCode")
             true
         }.onFailure {
-            DiagLog.w(TAG, "failed to dispatch helper via Shizuku: ${it.message}")
+            DiagLog.w(TAG, "Failed to dispatch SuperCast helper via Shizuku | error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
         }.getOrDefault(false)
     }
 }

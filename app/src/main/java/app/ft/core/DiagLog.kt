@@ -10,18 +10,29 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 
+/** Single diagnostic log record kept in memory and persisted to rotating log files. */
 data class DiagEntry(val time: Long, val tag: String, val text: String, val level: Int)
 
+/**
+ * In-app diagnostic logger mirroring entries to Android's logcat, a bounded in-memory [StateFlow]
+ * for the UI, and an asynchronous rotating file writer when [attach] has been called.
+ */
 object DiagLog {
     private const val MAX = 800
     private const val FILE_LIMIT = 4L * 1024 * 1024
     private const val FILES_KEPT = 4
     private val _entries = MutableStateFlow<List<DiagEntry>>(emptyList())
+    /** Recent log entries (capped at [MAX]) observed by the diagnostics UI. */
     val entries: StateFlow<List<DiagEntry>> = _entries
+    // Bounded queue so a slow disk never blocks caller threads; excess entries are dropped via offer().
     private val pending = LinkedBlockingQueue<DiagEntry>(5000)
     @Volatile private var dir: File? = null
     private var writer: Thread? = null
 
+    /**
+     * Attaches persistent file logging to [folder] and starts the background writer thread.
+     * Safe to call multiple times; subsequent calls after a folder is attached are no-ops.
+     */
     fun attach(folder: File?) {
         if (folder == null || dir != null) return
         runCatching { folder.mkdirs() }
@@ -43,6 +54,7 @@ object DiagLog {
         }.apply { isDaemon = true; name = "ft-log-file"; priority = Thread.MIN_PRIORITY; start() }
     }
 
+    /** Returns the active `ft.log` file, rotating `ft.log` -> `ft.1.log` .. `ft.N.log` when full. */
     private fun current(): File? {
         val d = dir ?: return null
         val now = File(d, "ft.log")
@@ -57,9 +69,13 @@ object DiagLog {
         return now
     }
 
+    /** Logs an informational message. */
     fun i(tag: String, text: String) = add(tag, text, Log.INFO)
+    /** Logs a warning message. */
     fun w(tag: String, text: String) = add(tag, text, Log.WARN)
+    /** Logs a debug message. */
     fun d(tag: String, text: String) = add(tag, text, Log.DEBUG)
+    /** Logs an error message, appending up to 6 chained stack traces if [t] is non-null. */
     fun e(tag: String, text: String, t: Throwable? = null) =
         add(tag, if (t != null) "$text: ${t.javaClass.simpleName} ${t.message ?: ""}\n${trace(t)}" else text, Log.ERROR)
 
@@ -68,13 +84,16 @@ object DiagLog {
     private fun rawPayloadEnabled(): Boolean =
         runCatching { app.ft.FTApp.instance.prefs.vehicleCoordinateLogging }.getOrDefault(false)
 
+    /** Logs an inbound protocol payload (hex-dumped only when coordinate logging is enabled). */
     fun rx(tag: String, what: String, data: ByteArray) = add(tag,
         if (rawPayloadEnabled()) "RX $what  ${Bytes.hex(data, PAYLOAD_LIMIT)}"
         else "RX $what bytes=${data.size} payload=OMITTED", Log.DEBUG)
+    /** Logs an outbound protocol payload (hex-dumped only when coordinate logging is enabled). */
     fun tx(tag: String, what: String, data: ByteArray) = add(tag,
         if (rawPayloadEnabled()) "TX $what  ${Bytes.hex(data, PAYLOAD_LIMIT)}"
         else "TX $what bytes=${data.size} payload=OMITTED", Log.DEBUG)
 
+    /** Formats [t] and up to 6 causal exceptions, keeping at most [maxFrames] frames per cause. */
     fun trace(t: Throwable, maxFrames: Int = 40): String {
         val sb = StringBuilder()
         var cause: Throwable? = t
@@ -89,6 +108,10 @@ object DiagLog {
         return sb.toString().trimEnd()
     }
 
+    /**
+     * Synchronously drains queued log entries and appends an uncaught-exception record to `ft.log`
+     * before the crashing process terminates.
+     */
     fun crash(thread: Thread, t: Throwable) {
         val text = "FT crashed on thread '${thread.name}': ${t.javaClass.name}: ${t.message ?: ""}\n${trace(t, 80)}"
         Log.println(Log.ERROR, "FT/Crash", text)
@@ -103,14 +126,17 @@ object DiagLog {
         }
     }
 
+    /** Returns existing log files ordered from oldest rotated archive to the active `ft.log`. */
     fun files(): List<File> {
         val d = dir ?: return emptyList()
         return (FILES_KEPT + 1 downTo 1).map { File(d, "ft.$it.log") }.filter { it.exists() } + listOfNotNull(File(d, "ft.log").takeIf { it.exists() })
     }
 
+    /** Waits briefly for the background writer thread to drain [pending] before reading log files. */
     fun flush(timeoutMs: Long = 1500) {
         val end = System.currentTimeMillis() + timeoutMs
         while (pending.isNotEmpty() && System.currentTimeMillis() < end) Thread.sleep(25)
+        // Give the writer thread a moment to finish writing the batch it just drained.
         Thread.sleep(60)
     }
 
@@ -127,5 +153,6 @@ object DiagLog {
         if (dir != null) pending.offer(entry)
     }
 
+    /** Clears the in-memory log list shown in the UI without deleting persisted log files. */
     fun clear() = _entries.update { emptyList() }
 }

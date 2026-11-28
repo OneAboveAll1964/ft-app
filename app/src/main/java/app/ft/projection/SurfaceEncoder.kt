@@ -17,6 +17,13 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
+/**
+ * Asynchronous H.264/AVC hardware-first [MediaCodec] encoder backed by an input [Surface].
+ *
+ * Probes codec capabilities, builds a bounded list of startup candidates (varying profile,
+ * operating-rate hint, and optional VBR/size fallbacks), and delivers codec-config buffers and
+ * encoded access units on a dedicated `FT-Encoder` handler thread.
+ */
 class SurfaceEncoder(
     width: Int,
     height: Int,
@@ -37,8 +44,10 @@ class SurfaceEncoder(
 ) {
     private val tag = "Encoder"
     private val requestedSize = width to height
+    /** Actual negotiated stream width (may differ from requested if [alignedStreamLimit] fallback ran). */
     var width = width
         private set
+    /** Actual negotiated stream height (may differ from requested if [alignedStreamLimit] fallback ran). */
     var height = height
         private set
     private val fps = fps.coerceIn(1, 60)
@@ -49,18 +58,28 @@ class SurfaceEncoder(
     private val firstOutputLogged = AtomicBoolean(false)
     private val sawSps = AtomicBoolean(false)
     private val sawPps = AtomicBoolean(false)
+    /** Index of the candidate configuration that succeeded in [start], or `-1` before startup. */
     @Volatile var selectedCandidateIndex: Int = -1
         private set
+    /** Total number of startup candidates generated during the last [start] attempt. */
     @Volatile var candidateCount: Int = 0
         private set
+    /** True once this encoder instance produced at least one encoded output frame. */
+    val hasProducedOutput: Boolean get() = firstOutputLogged.get()
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var codec: MediaCodec? = null
     @Volatile private var operatingRateHintEnabled = false
     private var lateNoted = 0L
+    /** Input [Surface] exposed by the active [MediaCodec] for rendering frames. */
     var surface: Surface? = null
         private set
 
+    /**
+     * Selects an AVC surface encoder, configures and starts it, and populates [surface].
+     *
+     * @throws IllegalStateException if no advertised or configurable H.264 encoder succeeds.
+     */
     fun start() {
         if (!running.compareAndSet(false, true)) return
         asyncFailed.set(false)
@@ -79,6 +98,7 @@ class SurfaceEncoder(
         val sizeCapabilities = alignedStreamLimit?.let { mutableMapOf<String, MediaCodecInfo.VideoCapabilities>() }
         var (bitrateMode, choices) = encoderChoices(sizeCapabilities)
         if (choices.isEmpty() && alignedStreamLimit != null) {
+            // Try nearby alignment-compatible sizes (closest Manhattan distance first) if exact size failed.
             val sizes = sizeCapabilities.orEmpty().values.flatMap { nearbySizes(it, alignedStreamLimit) }
                 .distinct().filterNot { it == requestedSize }
                 .sortedBy { (w, h) -> abs(w - requestedSize.first) + abs(h - requestedSize.second) }
@@ -89,12 +109,12 @@ class SurfaceEncoder(
                 if (options.isEmpty()) continue
                 bitrateMode = mode
                 choices = options
-                DiagLog.i(tag, "codec SIZE_FALLBACK requested=${requestedSize.first}x${requestedSize.second} selected=${width}x${height}@$fps")
+                DiagLog.i(tag, "No encoder accepted requested size; using aligned fallback size | requested=${requestedSize.first}x${requestedSize.second} selected=${width}x${height}@$fps")
                 break
             }
         }
         if (bitrateMode == BITRATE_MODE_VBR && choices.isNotEmpty()) {
-            DiagLog.i(tag, "codec VBR_FALLBACK format=${width}x${height}@$fps bitrate=$bitrate")
+            DiagLog.i(tag, "CBR encoder unavailable; falling back to hardware VBR | format=${width}x${height}@$fps bitrate=$bitrate")
         }
         val modeLabel = bitrateModeLabel(bitrateMode)
         // Optional resource-planning hint; retry the same portable AVC candidate
@@ -119,11 +139,12 @@ class SurfaceEncoder(
                 if (rateHint) setFloat(MediaFormat.KEY_OPERATING_RATE, fps.toFloat())
             }
             val c = runCatching { MediaCodec.createByCodecName(name) }.onFailure {
-                DiagLog.w(tag, "codec CREATE_REJECTED name=$name error=${it.javaClass.simpleName}")
+                DiagLog.w(tag, "Failed to instantiate encoder; trying next candidate | codec=$name error=${it.javaClass.simpleName}")
             }.getOrNull() ?: continue
+            // Guard callbacks so a failed configure/start attempt cannot trigger onFailure later.
             val attemptActive = AtomicBoolean(true)
             try {
-                if (probe) DiagLog.w(tag, "codec FORMAT_CAPABILITY_PROBE name=$name format=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel; only isFormatSupported=false, trying unchanged minimal format once")
+                if (probe) DiagLog.w(tag, "Encoder reported format unsupported but passed individual checks; probing minimal format once | codec=$name format=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel")
                 c.setCallback(callback(attemptActive), h)
                 c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = c.createInputSurface()
@@ -131,11 +152,11 @@ class SurfaceEncoder(
                 codec = c
                 operatingRateHintEnabled = rateHint
                 selectedCandidateIndex = index
-                DiagLog.i(tag, "codec STARTED_PENDING_OUTPUT name=${c.name} candidate=${index + 1}/${candidateCount} format=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel profile=$label rateHint=$rateHint capabilityProbe=$probe; SPS/PPS/IDR not yet proven")
+                DiagLog.i(tag, "Encoder started and awaiting first SPS/PPS/IDR output | codec=${c.name} candidate=${index + 1}/$candidateCount format=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel profile=$label rateHint=$rateHint capabilityProbe=$probe")
                 return
             } catch (t: Throwable) {
                 attemptActive.set(false)
-                DiagLog.w(tag, "codec CONFIGURE_REJECTED name=$name candidate=${index + 1}/${candidateCount} bitrateMode=$modeLabel profile=$label rateHint=$rateHint capabilityProbe=$probe error=${t.javaClass.simpleName}")
+                DiagLog.w(tag, "Encoder rejected configuration; trying next candidate | codec=$name candidate=${index + 1}/$candidateCount bitrateMode=$modeLabel profile=$label rateHint=$rateHint capabilityProbe=$probe error=${t.javaClass.simpleName}")
                 runCatching { surface?.release() }
                 surface = null
                 runCatching { c.release() }
@@ -181,10 +202,11 @@ class SurfaceEncoder(
         val vbrFallback = bitrateMode == BITRATE_MODE_VBR
         val modeLabel = bitrateModeLabel(bitrateMode)
         val infos = all.sortedBy { if (it.isHardwareAccelerated) 0 else 1 }
+            // During VBR fallback, deduplicate codec aliases by canonicalName to avoid retrying the same HW block.
             .distinctBy { if (vbrFallback) it.canonicalName else it.name }
         for (info in infos) {
             val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.onFailure {
-                DiagLog.w(tag, "codec CAPABILITIES name=${info.name} error=${it.javaClass.simpleName}")
+                DiagLog.w(tag, "Failed to query AVC capabilities for codec; skipping | codec=${info.name} error=${it.javaClass.simpleName}")
             }.getOrNull() ?: continue
             val errors = mutableListOf<String>()
             fun <T> read(label: String, block: () -> T): T? = runCatching(block).onFailure {
@@ -209,14 +231,14 @@ class SurfaceEncoder(
             val suitable = surface == true && bitrateOk == true && modeSupported
             val eligible = suitable && rate == true && (!vbrFallback || size == true)
             val probe = allowFormatCapabilityProbe && info.isHardwareAccelerated && eligible && size == true && format == false
-            DiagLog.i(tag, "codec CAPABILITIES name=${info.name} hw=${info.isHardwareAccelerated} target=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel alignment=${widthAlignment}x$heightAlignment surface=$surface size=$size sizeRate=$rate bitrateSupported=$bitrateOk CBR=$cbr VBR=$vbr format=$format probeEligible=$probe errors=${errors.joinToString(",").ifEmpty { "none" }}")
+            DiagLog.i(tag, "Evaluated AVC encoder capabilities | codec=${info.name} hw=${info.isHardwareAccelerated} target=${width}x${height}@$fps bitrate=$bitrate bitrateMode=$modeLabel alignment=${widthAlignment}x$heightAlignment surface=$surface size=$size sizeRate=$rate bitrateSupported=$bitrateOk cbr=$cbr vbr=$vbr format=$format probeEligible=$probe errors=${errors.joinToString(",").ifEmpty { "none" }}")
             if (eligible && format == true) fits += EncoderChoice(info.name)
             else if (probe) probes += EncoderChoice(info.name, probe = true)
             if (sizeCapabilities != null && suitable && info.isHardwareAccelerated && video != null) {
                 sizeCapabilities.putIfAbsent(info.canonicalName, video)
             }
         }
-        if (fits.isEmpty()) DiagLog.w(tag, "no advertised AVC Surface encoder for ${width}x${height}@$fps ${bitrate / 1000} kbps bitrateMode=$modeLabel")
+        if (fits.isEmpty()) DiagLog.w(tag, "No advertised AVC surface encoder matched target format | size=${width}x${height}@$fps bitrateKbps=${bitrate / 1000} bitrateMode=$modeLabel probeCandidates=${probes.size}")
         // A probe relaxes only the composite format check for one hardware codec.
         return fits.ifEmpty { probes.take(1) }
     }
@@ -249,7 +271,7 @@ class SurfaceEncoder(
             }
             widthFirst + heightFirst
         }.onFailure {
-            DiagLog.w(tag, "codec SIZE_RANGES error=${it.javaClass.simpleName}")
+            DiagLog.w(tag, "Failed to query encoder supported size ranges; skipping fallback sizes | error=${it.javaClass.simpleName}")
         }.getOrDefault(emptyList())
     }
 
@@ -277,30 +299,31 @@ class SurfaceEncoder(
                     buf.get(frame)
                     recordNals(frame)
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                        DiagLog.i(tag, "codec CSD_BUFFER bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
+                        DiagLog.i(tag, "Encoder emitted codec config buffer | bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
                         if (running.get() && !asyncFailed.get()) onConfig(frame)
                         return
                     }
                     if (firstOutputLogged.compareAndSet(false, true))
-                        DiagLog.i(tag, "codec FIRST_OUTPUT bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
+                        DiagLog.i(tag, "Encoder produced first output frame | bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
                     val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    if (key && frame.size >= BIG_FRAME) DiagLog.w(tag, "key picture of ${frame.size / 1024} KB")
+                    if (key && frame.size >= BIG_FRAME) DiagLog.w(tag, "Encoder emitted unusually large keyframe | sizeKb=${frame.size / 1024} bytes=${frame.size}")
                     val drawnUs = info.presentationTimeUs
                     val late = (System.nanoTime() / 1000 - drawnUs) / 1000
                     if (drawnUs > 0 && late > 500 && late <= 60_000 && SystemClock.elapsedRealtime() - lateNoted > 5000) {
                         lateNoted = SystemClock.elapsedRealtime()
-                        DiagLog.w(tag, "a picture came out of the encoder $late ms after it was drawn")
+                        DiagLog.w(tag, "Encoder output lagged behind frame draw time | delayMs=$late")
                     }
                     if (running.get() && !asyncFailed.get()) {
                         onTimedFrame?.invoke(frame, key, info.presentationTimeUs) ?: onFrame(frame, key)
                         if (key && firstKeyFrameLogged.compareAndSet(false, true)) {
+                            // NAL unit type 5 indicates an IDR slice.
                             val actualIdr = 5 in AvcNalScan.types(frame)
-                            DiagLog.i(tag, "codec FIRST_KEY_OUTPUT idr=$actualIdr sps=${sawSps.get()} pps=${sawPps.get()} passedToTransport=true bytes=${frame.size} ptsUs=${info.presentationTimeUs}")
+                            DiagLog.i(tag, "Encoder produced first keyframe and forwarded to transport | idr=$actualIdr sps=${sawSps.get()} pps=${sawPps.get()} bytes=${frame.size} ptsUs=${info.presentationTimeUs}")
                         }
                     }
                 } catch (t: Throwable) {
                     if (attemptActive.get() && running.get() && asyncFailed.compareAndSet(false, true)) {
-                        DiagLog.e(tag, "codec OUTPUT_CALLBACK_FAILURE candidate=${selectedCandidateIndex + 1}/$candidateCount sps=${sawSps.get()} pps=${sawPps.get()}", t)
+                        DiagLog.e(tag, "Encoder output callback failed; notifying projection controller | candidate=${selectedCandidateIndex + 1}/$candidateCount sps=${sawSps.get()} pps=${sawPps.get()}", t)
                         onFailure?.invoke(t)
                     }
                 } finally {
@@ -310,7 +333,7 @@ class SurfaceEncoder(
 
             override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
                 if (!attemptActive.get()) return
-                DiagLog.e(tag, "codec ASYNC_FAILURE name=${codec.name} errorCode=${e.errorCode} recoverable=${e.isRecoverable} transient=${e.isTransient} candidate=${selectedCandidateIndex + 1}/$candidateCount; retry candidate in same projection if available", e)
+                DiagLog.e(tag, "Encoder reported asynchronous codec error; retrying next candidate if available | codec=${codec.name} errorCode=${e.errorCode} recoverable=${e.isRecoverable} transient=${e.isTransient} candidate=${selectedCandidateIndex + 1}/$candidateCount", e)
                 if (running.get() && asyncFailed.compareAndSet(false, true)) onFailure?.invoke(e)
             }
 
@@ -327,19 +350,21 @@ class SurfaceEncoder(
                     }
                 }
                 if (out.size() > 0) {
-                    DiagLog.i(tag, "codec CSD_FORMAT bytes=${out.size()} sps=${sawSps.get()} pps=${sawPps.get()}")
+                    DiagLog.i(tag, "Encoder output format provided codec config | bytes=${out.size()} sps=${sawSps.get()} pps=${sawPps.get()}")
                     if (running.get() && !asyncFailed.get()) onConfig(out.toByteArray())
                 }
-                DiagLog.i(tag, "format ${format.getInteger(MediaFormat.KEY_WIDTH)}x${format.getInteger(MediaFormat.KEY_HEIGHT)}")
+                DiagLog.i(tag, "Encoder output format changed | size=${format.getInteger(MediaFormat.KEY_WIDTH)}x${format.getInteger(MediaFormat.KEY_HEIGHT)}")
             }
         }
 
     private fun recordNals(data: ByteArray) {
         val kinds = AvcNalScan.types(data)
+        // NAL type 7 = SPS, NAL type 8 = PPS.
         if (7 in kinds) sawSps.set(true)
         if (8 in kinds) sawPps.set(true)
     }
 
+    /** Requests an immediate sync/IDR frame from the running encoder. */
     fun requestKeyframe(): Boolean {
         val c = codec ?: return false
         if (!running.get()) return false
@@ -349,11 +374,12 @@ class SurfaceEncoder(
             })
             true
         }.getOrElse {
-            DiagLog.w(tag, "could not ask the encoder for a fresh key picture: ${it.message}")
+            DiagLog.w(tag, "Failed to request sync keyframe from encoder | error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
             false
         }
     }
 
+    /** Updates [MediaFormat.KEY_OPERATING_RATE] on the encoder thread when `savePower` hint is active. */
     fun setOperatingRate(fps: Int) {
         if (!operatingRateHintEnabled) return
         val rate = fps.coerceIn(1, 60)
@@ -365,13 +391,14 @@ class SurfaceEncoder(
                     putFloat(MediaFormat.KEY_OPERATING_RATE, rate.toFloat())
                 })
             }.onSuccess {
-                DiagLog.i(tag, "requested operating rate $rate fps")
+                DiagLog.i(tag, "Updated encoder operating rate hint | fps=$rate")
             }.onFailure {
-                DiagLog.w(tag, "operating rate $rate fps not applied: ${it.javaClass.simpleName} ${it.message ?: ""}")
+                DiagLog.w(tag, "Failed to apply encoder operating rate hint | fps=$rate error=${it.javaClass.simpleName} detail=${it.message ?: "none"}")
             }
         }
     }
 
+    /** Stops and releases the active [MediaCodec], input [Surface], and encoder handler thread. */
     @Synchronized
     fun stop() {
         if (!running.getAndSet(false)) return
@@ -386,7 +413,7 @@ class SurfaceEncoder(
         runCatching { ownedSurface?.release() }
         runCatching { thread?.quitSafely() }
         thread = null
-        DiagLog.i(tag, "codec STOP candidate=${selectedCandidateIndex + 1}/$candidateCount sps=${sawSps.get()} pps=${sawPps.get()} firstKey=${firstKeyFrameLogged.get()} asyncFailure=${asyncFailed.get()}")
+        DiagLog.i(tag, "Stopped encoder | candidate=${selectedCandidateIndex + 1}/$candidateCount sps=${sawSps.get()} pps=${sawPps.get()} firstKey=${firstKeyFrameLogged.get()} asyncFailure=${asyncFailed.get()}")
     }
 
     companion object {

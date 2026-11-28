@@ -3,6 +3,10 @@ package app.ft.server;
 import android.os.Bundle;
 import android.os.IBinder;
 
+/**
+ * Establishes the Binder handshake from the privileged helper process back to the FT app
+ * via its {@code ContentProvider} and forwards asynchronous server events.
+ */
 public final class Bridge {
     private static final String GET_CLIENT = "getClient";
 
@@ -19,6 +23,10 @@ public final class Bridge {
         return client;
     }
 
+    /**
+     * Authenticates with {@link #authority} using {@link #token}, retrieves the {@link IFtClient}
+     * binder, and registers {@code server} so FT can invoke privileged commands.
+     */
     public boolean connect(IFtServer server) {
         try {
             Bundle extras = new Bundle();
@@ -38,6 +46,7 @@ public final class Bridge {
             Log.i("connected to FT");
             return true;
         } catch (Throwable t) {
+            // Unwrap wrapper exceptions (e.g. InvocationTargetException) to log the root failure cause.
             Throwable cause = t;
             while (cause.getCause() != null) {
                 cause = cause.getCause();
@@ -47,6 +56,7 @@ public final class Bridge {
         }
     }
 
+    /** Sends a named event bundle back to the connected FT client, if available. */
     public void event(String name, Bundle extra) {
         IFtClient target = client;
         if (target == null) {

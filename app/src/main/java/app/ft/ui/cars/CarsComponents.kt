@@ -39,6 +39,7 @@ import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
 import app.ft.ui.components.OptionSheet
 
+/** Banner container displaying a vehicle model illustration on profile cards and detail headers. */
 @Composable
 internal fun CarIllustration(@DrawableRes drawable: Int, modifier: Modifier = Modifier) {
     Box(
@@ -54,6 +55,7 @@ internal fun CarIllustration(@DrawableRes drawable: Int, modifier: Modifier = Mo
     }
 }
 
+/** Titled rounded card grouping related settings rows on the Cars screen. */
 @Composable
 internal fun CarsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
@@ -72,6 +74,7 @@ internal fun CarsSection(title: String, content: @Composable ColumnScope.() -> U
     }
 }
 
+/** Pill badge indicating the currently active car profile. */
 @Composable
 internal fun SelectedCarLabel() {
     Surface(
@@ -90,6 +93,7 @@ internal fun SelectedCarLabel() {
     }
 }
 
+/** Settings row that opens a modal [OptionSheet] to pick from [options]. */
 @Composable
 internal fun CarsChoice(
     title: String,
@@ -105,6 +109,7 @@ internal fun CarsChoice(
     }
 }
 
+/** Two-line-friendly toggle row for boolean car profile preferences. */
 @Composable
 internal fun CarsSwitch(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(

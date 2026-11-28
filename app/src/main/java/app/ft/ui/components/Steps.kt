@@ -42,6 +42,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/**
+ * Single entry in a vertical [Stepper] checklist.
+ *
+ * @property title Short label shown beside the step indicator.
+ * @property done Whether this step has been satisfied.
+ * @property hint Optional helper text displayed only while this step is active ([StepState.NOW]).
+ * @property action Optional button label displayed while this step is active.
+ * @property onAction Callback invoked when the optional [action] button is tapped.
+ */
 data class StepItem(
     val title: String,
     val done: Boolean,
@@ -50,10 +59,19 @@ data class StepItem(
     val onAction: (() -> Unit)? = null
 )
 
+/** Visual progression state for a [StepItem]. */
 enum class StepState { DONE, NOW, LATER }
 
+/**
+ * Vertical progress stepper rendering [steps] in order.
+ *
+ * All steps up to the furthest completed step are treated as [StepState.DONE] so transient
+ * state changes in earlier checks do not visually regress the active step, and the first
+ * remaining incomplete step is highlighted as [StepState.NOW].
+ */
 @Composable
 fun Stepper(steps: List<StepItem>, running: Boolean) {
+    // Infer earlier steps as done once a later milestone has been reached.
     val reached = steps.indexOfLast { it.done }
     val done = steps.mapIndexed { i, s -> s.done || i < reached }
     val now = done.indexOfFirst { !it }
@@ -64,14 +82,20 @@ fun Stepper(steps: List<StepItem>, running: Boolean) {
                 i == now -> StepState.NOW
                 else -> StepState.LATER
             }
+            // Only show a spinner when the active step is waiting automatically (no manual action CTA).
             StepRow(i + 1, step, state, last = i == steps.lastIndex, working = running && state == StepState.NOW && step.action == null)
         }
     }
 }
 
+/**
+ * One row of a [Stepper], pairing a left-aligned [StepMark] and vertical connector line with
+ * the step title and optional active hint/action button.
+ */
 @Composable
 private fun StepRow(number: Int, step: StepItem, state: StepState, last: Boolean, working: Boolean) {
     val scheme = MaterialTheme.colorScheme
+    // IntrinsicSize.Min lets the vertical connector column match the height of the right-hand text column.
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Column(Modifier.width(28.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             StepMark(number, state, working)
@@ -108,6 +132,10 @@ private fun StepRow(number: Int, step: StepItem, state: StepState, last: Boolean
     }
 }
 
+/**
+ * Circular 28dp badge indicating a step's [StepState]: checkmark when done, progress spinner
+ * when [working], or outlined circle with [number] (omitted when `number <= 0`).
+ */
 @Composable
 fun StepMark(number: Int, state: StepState, working: Boolean) {
     val scheme = MaterialTheme.colorScheme
@@ -136,6 +164,10 @@ fun StepMark(number: Int, state: StepState, working: Boolean) {
     }
 }
 
+/**
+ * Draws [number] centered inside its parent using tight glyph bounds (`getTextBounds`) so
+ * digits appear optically centered inside circular [StepMark] badges.
+ */
 @Composable
 fun StepNumber(number: Int, color: Color, bold: Boolean) {
     val text = number.toString()

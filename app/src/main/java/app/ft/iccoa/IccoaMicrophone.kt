@@ -23,6 +23,7 @@ internal class IccoaMicrophone(
     private val diagnostics = Pcm16Diagnostics({ log("car microphone $it") })
     private var amplifier = Pcm16Gain()
 
+    /** Updates whether car microphone capture is desired and flushes pending control messages. */
     @Synchronized fun setWanted(value: Boolean) {
         if (closed) return
         if (wanted && !value) summary()
@@ -41,10 +42,12 @@ internal class IccoaMicrophone(
         // The reference announces voice before microphone ON, and clears it after OFF.
         // Track both enqueued messages so retries preserve order without replaying a
         // cancelled start or duplicating the successful half of a transition.
+        // Returns true while any part of the transition still needs to be queued.
         return if (wanted) !queueVoice(true) || !queueMicrophone(true)
         else !queueMicrophone(false) || !queueVoice(false)
     }
 
+    /** Sends control method 9 to declare phone voice state if not already in [value]. */
     private fun queueVoice(value: Boolean): Boolean {
         if (voiceQueued == value) return true
         val body = try { phoneStateBody(value) } catch (e: RuntimeException) {
@@ -57,6 +60,7 @@ internal class IccoaMicrophone(
         return true
     }
 
+    /** Sends control method 6 requesting 16 kHz, mono, 2-byte PCM microphone capture on/off. */
     private fun queueMicrophone(value: Boolean): Boolean {
         if (microphoneQueued == value) return true
         val body = ProtoWriter().int32(1, if (value) 1 else 0).int32(2, 16000)
@@ -67,6 +71,10 @@ internal class IccoaMicrophone(
         return true
     }
 
+    /**
+     * Validates an inbound audio-lane PCM16 packet (`method == 9`), applies configured gain
+     * under the lock, and forwards amplified audio to [onPcm] outside the lock.
+     */
     fun receive(method: Int, pcm: ByteArray) {
         val output = synchronized(this) {
             if (closed || !wanted || method != 9 || pcm.isEmpty() || pcm.size % 2 != 0) return
@@ -80,11 +88,13 @@ internal class IccoaMicrophone(
         onPcm(output)
     }
 
+    /** Logs packet, timing, peak, and gain-clipping diagnostics at the end of a capture run. */
     private fun summary() {
         val timing = diagnostics.finish()
         log("car microphone input: packets=$packets bytes=$bytes peak=${diagnostics.peak} $timing gain=${amplifier.multiplier}x gainClipped=${amplifier.clippedSamples}")
     }
 
+    /** Stops microphone capture, queues the off transition, and marks this instance closed. */
     @Synchronized override fun close() {
         if (closed) return
         setWanted(false)

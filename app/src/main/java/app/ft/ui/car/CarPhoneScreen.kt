@@ -16,9 +16,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Observable status of phone-panel dimming/keep-awake management, surfaced in Android Auto settings.
+ */
 internal object AaPhoneScreenState {
+    /** Outcome of the latest [PhoneScreenControl.apply] call. */
     val result = MutableStateFlow(PhoneScreenControl.Result.IDLE)
+    /** True while SuperCast helper startup is running automatically for AA phone-screen-off mode. */
     val starting = MutableStateFlow(false)
+    /** Monotonic counter incremented by settings UI to trigger a retry of [CarPhoneScreen]'s effect. */
     val retry = MutableStateFlow(0)
 }
 
@@ -60,6 +66,7 @@ internal fun CarPhoneScreen(aaConnected: Boolean, panesVisible: Boolean) {
         val watch = object : BroadcastReceiver() {
             override fun onReceive(ignored: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+                // If the phone locks/sleeps while we manage its panel, re-wake it so projection stays alive.
                 SuperCast.later {
                     if (!cancelled.get()) {
                         SuperCast.keepAwake(true, wake = true)
@@ -74,16 +81,36 @@ internal fun CarPhoneScreen(aaConnected: Boolean, panesVisible: Boolean) {
             if (!cancelled.get()) {
                 val result = control.apply(darken, ready)
                 AaPhoneScreenState.result.value = if (aaOwns || result == PhoneScreenControl.Result.RESTORE_FAILED) result else PhoneScreenControl.Result.IDLE
-                DiagLog.i("PhoneScreen", "screen mode: aa=$aaOwns darken=$darken ready=$ready result=$result")
+                val actionText = when (darken) {
+                    true -> "dim/blank phone screen"
+                    false -> "keep phone screen awake"
+                    null -> "release phone screen control"
+                }
+                val resultText = when (result) {
+                    PhoneScreenControl.Result.IDLE -> "normal screen behavior restored"
+                    PhoneScreenControl.Result.ACTIVE -> "managed screen mode active"
+                    PhoneScreenControl.Result.UNAVAILABLE -> "SuperCast helper unavailable"
+                    PhoneScreenControl.Result.REFUSED -> "helper refused request"
+                    PhoneScreenControl.Result.RESTORE_FAILED -> "failed to restore phone screen"
+                }
+                val message = "Phone screen management: $actionText -> $resultText | aaOwns=$aaOwns darken=$darken helperReady=$ready result=$result"
+                if (result == PhoneScreenControl.Result.RESTORE_FAILED || result == PhoneScreenControl.Result.REFUSED) {
+                    DiagLog.w("PhoneScreen", message)
+                } else {
+                    DiagLog.i("PhoneScreen", message)
+                }
             }
         }
         onDispose {
             cancelled.set(true)
             if (watching) runCatching { context.unregisterReceiver(watch) }
             SuperCast.later {
-                val result = control.apply(null, SuperCast.ready.value)
+                val helperReady = SuperCast.ready.value
+                val result = control.apply(null, helperReady)
                 AaPhoneScreenState.result.value = result
-                if (result == PhoneScreenControl.Result.RESTORE_FAILED) DiagLog.w("PhoneScreen", "could not restore the phone panel")
+                if (result == PhoneScreenControl.Result.RESTORE_FAILED) {
+                    DiagLog.w("PhoneScreen", "Failed to restore normal phone screen panel on cleanup | helperReady=$helperReady result=$result")
+                }
             }
         }
     }

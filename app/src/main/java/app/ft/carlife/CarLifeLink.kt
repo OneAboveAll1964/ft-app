@@ -19,17 +19,31 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Callback invoked for each complete framed CarLife message received on [channel]. */
 typealias LinkMessage = (channel: Int, head: ByteArray, body: ByteArray) -> Unit
 
+/**
+ * Transport abstraction for a CarLife session (multi-socket Wi-Fi TCP or multiplexed USB AOA).
+ */
 interface CarLifeLink {
     val name: String
     val isOpen: Boolean
     val connected: Boolean
+    /** Starts listening/reading and delivers lifecycle and framed message callbacks. */
     fun start(scope: CoroutineScope, onMessage: LinkMessage, onEvent: (String) -> Unit, onConnected: () -> Unit, onClosed: (String) -> Unit)
+    /** Sends a pre-framed [inner] CarLife packet on [channel]; returns `false` if unavailable or dropped. */
     fun send(channel: Int, inner: ByteArray): Boolean
+    /** Stops the transport and closes all underlying sockets or streams. */
     fun stop()
 }
 
+/**
+ * TCP multi-channel server transport for Baidu CarLife over Wi-Fi (Hotspot or Wi-Fi Direct).
+ *
+ * Binds one `ServerSocket` per CarLife channel in [ports]. Socket acceptance and disconnect
+ * handling are serialized on [admissionDispatcher] so [cmdGeneration] and socket state transitions
+ * stay ordered with session startup and watchdog checks.
+ */
 class WifiChannelLink(
     private val ports: Map<Int, Int>,
     private val refuse: (Socket) -> String? = { null },
@@ -46,6 +60,7 @@ class WifiChannelLink(
     private val writers = HashMap<Int, CarLifeWriter<ByteArray>>()
     private val jobs = ArrayList<Job>()
     private var cmdGeneration = 0
+    // Non-null while readLoop is executing onMessage for the active CH_CMD socket.
     private var commandProcessing: Socket? = null
     private var closedHook: ((String) -> Unit)? = null
     private var watch: Job? = null
@@ -54,7 +69,11 @@ class WifiChannelLink(
     override val connected: Boolean get() = running.get() && synchronized(sockets) { sockets.containsKey(CarLifeProtocol.CH_CMD) }
     internal val commandGeneration: Long get() = synchronized(sockets) { cmdGeneration.toLong() }
 
-    /** Called on admissionDispatcher, just like acceptance and disconnect callbacks. */
+    /**
+     * Retires a stalled `CH_CMD` connection matching [expectedGeneration] if it is not actively
+     * processing a message and [stillWaiting] holds. Called on [admissionDispatcher], just like
+     * acceptance and disconnect callbacks.
+     */
     internal fun retryCommand(expectedGeneration: Long, stillWaiting: () -> Boolean = { true }): Boolean {
         val command = synchronized(sockets) {
             if (cmdGeneration.toLong() != expectedGeneration) return false
@@ -92,7 +111,7 @@ class WifiChannelLink(
                             tune(s, channel)
                             val stale = synchronized(sockets) { sockets[channel] }
                             if (stale != null && channel == CarLifeProtocol.CH_CMD) {
-                                DiagLog.w(tag, "WIFI ${CarLifeProtocol.channelName(channel)} connected again while the old one was still open, starting the connection over")
+                                DiagLog.w(tag, "Head unit reconnected on command channel while previous socket was open, restarting session | channel=${CarLifeProtocol.channelName(channel)}")
                                 dropAll()
                                 onClosed("head unit connected again")
                             }
@@ -146,15 +165,17 @@ class WifiChannelLink(
                         }
                     }
                 } catch (t: Throwable) {
-                    if (running.get()) DiagLog.w(tag, "WIFI ${CarLifeProtocol.channelName(channel)} server ended: ${t.message}")
+                    if (running.get()) DiagLog.w(tag, "Wi-Fi server socket loop ended unexpectedly | channel=${CarLifeProtocol.channelName(channel)} error=${t.message ?: t.javaClass.simpleName}")
                 }
             }
         }
     }
 
+    /** Applies TCP low-latency, linger-zero (fast port reuse), buffer sizing, and QoS traffic class per channel. */
     private fun tune(s: Socket, channel: Int) {
         runCatching { s.tcpNoDelay = true }
         runCatching { s.keepAlive = true }
+        // Force RST on close so reconnecting head units do not collide with lingering sockets.
         runCatching { s.setSoLinger(true, 0) }
         runCatching { s.receiveBufferSize = BUFFER }
         runCatching {
@@ -173,6 +194,10 @@ class WifiChannelLink(
         else -> null
     }
 
+    /**
+     * Atomically clears all channel sockets/writers and bumps [cmdGeneration], optionally guarded
+     * by [expectedCommand] and [canDrop] under the `sockets` lock.
+     */
     private fun dropAll(expectedCommand: Socket? = null, canDrop: () -> Boolean = { true }): Boolean {
         val all = synchronized(sockets) {
             if (expectedCommand != null && sockets[CarLifeProtocol.CH_CMD] !== expectedCommand) return false
@@ -193,6 +218,10 @@ class WifiChannelLink(
 
     private fun sinceProgress(): Long = android.os.SystemClock.elapsedRealtime() - progressAt
 
+    /**
+     * Periodically checks head unit liveness while [s] is the active `CH_CMD` socket,
+     * keeping the link open as long as either reachability probes or recent traffic succeed.
+     */
     private fun watchCar(scope: CoroutineScope, s: Socket) {
         watch?.cancel()
         watch = scope.launch(Dispatchers.IO) {
@@ -202,12 +231,12 @@ class WifiChannelLink(
                 if (s.isClosed || synchronized(sockets) { sockets[CarLifeProtocol.CH_CMD] !== s }) break
                 val reachable = probeCar(s)
                 if (CarWatch.alive(reachable, sinceProgress())) {
-                    if (!reachable) DiagLog.i(tag, "the head unit did not answer a ping but is still taking data, keeping the connection")
+                    if (!reachable) DiagLog.i(tag, "Head unit did not answer ping, keeping connection because traffic is active | idleMs=${sinceProgress()}")
                     misses = 0
                     continue
                 }
                 misses++
-                DiagLog.w(tag, "the head unit did not answer a ping and took no data for ${sinceProgress() / 1000}s ($misses)")
+                DiagLog.w(tag, "Head unit missed ping and sent no data recently, retrying reachability check | idleSec=${sinceProgress() / 1000} misses=$misses")
                 if (misses < 2) {
                     delay(REACH_RETRY_MS)
                     val again = probeCar(s)
@@ -217,7 +246,7 @@ class WifiChannelLink(
                     }
                     misses++
                 }
-                DiagLog.w(tag, "the head unit is gone, closing the connection")
+                DiagLog.w(tag, "Head unit stopped answering pings and traffic, closing connection | idleSec=${sinceProgress() / 1000} misses=$misses")
                 withContext(admissionDispatcher) {
                     if (dropAll(expectedCommand = s)) closedHook?.invoke("head unit stopped answering")
                 }
@@ -228,9 +257,10 @@ class WifiChannelLink(
 
     private fun probeCar(s: Socket): Boolean = CarWatch.probe(
         { s.inetAddress.isReachable(REACH_TIMEOUT_MS) },
-        { DiagLog.w(tag, "head unit reachability check failed: ${it.javaClass.simpleName} ${it.message}") }
+        { DiagLog.w(tag, "Head unit reachability check failed | error=${it.javaClass.simpleName} msg=${it.message.orEmpty()}") }
     )
 
+    /** Reads length-prefixed CarLife frames from [s] until EOF, protocol error, or socket replacement. */
     private fun readLoop(channel: Int, s: Socket, onMessage: LinkMessage) {
         try {
             val i = java.io.BufferedInputStream(s.getInputStream(), 32 * 1024)
@@ -259,7 +289,7 @@ class WifiChannelLink(
                 }
             }
         } catch (t: Throwable) {
-            if (running.get()) DiagLog.d(tag, "WIFI ${CarLifeProtocol.channelName(channel)} read ended: ${t.message}")
+            if (running.get()) DiagLog.d(tag, "Wi-Fi channel read loop ended | channel=${CarLifeProtocol.channelName(channel)} error=${t.message ?: t.javaClass.simpleName}")
         } finally {
             runCatching { s.close() }
             var writer: CarLifeWriter<ByteArray>? = null
@@ -294,9 +324,9 @@ class WifiChannelLink(
             true
         } catch (t: Throwable) {
             if (!running.get() || s.isClosed) {
-                DiagLog.d(tag, "WIFI ${CarLifeProtocol.channelName(channel)} write ended: ${t.message}")
+                DiagLog.d(tag, "Wi-Fi channel write ended because socket closed | channel=${CarLifeProtocol.channelName(channel)} error=${t.message ?: t.javaClass.simpleName}")
             } else {
-                DiagLog.e(tag, "WIFI ${CarLifeProtocol.channelName(channel)} write failed", t)
+                DiagLog.e(tag, "Wi-Fi channel write failed | channel=${CarLifeProtocol.channelName(channel)}", t)
             }
             runCatching { s.close() }
             false
@@ -324,7 +354,15 @@ class WifiChannelLink(
     }
 }
 
+/**
+ * Network binding, interface discovery, and subnet helpers for Wi-Fi Direct and Hotspot links.
+ */
 object NetUtil {
+    /**
+     * Binds a `ServerSocket` on [port] with `SO_REUSEADDR`, retrying until [alive] becomes false.
+     * Invokes [onBusy] once after [BUSY_AFTER_TRIES] consecutive `BindException`s (if non-null),
+     * or throws after 40 attempts when [onBusy] is `null`.
+     */
     suspend fun listen(port: Int, onBusy: (() -> Unit)? = null, alive: () -> Boolean): ServerSocket? {
         var tries = 0
         while (alive()) {
@@ -337,7 +375,7 @@ object NetUtil {
                 runCatching { ss.close() }
                 tries++
                 if (onBusy == null && tries >= 40) throw e
-                if (tries == 1) DiagLog.d("Link", "port $port is still in use, trying again")
+                if (tries == 1) DiagLog.d("Link", "TCP port is still in use, retrying bind | port=$port")
                 if (onBusy != null && tries == BUSY_AFTER_TRIES) onBusy()
                 delay(if (tries < BUSY_AFTER_TRIES) 250 else 2000)
             }
@@ -347,6 +385,7 @@ object NetUtil {
 
     private const val BUSY_AFTER_TRIES = 8
 
+    /** Returns the first active non-loopback site-local IPv4 address on the device, or `null`. */
     fun localIpv4(): String? = try {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback }
@@ -357,6 +396,7 @@ object NetUtil {
         null
     }
 
+    /** Returns the IPv4 address assigned to the given Wi-Fi Direct [iface], or `null`. */
     fun wifiDirectIpv4(iface: String?): String? = try {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !iface.isNullOrBlank() && it.name == iface }
@@ -367,12 +407,14 @@ object NetUtil {
         null
     }
 
+    /** Returns `true` if any `p2p-*` network interface is currently up. */
     fun p2pGroupUp(): Boolean = try {
         NetworkInterface.getNetworkInterfaces().toList().any { it.isUp && it.name.startsWith("p2p-") }
     } catch (_: Throwable) {
         false
     }
 
+    /** Reads Android sticky AP and tethering broadcasts to identify active hotspot interface names. */
     fun apInterfaces(context: android.content.Context?): Set<String> {
         val out = LinkedHashSet<String>()
         if (context == null) return out
@@ -380,6 +422,7 @@ object NetUtil {
             val f = android.content.IntentFilter(action)
             if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(null, f, android.content.Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(null, f)
         }.getOrNull()
+        // wifi_state == 13 corresponds to WifiManager.WIFI_AP_STATE_ENABLED.
         sticky("android.net.wifi.WIFI_AP_STATE_CHANGED")?.let { i ->
             if (i.getIntExtra("wifi_state", -1) == 13) i.getStringExtra("wifi_ap_interface_name")?.takeIf { it.isNotBlank() }?.let { out += it }
         }
@@ -398,6 +441,10 @@ object NetUtil {
         }.getOrDefault(emptySet())
     }
 
+    /**
+     * Returns active hotspot `NetworkInterface`s, preferring explicit AP/tether broadcast names and
+     * falling back to common SoftAP interface prefixes while excluding Wi-Fi client interfaces.
+     */
     fun hotspotInterfaces(context: android.content.Context? = null): List<NetworkInterface> = try {
         val all = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
         val named = apInterfaces(context)
@@ -411,14 +458,17 @@ object NetUtil {
         emptyList()
     }
 
+    /** Returns the first IPv4 address bound to an active hotspot interface, or `null`. */
     fun hotspotIpv4(context: android.content.Context? = null): String? =
         hotspotInterfaces(context).flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address }?.hostAddress
 
+    /** Returns `(address, prefixLength)` pairs for all active hotspot IPv4 interfaces. */
     fun hotspotAddresses(context: android.content.Context?): List<Pair<Inet4Address, Int>> =
         hotspotInterfaces(context).flatMap { n -> n.interfaceAddresses.mapNotNull { a -> (a.address as? Inet4Address)?.let { it to a.networkPrefixLength.toInt() } } }
 
     private val HOTSPOT_NAMES = listOf("swlan", "ap", "softap", "wlan1", "wlan2", "wifi_ap")
 
+    /** Returns distinct IPv4 broadcast addresses for up, non-loopback interfaces matching [include]. */
     fun broadcastAddresses(include: (String) -> Boolean): List<InetAddress> = try {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback && include(it.name) }
@@ -430,6 +480,7 @@ object NetUtil {
         emptyList()
     }
 
+    /** Finds the local network interface whose subnet contains [remote], or `"lo"` for loopback. */
     fun interfaceFor(remote: InetAddress): String? = try {
         if (remote.isLoopbackAddress) "lo"
         else NetworkInterface.getNetworkInterfaces().toList()
@@ -456,11 +507,14 @@ object NetUtil {
     }
 }
 
+/** Reachability/liveness helper for [WifiChannelLink.watchCar]. */
 internal object CarWatch {
     const val TAKING_DATA_MS = 15_000L
 
+    /** Considers the head unit alive if it answered a probe or sent/received traffic within [TAKING_DATA_MS]. */
     fun alive(answeredPing: Boolean, sinceProgressMs: Long): Boolean = answeredPing || sinceProgressMs < TAKING_DATA_MS
 
+    /** Executes [check], catching and reporting exceptions via [onError] and returning `false`. */
     fun probe(check: () -> Boolean, onError: (Exception) -> Unit): Boolean = try {
         check()
     } catch (e: Exception) {

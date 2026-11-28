@@ -27,6 +27,10 @@ import app.ft.ui.components.Option
 import app.ft.ui.components.PickSetting
 import app.ft.ui.theme.Localized
 
+/**
+ * Picker for the CarLife head-unit join timeout ([JoinWatch]), offering preset durations
+ * and a validated custom-seconds dialog bounded by [JoinWatch.MIN_TIMEOUT_SECONDS]..[JoinWatch.MAX_TIMEOUT_SECONDS].
+ */
 @Composable
 internal fun CarJoinTimeoutSetting(initial: Int, onChange: (Int) -> Unit) {
     var timeout by remember(initial) { mutableIntStateOf(initial) }

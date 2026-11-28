@@ -8,7 +8,12 @@ import android.view.Surface;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * Manages virtual displays ("panes") rendered onto client {@link Surface}s, along with rotation
+ * locking, letterbox aspect overrides, and app window-ownership tracking while panes are visible.
+ */
 public final class Displays {
+    // Mirror DisplayManager.VIRTUAL_DISPLAY_FLAG_* constants (several are @hide / system flags).
     private static final int PUBLIC = 1;
     private static final int PRESENTATION = 1 << 1;
     private static final int OWN_CONTENT_ONLY = 1 << 3;
@@ -19,6 +24,7 @@ public final class Displays {
     private static final int ALWAYS_UNLOCKED = 1 << 12;
     private static final int OWN_FOCUS = 1 << 14;
 
+    /** Active virtual display pane and metadata for the app currently hosted on it. */
     public static final class Pane {
         public final String name;
         public final VirtualDisplay display;
@@ -36,6 +42,7 @@ public final class Displays {
             this.height = height;
         }
 
+        /** Returns the Android display ID assigned to this virtual display. */
         public int id() {
             return display.getDisplay().getDisplayId();
         }
@@ -43,14 +50,22 @@ public final class Displays {
 
     private final Map<String, Pane> panes = new LinkedHashMap<>();
 
+    /** Returns the pane registered under {@code name}, or {@code null} if none exists. */
     public synchronized Pane pane(String name) {
         return panes.get(name);
     }
 
+    /** Opens or reattaches a persistent pane backed by {@code surface}. */
     public synchronized Pane open(String name, Surface surface, int width, int height, int dpi) {
         return open(name, surface, width, height, dpi, false);
     }
 
+    /**
+     * Opens a virtual display pane or reattaches a new {@link Surface} to an existing one.
+     *
+     * <p>Reattaching preserves the running app on the virtual display and resizes only if
+     * dimensions changed. Newly created panes have rotation locked via {@link #holdStill(int)}.
+     */
     public synchronized Pane open(String name, Surface surface, int width, int height, int dpi, boolean temporary) {
         Pane existing = panes.get(name);
         if (existing != null) {
@@ -82,6 +97,7 @@ public final class Displays {
         return pane;
     }
 
+    /** Locks virtual display {@code id} to natural orientation so portrait apps cannot rotate it. */
     private static void holdStill(int id) {
         String d = " -d " + id;
         String out = Apps.shell("cmd window fixed-to-user-rotation" + d + " enabled; "
@@ -95,6 +111,7 @@ public final class Displays {
     private boolean boxed;
     private Thread watcher;
 
+    /** Applies shared display overrides (4:3 portrait letterbox) and starts the pane app watcher. */
     private void showing() {
         if (Apps.leaveSystemAlone) {
             return;
@@ -102,6 +119,7 @@ public final class Displays {
         if (!boxed) {
             boxed = true;
             Apps.remember(BOXES);
+            // Force portrait-only apps into a wider 4:3 letterbox instead of phone-tall strips.
             String out = Apps.shell("cmd window set-letterbox-style --aspectRatio " + UPRIGHT_ASPECT);
             Log.i("apps that ask for portrait get a " + UPRIGHT_ASPECT + " box" + (out == null || out.isEmpty() ? "" : " (" + out.replace('\n', ' ') + ")"));
         }
@@ -112,6 +130,7 @@ public final class Displays {
         }
     }
 
+    /** Restores letterbox and app overrides once every pane is detached or closed. */
     private void showingNothing() {
         for (Pane pane : panes.values()) {
             if (pane.shown) {
@@ -127,6 +146,7 @@ public final class Displays {
         Apps.forget();
     }
 
+    /** Returns a snapshot of display IDs for panes currently marked {@code shown}. */
     private synchronized int[] shownIds() {
         int[] ids = new int[panes.size()];
         int n = 0;
@@ -138,6 +158,7 @@ public final class Displays {
         return java.util.Arrays.copyOf(ids, n);
     }
 
+    /** Periodically polls visible panes to enforce window ownership for any newly launched apps. */
     private void watch() {
         while (true) {
             try {
@@ -153,6 +174,12 @@ public final class Displays {
         }
     }
 
+    /**
+     * Creates a {@link VirtualDisplay} using the richest flag set accepted by the current OS.
+     *
+     * <p>System flags such as {@link #TRUSTED}, {@link #OWN_DISPLAY_GROUP}, {@link #ALWAYS_UNLOCKED},
+     * and {@link #OWN_FOCUS} are progressively stripped on failure so older or stricter ROMs still succeed.
+     */
     private VirtualDisplay create(String name, Surface surface, int width, int height, int dpi, boolean temporary) {
         DisplayManager manager = displayManager();
         if (manager == null) {
@@ -184,6 +211,7 @@ public final class Displays {
 
     private static DisplayManager made;
 
+    /** Builds a {@link DisplayManager} bound to {@link FakeContext} so shell privileges apply. */
     private static synchronized DisplayManager displayManager() {
         if (made != null) {
             return made;
@@ -201,6 +229,7 @@ public final class Displays {
         }
     }
 
+    /** Detaches the output {@link Surface} from {@code name} while keeping the virtual display alive. */
     public synchronized boolean detach(String name) {
         Pane pane = panes.get(name);
         if (pane == null) {
@@ -216,6 +245,7 @@ public final class Displays {
         return true;
     }
 
+    /** Closes and releases the virtual display for {@code name} and cleans up its assistant if present. */
     public synchronized void close(String name) {
         Pane pane = panes.remove(name);
         if (pane == null) {
@@ -230,6 +260,7 @@ public final class Displays {
         showingNothing();
     }
 
+    /** Releases all open panes and restores system display overrides. */
     public synchronized void closeAll() {
         for (Pane pane : panes.values()) {
             if (pane.assistant != null) pane.assistant.close();

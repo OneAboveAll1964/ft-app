@@ -20,12 +20,14 @@ import javax.crypto.spec.GCMParameterSpec
 internal class IccoaTrustedCarKey(context: Context, vehicleProfileId: String = Prefs(context).profileId) {
     private val prefs = context.getSharedPreferences(IccoaVehicleStores.name("iccoa-trusted-quick-v1", vehicleProfileId), Context.MODE_PRIVATE)
 
+    /** Loads and authenticates the 64-byte OEM car public key bound to [profileId] and [carName]. */
     fun load(profileId: String, carName: String): ByteArray? {
         if (carName.isBlank()) return null
         val sealed = prefs.getString("car_auth_pk", null) ?: return null
         return runCatching {
             val key = key(false) ?: return null
             val input = Base64.getDecoder().decode(sealed)
+            // Expected layout: 12-byte GCM IV + 64-byte raw EC point + 16-byte GCM tag.
             require(input.size == 12 + 64 + 16)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, input.copyOfRange(0, 12)))
@@ -34,6 +36,7 @@ internal class IccoaTrustedCarKey(context: Context, vehicleProfileId: String = P
         }.getOrNull()
     }
 
+    /** Pins [verifiedPublicKey] on first NORMAL pairing, or confirms it matches the existing key without overwriting. */
     fun saveIfAbsent(profileId: String, carName: String, verifiedPublicKey: ByteArray): Boolean {
         if (carName.isBlank() || verifiedPublicKey.size != 64) return false
         val existing = load(profileId, carName)
@@ -52,10 +55,12 @@ internal class IccoaTrustedCarKey(context: Context, vehicleProfileId: String = P
     /** Only the owner can explicitly forget a verified car after HU replacement/reset. */
     fun clear(): Boolean = prefs.edit().remove("car_auth_pk").commit()
 
+    /** Constructs AAD tying the sealed public key to [profileId] and normalized [carName]. */
     private fun binding(profileId: String, carName: String) =
         ("FT_ICCOA_CAR_AUTH_V1|" + profileId + "|" + carName.trim().lowercase(Locale.ROOT))
             .toByteArray(Charsets.UTF_8)
 
+    /** Retrieves or lazily creates the non-exportable 256-bit AES-GCM key in AndroidKeyStore. */
     private fun key(create: Boolean): SecretKey? {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (store.containsAlias(ALIAS)) return store.getKey(ALIAS, null) as? SecretKey

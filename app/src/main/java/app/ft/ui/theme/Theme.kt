@@ -80,12 +80,17 @@ val FTTypography = Typography(
     labelMedium = androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.4.sp)
 )
 
+/** Computes whether dark mode is currently active based on the user's [Looks] preference and system theme. */
 @Composable
 fun rememberDark(): Boolean {
     val mode by Looks.mode.collectAsState()
     return Looks.dark(mode, isSystemInDarkTheme())
 }
 
+/**
+ * Main Material 3 expressive theme for the phone UI, supporting Android 12+ dynamic color
+ * when [dynamic] is true and applying vertically centered digit line-height alignment.
+ */
 @Composable
 fun FTTheme(dark: Boolean = rememberDark(), dynamic: Boolean = true, content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -102,6 +107,7 @@ fun FTTheme(dark: Boolean = rememberDark(), dynamic: Boolean = true, content: @C
     )
 }
 
+/** Material 3 expressive dark theme tailored for the car display, tinted with [accent]. */
 @Composable
 fun CarTheme(accent: Color = Mint, content: @Composable () -> Unit) {
     MaterialExpressiveTheme(
@@ -135,6 +141,11 @@ private fun Typography.map(fix: (TextStyle) -> TextStyle) = copy(
     labelSmallEmphasized = fix(labelSmallEmphasized)
 )
 
+/**
+ * Adjusts [LineHeightStyle] so Latin digits (`0-9`) sit visually centered within the line box.
+ * Standard font ascent/descent leaves extra space for accents/descenders, which otherwise makes
+ * numeric badges and clock readouts look shifted downward inside chips and cards.
+ */
 private fun TextStyle.digitsCentered(resolver: FontFamily.Resolver, density: Density): TextStyle {
     if (!fontSize.isSp || !lineHeight.isSp) return this
     val typeface = runCatching {

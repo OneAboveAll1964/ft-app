@@ -18,14 +18,21 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Connection state of the Android Bluetooth Hands-Free Profile (HFP). */
 enum class BluetoothCallsStatus { CHECKING, CONNECTED, DISCONNECTED, OFF, PERMISSION_REQUIRED, UNAVAILABLE }
 
+/** Snapshot of HFP availability and currently connected hands-free device labels. */
 data class BluetoothCallsState(
     val status: BluetoothCallsStatus = BluetoothCallsStatus.CHECKING,
     val devices: List<String> = emptyList()
 )
 
-/** Observes the real HFP profile; BLE discovery and an ACL connection are not call audio. */
+/**
+ * Observes the real HFP profile; BLE discovery and an ACL connection are not call audio.
+ *
+ * Binds to [BluetoothProfile.HEADSET], listens for adapter and headset connection broadcasts,
+ * and exposes the current state via [state].
+ */
 @SuppressLint("MissingPermission")
 class BluetoothCalls(
     context: Context,
@@ -38,12 +45,14 @@ class BluetoothCalls(
 ) : AutoCloseable {
     private val context = context.applicationContext
     private val mutableState = MutableStateFlow(BluetoothCallsState())
+    /** Observable HFP call-audio status and connected device names/addresses. */
     val state: StateFlow<BluetoothCallsState> = mutableState
     private var profile: BluetoothProfile? = null
     private var serviceAvailable = false
     private var listener: BluetoothProfile.ServiceListener? = null
     private var registered = false
     private var closed = false
+    // Guard against OEM Bluetooth stacks that never fire onServiceConnected.
     private val timeout = Runnable {
         if (!closed && mutableState.value.status == BluetoothCallsStatus.CHECKING) {
             publish(BluetoothCallsState(BluetoothCallsStatus.UNAVAILABLE))
@@ -52,6 +61,7 @@ class BluetoothCalls(
     private fun requestProfile() {
         val callback = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(id: Int, proxy: BluetoothProfile) {
+                // Close late bindings if this watcher was already closed or superseded.
                 if (closed || listener !== this) {
                     runCatching { adapter?.closeProfileProxy(id, proxy) }
                     return
@@ -101,6 +111,7 @@ class BluetoothCalls(
         override fun onReceive(context: Context?, intent: Intent?) { refresh() }
     }
 
+    /** Registers Bluetooth state/HFP broadcast receivers and performs an initial [refresh]. */
     fun start() {
         if (closed) return
         if (!registered) {
@@ -111,11 +122,12 @@ class BluetoothCalls(
                     addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
                 }, ContextCompat.RECEIVER_EXPORTED)
                 registered = true
-            }.onFailure { DiagLog.w("BluetoothCalls", "HFP broadcasts unavailable: ${it.javaClass.simpleName}") }
+            }.onFailure { DiagLog.w("BluetoothCalls", "Could not register HFP broadcast receiver; relying on manual refresh | error=${it.javaClass.simpleName}") }
         }
         refresh()
     }
 
+    /** Re-evaluates permissions, adapter power state, and connected HFP devices. */
     fun refresh() {
         if (closed) return
         try {
@@ -131,6 +143,7 @@ class BluetoothCalls(
                 }
                 profile != null && serviceAvailable -> {
                     val devices = profile!!.connectedDevices
+                    // Redact unrelated paired devices (e.g., personal headsets) from diagnostic logs unless opted in.
                     val loggedDevices = runCatching {
                         val prefs = Prefs(context)
                         val carAddress = (if (prefs.carProtocol == CarProtocol.CARLIFE) prefs.carLifeVehicleAddress else "")
@@ -152,7 +165,7 @@ class BluetoothCalls(
             publish(BluetoothCallsState(BluetoothCallsStatus.PERMISSION_REQUIRED))
         } catch (e: Exception) {
             publish(BluetoothCallsState(BluetoothCallsStatus.UNAVAILABLE))
-            DiagLog.w("BluetoothCalls", "HFP query failed: ${e.javaClass.simpleName}")
+            DiagLog.w("BluetoothCalls", "Failed to query HFP call-audio state; marking HFP unavailable | error=${e.javaClass.simpleName}")
         }
     }
 
@@ -161,13 +174,31 @@ class BluetoothCalls(
         if (mutableState.value != value) {
             mutableState.value = value
         }
-        val text = "HFP ${value.status}; devices=${loggedDevices.joinToString().ifBlank { "none shown" }}"
+        val summary = when (value.status) {
+            BluetoothCallsStatus.CHECKING -> "Checking Bluetooth HFP call-audio profile"
+            BluetoothCallsStatus.CONNECTED -> "Bluetooth HFP call audio connected"
+            BluetoothCallsStatus.DISCONNECTED -> "Bluetooth HFP call audio disconnected"
+            BluetoothCallsStatus.OFF -> "Bluetooth adapter is off; HFP call audio unavailable"
+            BluetoothCallsStatus.PERMISSION_REQUIRED -> "Bluetooth permission missing; cannot inspect HFP call audio"
+            BluetoothCallsStatus.UNAVAILABLE -> "Bluetooth HFP call-audio profile unavailable"
+        }
+        val text = if (value.status == BluetoothCallsStatus.CONNECTED || value.devices.isNotEmpty()) {
+            val devicesLabel = when {
+                loggedDevices.isNotEmpty() -> loggedDevices.joinToString(", ")
+                value.devices.isNotEmpty() -> "omitted"
+                else -> "none"
+            }
+            "$summary | status=${value.status} devices=$devicesLabel"
+        } else {
+            "$summary | status=${value.status}"
+        }
         if (text != lastLog) {
             lastLog = text
             DiagLog.i("BluetoothCalls", text)
         }
     }
 
+    /** Unregisters receivers, cancels pending timeouts, and releases the HFP profile proxy. */
     override fun close() {
         if (closed) return
         closed = true

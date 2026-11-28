@@ -6,6 +6,10 @@ package app.ft.iccoa
  * selects where to attempt strict OEM EC-key authentication.
  */
 internal object IccoaReceiverCandidate {
+    /**
+     * Picks the unique freshest connectable, hinted peer matching [savedToken] within [maxAgeMs].
+     * Returns null if none match or if multiple peers tie for the newest timestamp.
+     */
     fun select(peers: List<IccoaPeer>, savedToken: String, nowElapsedMs: Long,
                maxAgeMs: Long = 4_000L): IccoaPeer? {
         if (savedToken.isBlank()) return null
@@ -18,10 +22,15 @@ internal object IccoaReceiverCandidate {
         return candidates.filter { it.lastSeenElapsedMs == newest }.singleOrNull()
     }
 
+    /** Returns true if [peer] was seen recently enough relative to [nowElapsedMs]. */
     fun fresh(peer: IccoaPeer, nowElapsedMs: Long, maxAgeMs: Long = 4_000L): Boolean =
         peer.lastSeenElapsedMs > 0L && nowElapsedMs >= peer.lastSeenElapsedMs &&
             nowElapsedMs - peer.lastSeenElapsedMs <= maxAgeMs
 
+    /**
+     * Selects a remembered peer using [token] first, then exact [address], and finally a unique
+     * hinted [name] match once [scanComplete] is true.
+     */
     fun selectRemembered(peers: List<IccoaPeer>, address: String, name: String,
                          token: String, scanComplete: Boolean, nowElapsedMs: Long): IccoaPeer? {
         if (address.isBlank()) return null

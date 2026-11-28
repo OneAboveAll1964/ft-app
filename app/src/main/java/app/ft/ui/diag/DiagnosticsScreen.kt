@@ -37,6 +37,10 @@ import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/**
+ * Live diagnostic log viewer backed by [DiagLog.entries], with per-tag chip filtering,
+ * log-level coloring, automatic scroll to the newest entry, and a shortcut to [SystemReportHelp].
+ */
 @Composable
 fun DiagnosticsScreen(pad: PaddingValues) {
     var systemHelp by rememberSaveable { mutableStateOf(false) }
@@ -62,6 +66,7 @@ fun DiagnosticsScreen(pad: PaddingValues) {
             FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text(stringResource(R.string.log_filter_all)) })
             tags.forEach { t -> FilterChip(selected = filter == t, onClick = { filter = if (filter == t) null else t }, label = { Text(t) }) }
         }
+        // Force LTR layout so timestamps and padded log tags align cleanly even under RTL locales.
         LeftToRight {
             LazyColumn(
                 Modifier.fillMaxSize(),

@@ -1,11 +1,13 @@
 package app.ft.core
 
+/** Track metadata reported by the active media source or projection session. */
 data class MusicTrack(
     val id: Long,
     val title: String,
     val artist: String,
     val album: String,
     val durationSeconds: Int,
+    /** Encoded album artwork bytes, if provided. */
     val art: ByteArray? = null
 )
 

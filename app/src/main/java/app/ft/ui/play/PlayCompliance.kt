@@ -40,6 +40,10 @@ object PlayLinks {
     const val LICENSE = "https://github.com/OneAboveAll1964/ft-app/blob/main/LICENSE"
 }
 
+/**
+ * Identifies an accessibility-service feature that requires an explicit Google Play
+ * prominent disclosure before directing the user to system Accessibility settings.
+ */
 enum class AccessibilityUse(@StringRes val title: Int, @StringRes val body: Int) {
     TOUCH(R.string.play_touch_title, R.string.play_touch_body),
     AA_STARTER(R.string.play_starter_title, R.string.play_starter_body)
@@ -69,6 +73,7 @@ fun rememberAccessibilityConsent(use: AccessibilityUse, open: () -> Unit): () ->
     return { asking = true }
 }
 
+// Core runtime permissions surfaced in the upfront Play disclosure dialog.
 private val explained = listOf(
     R.string.perm_nearby to R.string.perm_nearby_why,
     R.string.perm_location to R.string.perm_location_why,
@@ -98,6 +103,7 @@ fun PermissionsDisclosure(onContinue: () -> Unit, onLater: () -> Unit) {
     )
 }
 
+// Full catalog of runtime and special permissions explained on the About screen.
 private val allExplained = listOf(
     R.string.perm_nearby to R.string.perm_nearby_why,
     R.string.perm_location to R.string.perm_location_why,
@@ -115,6 +121,7 @@ private val allExplained = listOf(
     R.string.perm_helper to R.string.perm_helper_why
 )
 
+/** Renders a single permission title and its user-facing justification. */
 @Composable
 private fun Reason(@StringRes title: Int, @StringRes why: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -123,6 +130,10 @@ private fun Reason(@StringRes title: Int, @StringRes why: Int) {
     }
 }
 
+/**
+ * About & compliance settings page showing app version, privacy/source/license links,
+ * full permission explanations, and a button to re-trigger runtime permission requests.
+ */
 @Composable
 fun AboutSettings() {
     val context = LocalContext.current

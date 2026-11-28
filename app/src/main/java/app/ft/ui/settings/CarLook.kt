@@ -97,26 +97,37 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// Reference car display canvas dimensions used to scale the live preview uniformly.
 private const val CAR_W = 1280f
 private const val CAR_H = 480f
 
+/**
+ * Ephemeral UI state for the car-screen preview header: tracks whether the day or night
+ * variant is currently previewed, and increments [pillTick] to briefly flash the AA return pill.
+ */
 @Stable
 class CarPreviewState(night: Boolean) {
     var night by mutableStateOf(night)
     var pillTick by mutableIntStateOf(0)
 }
 
+/** Creates and remembers a [CarPreviewState] initialized from the active [CarStyles] configuration. */
 @Composable
 fun rememberCarPreviewState(): CarPreviewState {
     val style by CarStyles.current.collectAsState()
     return remember { CarPreviewState(style.dayNight && style.night) }
 }
 
+/** Persists a car-style preference mutation and immediately notifies [CarStyles] observers. */
 private fun save(change: () -> Unit) {
     change()
     CarStyles.reload()
 }
 
+/**
+ * Sticky header displaying a scaled live preview of the car launcher and, when day/night mode
+ * is enabled, a segmented toggle between day and night previews.
+ */
 @Composable
 fun CarPreviewHeader(preview: CarPreviewState, pinned: Boolean) {
     val style by CarStyles.current.collectAsState()
@@ -133,6 +144,7 @@ fun CarPreviewHeader(preview: CarPreviewState, pinned: Boolean) {
         }
     }
     Column(
+        // Bleed 16dp past the parent LazyColumn's horizontal contentPadding so the sticky background spans edge-to-edge.
         Modifier.layout { measurable, constraints ->
             val side = 16.dp.roundToPx()
             val wide = constraints.copy(maxWidth = constraints.maxWidth + side * 2, minWidth = constraints.minWidth + side * 2)
@@ -145,6 +157,7 @@ fun CarPreviewHeader(preview: CarPreviewState, pinned: Boolean) {
             Modifier.fillMaxWidth().aspectRatio(CAR_W / CAR_H).clip(RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
+            // Render at fixed virtual 1280x480 dp and scale down via graphicsLayer to match the car layout accurately.
             val scale = maxWidth.value / CAR_W
             Box(Modifier.requiredSize(CAR_W.dp, CAR_H.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
                 CarPreview(style.copy(night = style.dayNight && preview.night), Modifier.fillMaxSize(), pill = pill)
@@ -168,6 +181,7 @@ fun CarPreviewHeader(preview: CarPreviewState, pinned: Boolean) {
     }
 }
 
+/** Background wallpaper (preset picture, gradient, or user photo), accent color, and day/night overrides. */
 @Composable
 fun CarColourSettings(preview: CarPreviewState) {
     val p = FTApp.instance.prefs
@@ -237,6 +251,7 @@ fun CarColourSettings(preview: CarPreviewState) {
     }
 }
 
+/** Car home layout settings: clock side, grid column count, and visibility toggles for built-in cards. */
 @Composable
 fun CarHomeSettings() {
     val p = FTApp.instance.prefs
@@ -244,6 +259,7 @@ fun CarHomeSettings() {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Section(stringResource(R.string.look_section_home))
+    // carInfoRight means trailing side in the active layout direction; XOR with rtl to map to physical left/right.
     val clockOnRight = style.infoRight != rtl
     PickSetting(
         stringResource(R.string.look_clock_side),
@@ -266,6 +282,7 @@ fun CarHomeSettings() {
     Toggle(stringResource(R.string.look_show_aa), style.showAa) { on -> save { p.carShowAa = on } }
 }
 
+/** Configuration for the 3-column car launcher tile grid, default Maps app, and reset-to-defaults action. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CarButtonSettings() {
@@ -298,6 +315,7 @@ fun CarButtonSettings() {
                 ChipBody(label = stringResource(R.string.action_add)) { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(24.dp)) }
             }
         }
+        // Pad the final row with invisible weighted spacers so tiles stay aligned to the 3-column grid.
         repeat((3 - (style.tiles.size + if (style.tiles.size < CarStyle.MAX_TILES) 1 else 0) % 3) % 3) {
             Box(Modifier.weight(1f))
         }
@@ -336,6 +354,7 @@ fun CarButtonSettings() {
     }
 }
 
+/** Toggles and units for car home widgets (weather, battery, speed, coordinates, course, calendar) plus permission prompts. */
 @Composable
 fun CarWidgetSettings() {
     val p = FTApp.instance.prefs
@@ -390,6 +409,7 @@ fun CarWidgetSettings() {
     }
 }
 
+/** Placement picker for the floating return-to-FT pill overlay shown over Android Auto. */
 @Composable
 fun CarCornerSettings(preview: CarPreviewState) {
     val p = FTApp.instance.prefs
@@ -409,6 +429,7 @@ fun CarCornerSettings(preview: CarPreviewState) {
     }
 }
 
+/** Picker for the tile or app to automatically open as soon as the car connects. */
 @Composable
 fun CarConnectSettings() {
     val p = FTApp.instance.prefs
@@ -443,6 +464,10 @@ private fun Section(title: String, about: String? = null) {
     }
 }
 
+/**
+ * Horizontal swatch list of accent colors. When [allowSame] is true (used for night mode),
+ * prepends a `0` sentinel chip meaning "inherit the day accent".
+ */
 @Composable
 private fun Accents(chosen: Int, allowSame: Boolean, onPick: (Int) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -559,6 +584,7 @@ private fun installedApps(): List<AppCatalog.App> {
     return apps.orEmpty()
 }
 
+/** Bottom sheet listing built-in car tiles and installed apps for assigning or removing a launcher button. */
 @Composable
 private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Unit, removeLabel: String? = null, onPick: (String?) -> Unit) {
     val context = LocalContext.current

@@ -28,7 +28,9 @@ class AaStarterAccessibilityService : AccessibilityService() {
         @Volatile internal var instance: AaStarterAccessibilityService? = null
             private set
         private val mutableConnected = MutableStateFlow(false)
+        /** Emits whether Android currently has this accessibility service bound. */
         val connected: StateFlow<Boolean> = mutableConnected
+        /** Result of the most recent starter attempt, exposed for UI/diagnostics. */
         @Volatile var lastResult: AaSwitch.Result? = null
             private set
     }
@@ -53,7 +55,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
         instance = this
         mutableConnected.value = true
         overflowLabels = overflowLabels()
-        DiagLog.i("AA", "separate Android Auto starter connected; capabilities=${serviceInfo?.capabilities} flags=${serviceInfo?.flags}; overflow labels=${overflowLabels.size}")
+        DiagLog.i("AA", "Accessibility helper for starting Android Auto connected | capabilities=${serviceInfo?.capabilities} flags=${serviceInfo?.flags} overflowLabels=${overflowLabels.size}")
     }
 
     /** Called on main, before opening AA settings. An overlapping request is rejected. */
@@ -63,7 +65,8 @@ class AaStarterAccessibilityService : AccessibilityService() {
         val current = Request(token, AaStarterAttempt(SystemClock.elapsedRealtime() + TIMEOUT_MS), completed)
         request = current
         lastResult = null
-        DiagLog.i("AA", "Android Auto starter armed; timeout=${TIMEOUT_MS}ms")
+        DiagLog.i("AA", "Armed accessibility starter to open Android Auto head-unit server | port=$port timeoutMs=$TIMEOUT_MS")
+        // Use `current` as the Handler token so finish() can cancel only this attempt's callbacks.
         handler.postDelayed({
             if (request === current) finish(current, current.attempt.timeoutResult())
         }, current, TIMEOUT_MS)
@@ -78,6 +81,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
         return true
     }
 
+    /** Aborts the in-flight request matching [token] without returning to FT. */
     internal fun cancel(token: Any) {
         request?.takeIf { it.token === token }?.let { finish(it, AaSwitch.Result.FAILED, returnToFt = false, immediately = true) }
     }
@@ -107,19 +111,19 @@ class AaStarterAccessibilityService : AccessibilityService() {
             val observation = "aaWindow=$aaWindow server=$serverOn nodes=${nodes.visited} start=${nodes.start != null} stop=${nodes.stop != null} overflow=${nodes.overflow != null}"
             if (current.observation != observation) {
                 current.observation = observation
-                DiagLog.i("AA", "Android Auto starter: $observation")
+                DiagLog.i("AA", "Accessibility starter inspected active window | $observation")
             }
             when (current.attempt.next(SystemClock.elapsedRealtime(), false, aaWindow, serverOn,
                 nodes.start != null, nodes.stop != null, nodes.overflow != null)) {
                 AaStarterAttempt.Action.ON -> finish(current, AaSwitch.Result.ON)
                 AaStarterAttempt.Action.LOCKED -> finish(current, AaSwitch.Result.LOCKED, returnToFt = false)
                 AaStarterAttempt.Action.FAILED -> finish(current, if (current.attempt.expired(SystemClock.elapsedRealtime())) current.attempt.timeoutResult() else AaSwitch.Result.FOCUS_LOST)
-                AaStarterAttempt.Action.OPEN_MENU -> click(current, nodes.overflow!!, root!!.windowId, "open menu")
-                AaStarterAttempt.Action.START -> click(current, nodes.start!!, root!!.windowId, "start server")
+                AaStarterAttempt.Action.OPEN_MENU -> click(current, nodes.overflow!!, root!!.windowId, "open_menu")
+                AaStarterAttempt.Action.START -> click(current, nodes.start!!, root!!.windowId, "start_server")
                 AaStarterAttempt.Action.WAIT -> Unit
             }
         } catch (e: Exception) {
-            DiagLog.w("AA", "Android Auto starter failed (${e.javaClass.simpleName})")
+            DiagLog.w("AA", "Accessibility starter inspection failed; aborting attempt | error=${e.javaClass.simpleName}")
             finish(current, AaSwitch.Result.FAILED)
         }
     }
@@ -134,7 +138,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
                 finish(current, AaSwitch.Result.FOCUS_LOST, returnToFt = false)
             else -> {
                 val accepted = AaStarterNodes.click(node, windowId)
-                DiagLog.i("AA", "Android Auto starter action=$action accepted=$accepted")
+                DiagLog.i("AA", "Accessibility starter dispatched UI click | action=$action accepted=$accepted")
                 if (!accepted) finish(current, AaSwitch.Result.ACTION_REJECTED)
             }
         }
@@ -158,19 +162,34 @@ class AaStarterAccessibilityService : AccessibilityService() {
             }
             request = null
             lastResult = result
-            DiagLog.i("AA", "Android Auto starter completed: $result")
+            DiagLog.i("AA", "Accessibility starter finished (${resultDescription(result)}) | result=$result returnToFt=$returnToFt")
             current.completed(result)
         }
+        // Brief delay lets AA finish closing/updating its settings UI before returning to FT.
         if (immediately) complete.run() else handler.postDelayed(complete, current, 200)
     }
 
+    private fun resultDescription(result: AaSwitch.Result): String = when (result) {
+        AaSwitch.Result.ON -> "head-unit server is running"
+        AaSwitch.Result.LOCKED -> "phone screen is locked"
+        AaSwitch.Result.NO_HELPER -> "accessibility helper unavailable"
+        AaSwitch.Result.NOT_INSTALLED -> "Android Auto not installed or stub"
+        AaSwitch.Result.FAILED -> "starter attempt failed"
+        AaSwitch.Result.NO_AA_WINDOW -> "Android Auto settings window did not appear"
+        AaSwitch.Result.MENU_UNAVAILABLE -> "overflow menu not found"
+        AaSwitch.Result.START_UNAVAILABLE -> "start server item not found"
+        AaSwitch.Result.ACTION_REJECTED -> "accessibility click rejected"
+        AaSwitch.Result.NOT_CONFIRMED -> "server port did not open after click"
+        AaSwitch.Result.FOCUS_LOST -> "left Android Auto window before completion"
+    }
+
     override fun onInterrupt() {
-        DiagLog.i("AA", "Android Auto starter interrupted")
+        DiagLog.i("AA", "Accessibility starter interrupted by system; cancelling active attempt")
         request?.let { finish(it, AaSwitch.Result.FAILED, returnToFt = false, immediately = true) }
     }
 
     private fun disconnected(reason: String) {
-        DiagLog.i("AA", "Android Auto starter disconnected: $reason")
+        DiagLog.i("AA", "Accessibility starter disconnected from system | reason=$reason")
         request?.let { finish(it, AaSwitch.Result.NO_HELPER, returnToFt = false, immediately = true) }
         if (instance === this) {
             instance = null
@@ -189,6 +208,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /** Collects localized "More options" / overflow content descriptions from Gearhead and Android system resources. */
     private fun overflowLabels(): Set<String> = buildSet {
         addAll(AaStarterNodes.DEFAULT_OVERFLOW_LABELS)
         runCatching {
@@ -206,6 +226,9 @@ class AaStarterAccessibilityService : AccessibilityService() {
     }
 }
 
+/**
+ * Bounded BFS node lookup and safe click dispatch inside Android Auto's settings window.
+ */
 internal object AaStarterNodes {
     // Resource names in the installed AA APK may be obfuscated; keep exact known labels too.
     val DEFAULT_OVERFLOW_LABELS = setOf("More options", "Ещё", "Еще", "Другие параметры", "Дополнительные параметры")
@@ -217,6 +240,10 @@ internal object AaStarterNodes {
     private fun allowed(node: AccessibilityNodeInfo, windowId: Int) =
         sameWindow(node, windowId) && node.isVisibleToUser && node.isEnabled
 
+    /**
+     * Traverses up to 512 nodes in [root] (scoped to Gearhead's [AccessibilityNodeInfo.getWindowId])
+     * to locate the overflow menu button and the Start/Stop head unit server items.
+     */
     fun menu(root: AccessibilityNodeInfo, overflowLabels: Set<String>): Menu {
         if (root.packageName?.toString() != AaInstaller.GEARHEAD) return Menu()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -246,6 +273,7 @@ internal object AaStarterNodes {
         return Menu(start, stop, overflow, visited.coerceAtMost(512))
     }
 
+    /** Walks up to 8 ancestors from [node] to click the nearest enabled, visible clickable container in [windowId]. */
     fun click(node: AccessibilityNodeInfo, windowId: Int): Boolean {
         var current: AccessibilityNodeInfo? = node
         repeat(8) {

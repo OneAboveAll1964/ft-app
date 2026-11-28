@@ -20,6 +20,10 @@ import app.ft.R
 import app.ft.aa.AaInstaller
 import app.ft.ui.theme.Localized
 
+/**
+ * Dialog guiding the user through enabling USB/system bug reports in Android Developer Options
+ * and Android Auto settings to investigate connection or projection dropouts.
+ */
 @Composable
 fun SystemReportHelp(onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -30,6 +34,7 @@ fun SystemReportHelp(onDismiss: () -> Unit) {
         val openedDeveloper = enabled && runCatching {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
         }.isSuccess
+        // Fall back to About Phone so the user can tap Build Number when Developer Options are off.
         if (!openedDeveloper) {
             val openedInfo = runCatching {
                 context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))

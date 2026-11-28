@@ -1,6 +1,14 @@
 package app.ft.carlife
 
+/**
+ * Wire protocol constants for Baidu CarLife channels, packet limits, service IDs, and module IDs.
+ *
+ * Service IDs encode the channel in the upper 16 bits (`0x0001` = CMD, `0x0002` = VIDEO,
+ * `0x0003` = MEDIA, `0x0004` = TTS, `0x0006` = CTRL/TOUCH), with bit 15 (`0x8000`) typically
+ * indicating messages originated by the head unit (HU).
+ */
 object CarLifeProtocol {
+    // Logical channel identifiers (mapped to dedicated TCP sockets on Wi-Fi or multiplexed over USB AOA).
     const val CH_CMD = 1
     const val CH_VIDEO = 2
     const val CH_MEDIA = 3
@@ -15,6 +23,7 @@ object CarLifeProtocol {
     const val MAX_CMD_BODY = 40 * 1024
     const val MAX_STREAM_BODY = 4 * 1024 * 1024
 
+    // Command channel (CH_CMD, 0x0001xxxx) service IDs: handshake, lifecycle, sensors, encryption, and media/navi metadata.
     const val CMD_HU_PROTOCOL_VERSION = 0x00018001
     const val CMD_PROTOCOL_VERSION_MATCH_STATUS = 0x00010002
     const val CMD_HU_INFO = 0x00018003
@@ -102,9 +111,11 @@ object CarLifeProtocol {
     const val CMD_VEHICLE_FOREGROUND = 0x00018097
     const val CMD_VEHICLE_BACKGROUND = 0x00018098
 
+    // Video stream channel (CH_VIDEO, 0x0002xxxx)
     const val VIDEO_DATA = 0x00020001
     const val VIDEO_HEARTBEAT = 0x00020002
 
+    // Media audio stream channel (CH_MEDIA, 0x0003xxxx)
     const val MEDIA_INIT = 0x00030001
     const val MEDIA_STOP = 0x00030002
     const val MEDIA_PAUSE = 0x00030003
@@ -112,10 +123,12 @@ object CarLifeProtocol {
     const val MEDIA_SEEK_TO = 0x00030005
     const val MEDIA_DATA = 0x00030006
 
+    // TTS / navigation guidance audio stream channel (CH_TTS, 0x0004xxxx)
     const val TTS_INIT = 0x00040001
     const val TTS_END = 0x00040002
     const val TTS_DATA = 0x00040003
 
+    // Control / touch input channel (CH_CTRL, 0x0006xxxx)
     const val TOUCH_ACTION = 0x00068001
     const val TOUCH_DOWN = 0x00068002
     const val TOUCH_UP = 0x00068003
@@ -129,12 +142,14 @@ object CarLifeProtocol {
     const val TOUCH_POINTER_UP = 0x0006800C
     const val TOUCH_OTHERPOINTER_UP = 0x0006800D
 
+    // Module IDs used in CMD_MODULE_STATUS and CMD_MODULE_CONTROL messages.
     const val MODULE_PHONE = 1
     const val MODULE_NAVI = 2
     const val MODULE_MUSIC = 3
     const val MODULE_VR = 4
     const val MODULE_MIC = 6
 
+    /** Returns a human-readable protocol name for [id], falling back to hex format for unknown IDs. */
     fun name(id: Int): String = when (id) {
         CMD_HU_PROTOCOL_VERSION -> "HU_PROTOCOL_VERSION"
         CMD_PROTOCOL_VERSION_MATCH_STATUS -> "PROTOCOL_VERSION_MATCH_STATUS"
@@ -223,6 +238,7 @@ object CarLifeProtocol {
         else -> String.format("0x%08X", id)
     }
 
+    /** Returns a short display label for channel number [ch]. */
     fun channelName(ch: Int) = when (ch) {
         CH_CMD -> "CMD"
         CH_VIDEO -> "VIDEO"

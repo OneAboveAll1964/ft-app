@@ -10,6 +10,10 @@ import app.ft.carlife.CarLifeService
 import app.ft.carlife.UsbCar
 import app.ft.core.DiagLog
 
+/**
+ * Trampoline activity invoked by Android's `USB_ACCESSORY_ATTACHED` filter when a CarLife
+ * head unit connects over USB; forwards the accessory to [CarLifeService] and immediately finishes.
+ */
 class UsbCarActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,12 +31,12 @@ class UsbCarActivity : Activity() {
         val acc: UsbAccessory? = if (Build.VERSION.SDK_INT >= 33) i?.getParcelableExtra(UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
             else @Suppress("DEPRECATION") i?.getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
         if (acc == null) {
-            DiagLog.w("USB", "the car's USB arrived without its accessory")
+            DiagLog.w("USB", "USB attachment intent arrived without an accessory extra, ignoring")
             return
         }
-        DiagLog.i("USB", "the car opened CarLife over USB: ${UsbCar.describe(acc)}")
+        DiagLog.i("USB", "CarLife USB accessory attached | accessory=${UsbCar.describe(acc)}")
         if (!FTApp.instance.prefs.autoConnect) {
-            DiagLog.i("USB", "FT is switched off, leaving the car's USB alone")
+            DiagLog.i("USB", "Auto-connect is disabled, ignoring CarLife USB accessory")
             return
         }
         CarLifeService.useUsb(this, acc)

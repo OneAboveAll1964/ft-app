@@ -12,7 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import app.ft.projection.CarControls
 import app.ft.core.DiagLog
 
+/**
+ * Transparent trampoline activity that requests Android MediaProjection screen-sharing
+ * consent on behalf of background services and stores the resulting token on [FTApp].
+ */
 class ShareActivity : ComponentActivity() {
+    // True when consent is being auto-accepted by root/helper without showing UI animation.
     private val quiet get() = intent.getBooleanExtra("quiet", false)
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -21,10 +26,10 @@ class ShareActivity : ComponentActivity() {
             app.mirrorResultCode = r.resultCode
             app.mirrorData = r.data
             app.mirrorGranted.value = true
-            DiagLog.i("App", if (quiet) "screen sharing allowed without asking" else "screen mirror permitted")
+            DiagLog.i("App", "${if (quiet) "Screen sharing auto-granted without prompt" else "Screen mirroring permission granted"}, starting car audio | quiet=$quiet")
             CarControls.startAudio(this)
         } else {
-            DiagLog.w("App", "screen sharing was not allowed")
+            DiagLog.w("App", "Screen sharing permission denied, notifying projection controls | quiet=$quiet")
             CarControls.shareDeclined(this, quiet)
         }
         finish()
@@ -32,6 +37,7 @@ class ShareActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Avoid re-launching the system consent dialog on configuration change.
         if (savedInstanceState != null) return
         val mpm = getSystemService(MediaProjectionManager::class.java)
         if (mpm == null) {
@@ -43,13 +49,16 @@ class ShareActivity : ComponentActivity() {
             val request = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else mpm.createScreenCaptureIntent()
             consent.launch(request)
         }.onFailure {
-            DiagLog.w("App", "could not ask for screen sharing: ${it.message}")
+            DiagLog.w("App", "Failed to launch screen sharing permission prompt | quiet=$quiet error=${it.javaClass.simpleName} message=${it.message ?: "unknown"}")
             CarControls.shareDeclined(this, quiet)
             finish()
         }
     }
 
     companion object {
+        /**
+         * Launches [ShareActivity] outside the app task stack to prompt for MediaProjection consent.
+         */
         fun request(context: Context, quiet: Boolean = false) {
             context.startActivity(
                 Intent(context, ShareActivity::class.java)

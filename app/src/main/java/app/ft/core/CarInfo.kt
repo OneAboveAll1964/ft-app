@@ -30,28 +30,40 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
+/**
+ * Collects live telemetry for the car-home info widgets (battery, GPS speed, weather, and next calendar event).
+ *
+ * Listeners and polling coroutines run only for the widget IDs passed to [start] and are torn down by [stop].
+ */
 object CarInfo {
     private const val TAG = "Info"
     private const val WEATHER_EVERY_MS = 20 * 60 * 1000L
     private const val CALENDAR_EVERY_MS = 5 * 60 * 1000L
     private const val AHEAD_MS = 12 * 60 * 60 * 1000L
 
+    /** Current weather reading in Celsius with WMO [code] and fetch timestamp [at] (epoch millis). */
     data class Weather(val celsius: Double, val code: Int, val at: Long)
+    /** Upcoming calendar instance with [title], [start] time (epoch millis), and [allDay] flag. */
     data class Event(val title: String, val start: Long, val allDay: Boolean)
 
     private val _weather = MutableStateFlow<Weather?>(null)
+    /** Latest fetched or cached weather snapshot, or `null` if unavailable. */
     val weather: StateFlow<Weather?> = _weather
 
     private val _battery = MutableStateFlow(-1)
+    /** Phone battery percentage in `0..100`, or `-1` when unknown. */
     val battery: StateFlow<Int> = _battery
 
     private val _charging = MutableStateFlow(false)
+    /** True while the phone is charging or full on external power. */
     val charging: StateFlow<Boolean> = _charging
 
     private val _speed = MutableStateFlow(-1f)
+    /** GPS speed in km/h, or `-1f` when no valid speed fix is available. */
     val speed: StateFlow<Float> = _speed
 
     private val _event = MutableStateFlow<Event?>(null)
+    /** Next calendar event within the next 12 hours, or `null` if none or permission is missing. */
     val event: StateFlow<Event?> = _event
 
     private val jobs = mutableListOf<Job>()
@@ -59,6 +71,7 @@ object CarInfo {
     private var speedWatch: LocationListener? = null
     private var wanted = emptyList<String>()
 
+    /** Starts observers and polling jobs for the requested [widgets], replacing any prior configuration. */
     fun start(context: Context, scope: CoroutineScope, widgets: List<String>) {
         if (widgets == wanted) return
         stop(context)
@@ -86,6 +99,7 @@ object CarInfo {
         }
     }
 
+    /** Cancels all widget polling jobs and unregisters battery/GPS listeners. */
     fun stop(context: Context) {
         wanted = emptyList()
         jobs.forEach { it.cancel() }
@@ -103,9 +117,11 @@ object CarInfo {
     private fun granted(context: Context, permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    /** Returns `true` if neither fine nor coarse location permission has been granted. */
     fun needsLocation(context: Context) =
         !granted(context, Manifest.permission.ACCESS_FINE_LOCATION) && !granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
 
+    /** Returns `true` if `READ_CALENDAR` permission has not been granted. */
     fun needsCalendar(context: Context) = !granted(context, Manifest.permission.READ_CALENDAR)
 
     private fun watchBattery(context: Context) {
@@ -124,6 +140,7 @@ object CarInfo {
             else context.registerReceiver(receiver, filter)
         }.getOrNull()
         batteryWatch = receiver
+        // Seed initial battery state immediately from the sticky broadcast.
         sticky?.let { receiver.onReceive(context, it) }
     }
 
@@ -131,6 +148,7 @@ object CarInfo {
         if (needsLocation(context)) return
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         val listener = LocationListener { location ->
+            // Android Location.speed is in m/s; convert to km/h.
             _speed.value = if (location.hasSpeed()) location.speed * 3.6f else -1f
             remember(location)
         }
@@ -142,7 +160,7 @@ object CarInfo {
         } catch (_: IllegalArgumentException) {
             false
         }
-        if (ok) speedWatch = listener else DiagLog.w(TAG, "no GPS for the speed widget")
+        if (ok) speedWatch = listener else DiagLog.w(TAG, "GPS speed provider unavailable; speed widget disabled | provider=gps")
     }
 
     private fun remember(location: Location) {
@@ -168,6 +186,7 @@ object CarInfo {
         _weather.value = fetched
     }
 
+    /** Returns the freshest cached device coordinates, falling back to saved preferences. */
     internal fun lastKnownPosition(context: Context): Pair<Double, Double>? {
         val prefs = FTApp.instance.prefs
         if (!needsLocation(context)) {
@@ -192,6 +211,7 @@ object CarInfo {
         return latitude to longitude
     }
 
+    /** Queries Open-Meteo for current temperature and WMO weather code at ([latitude], [longitude]). */
     internal fun fetchWeather(latitude: Double, longitude: Double): Weather? {
         var connection: HttpURLConnection? = null
         return runCatching {
@@ -210,11 +230,15 @@ object CarInfo {
                 requestMethod = "GET"
             }
             parseWeather(connection!!.inputStream.bufferedReader().use { it.readText() })
-        }.onFailure { DiagLog.w(TAG, "weather not fetched: ${it.message}") }
+        }.onFailure {
+            val sanitized = it.message?.substringBefore('?')?.takeIf { m -> m.isNotBlank() }?.let { m -> " detail=$m" } ?: ""
+            DiagLog.w(TAG, "Failed to fetch weather from Open-Meteo; keeping cached reading | error=${it.javaClass.simpleName}$sanitized")
+        }
             .also { runCatching { connection?.disconnect() } }
             .getOrNull()
     }
 
+    /** Parses an Open-Meteo JSON response into a [Weather] snapshot, or `null` if malformed. */
     internal fun parseWeather(body: String): Weather? = runCatching {
         val current = JSONObject(body).getJSONObject("current")
         Weather(current.getDouble("temperature_2m"), current.optInt("weather_code", -1), System.currentTimeMillis())
@@ -235,13 +259,18 @@ object CarInfo {
                     val title = cursor.getString(0)?.trim().orEmpty()
                     val start = cursor.getLong(1)
                     val allDay = cursor.getInt(2) == 1
+                    // Keep today's all-day events even though their UTC midnight start is already in the past.
                     if (title.isNotEmpty() && (allDay || start >= now)) found = Event(title, start, allDay)
                 }
                 found
             }
-        }.onFailure { DiagLog.w(TAG, "calendar not read: ${it.message}") }.getOrNull()
+        }.onFailure {
+            val detail = it.message?.takeIf { m -> m.isNotBlank() }?.let { m -> " detail=$m" } ?: ""
+            DiagLog.w(TAG, "Failed to query upcoming calendar events; calendar widget cleared | error=${it.javaClass.simpleName}$detail")
+        }.getOrNull()
     }
 
+    /** Maps a WMO weather [code] to a localized string resource ID. */
     fun label(code: Int): Int = when (code) {
         0, 1 -> R.string.weather_clear
         2, 3 -> R.string.weather_cloudy

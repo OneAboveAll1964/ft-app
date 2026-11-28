@@ -7,6 +7,11 @@ import app.ft.core.ProtoWriter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 
+/**
+ * Runs the Baidu CarLife Bluetooth RFCOMM setup handshake (`0x0010xxxx`) that bootstraps a
+ * Wi-Fi Direct connection: queries wireless capabilities, retrieves the car's P2P name/credentials,
+ * and replies with the phone's Wi-Fi Direct IPv4 address once the group is up.
+ */
 class CarWirelessSetup(
     private val send: (ByteArray) -> Boolean,
     private val onCarWifiName: (String) -> Unit,
@@ -15,8 +20,10 @@ class CarWirelessSetup(
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val onIpRequestWithoutAddress: () -> Unit = {}
 ) {
+    /** Direct Wi-Fi P2P group credentials advertised by newer head units (`ssid,passphrase[,freqMhz]`). */
     data class P2pNetworkInfo(val ssid: String, val passphrase: String, val freqMhz: Int? = null) {
         companion object {
+            /** Parses a comma-separated `DIRECT-...,passphrase[,freq]` descriptor, returning `null` if invalid. */
             fun parse(raw: String?): P2pNetworkInfo? {
                 val parts = raw?.split(',') ?: return null
                 val ssid = parts.getOrNull(0)?.trim().orEmpty()
@@ -38,12 +45,15 @@ class CarWirelessSetup(
     private var ipSent = false
     private var ipSentAt: Long? = null
     private var phoneIp: String? = null
+    private var lastWirelessInfo: Pair<Int, Int>? = null
+    /** Monotonic exchange generation incremented on every [reset] to discard stale callbacks. */
     @Volatile var exchange = 0L
         private set
     @Volatile var waitingForAddress = false
         private set
     private var nameReply = CompletableDeferred<Boolean>()
 
+    /** Resets handshake state and advances [exchange]; clears [phoneIp] only when [keepIp] is `false`. */
     @Synchronized
     fun reset(keepIp: Boolean = true) {
         exchange++
@@ -52,6 +62,7 @@ class CarWirelessSetup(
         buffer.clear()
         carWifiName = null
         carWifiNetwork = null
+        lastWirelessInfo = null
         ipWanted = false
         waitingForAddress = false
         ipSent = false
@@ -61,6 +72,7 @@ class CarWirelessSetup(
         if (!keepIp) phoneIp = null
     }
 
+    /** Resets state and immediately sends [MD_WIRELESS_INFO_REQUEST] to begin a new exchange. */
     @Synchronized
     fun restart(keepIp: Boolean = true): Boolean {
         reset(keepIp)
@@ -76,6 +88,7 @@ class CarWirelessSetup(
         return reply
     }
 
+    /** Clears transient RX buffering when the Bluetooth RFCOMM link drops. */
     @Synchronized
     fun bluetoothDisconnected() {
         buffer.clear()
@@ -84,13 +97,15 @@ class CarWirelessSetup(
         // name and IP; only a new exchange invalidates their queued callbacks.
     }
 
+    /** Sends [MD_WIRELESS_INFO_REQUEST] over Bluetooth to prompt the head unit to enable Wi-Fi Direct. */
     @Synchronized
     fun begin(): Boolean {
         val ok = send(CarLifeFraming.cmd(MD_WIRELESS_INFO_REQUEST))
-        if (ok) progress("Asking the car to turn on WiFi Direct") else DiagLog.d(tag, "no bluetooth link to ask the car on")
+        if (ok) progress("Asking the car to turn on WiFi Direct") else DiagLog.d(tag, "Cannot send wireless info request because Bluetooth link is closed")
         return ok
     }
 
+    /** Clears any previously received P2P name and re-requests [MD_TARGET_INFO_REQUEST]. */
     @Synchronized
     fun askName(): Boolean {
         carWifiName = null
@@ -100,6 +115,7 @@ class CarWirelessSetup(
         return ok
     }
 
+    /** Updates the local Wi-Fi Direct IPv4 address and sends it to the car if already requested. */
     @Synchronized
     fun wifiDirectReady(ip: String?) {
         if (ip == null || ip != phoneIp) {
@@ -112,6 +128,10 @@ class CarWirelessSetup(
         if (ip != null && ipWanted) sendIp()
     }
 
+    /**
+     * Appends raw bytes from the Bluetooth RFCOMM stream, extracts complete CarLife command frames
+     * (re-synchronizing byte-by-byte on invalid headers), and dispatches them within the current [exchange].
+     */
     @Synchronized
     fun feed(chunk: ByteArray) {
         val currentExchange = exchange
@@ -121,6 +141,7 @@ class CarWirelessSetup(
         while (buffer.size - at >= CarLifeProtocol.HEAD_CMD) {
             val head = ByteArray(CarLifeProtocol.HEAD_CMD) { buffer[at + it] }
             val len = Bytes.u16(head, 0)
+            // Resync one byte forward if the length exceeds bounds or reserved bytes [2..3] are non-zero.
             if (len > MAX_BODY || Bytes.u16(head, 2) != 0) {
                 at++
                 continue
@@ -144,7 +165,13 @@ class CarWirelessSetup(
             HU_WIRELESS_INFO -> {
                 val r = ProtoReader(body)
                 val type = r.int(1, -1)
-                DiagLog.i(tag, "car wireless info: type $type, band ${r.int(2, 0)}")
+                val band = r.int(2, 0)
+                val info = type to band
+                val changed = info != lastWirelessInfo
+                lastWirelessInfo = info
+                val line = "Car reported wireless capabilities${if (carWifiName == null) ", requesting Wi-Fi Direct name" else ""} | " +
+                    "type=$type(${wirelessTypeName(type)}) band=$band(${wirelessBandName(band)})"
+                if (changed) DiagLog.i(tag, line) else DiagLog.d(tag, line)
                 // This describes supported transports, not an open WPS window.
                 if (carWifiName != null) return
                 progress("Asking the car for its WiFi Direct name")
@@ -152,16 +179,16 @@ class CarWirelessSetup(
             }
             HU_TARGET_INFO -> {
                 if (carWifiName != null) {
-                    DiagLog.d(tag, "car repeated its WiFi Direct name")
+                    DiagLog.d(tag, "Car repeated its Wi-Fi Direct name, ignoring duplicate")
                     return
                 }
                 val r = ProtoReader(body)
                 val name = r.string(1).orEmpty().trim()
                 val rawNet = r.string(4).orEmpty()
                 val net = P2pNetworkInfo.parse(rawNet)
-                DiagLog.i(tag, "car WiFi Direct: name '$name', info '${r.string(2).orEmpty()}', network '${if (net != null) "<ssid len=${net.ssid.length}, freq=${net.freqMhz ?: "auto"}>" else rawNet}'")
+                DiagLog.i(tag, "Car sent Wi-Fi Direct target details | name='$name' info='${r.string(2).orEmpty()}' network=${if (net != null) "<ssidLen=${net.ssid.length}, freq=${net.freqMhz ?: "auto"}>" else "'$rawNet'"}")
                 if (name.isBlank()) {
-                    DiagLog.w(tag, "the car sent no WiFi Direct name")
+                    DiagLog.w(tag, "Car sent empty Wi-Fi Direct target name, ignoring")
                     return
                 }
                 carWifiName = name
@@ -174,18 +201,43 @@ class CarWirelessSetup(
             HU_IP_REQUEST -> {
                 ipWanted = true
                 val connected = commandConnected()
-                DiagLog.i(tag, "HU_IP_REQUEST exchange=$exchange addressAvailable=${phoneIp != null} commandConnected=$connected")
+                val actionDesc = when {
+                    connected -> ", ignoring because command channel is already connected"
+                    phoneIp != null -> ", sending $phoneIp"
+                    else -> ", waiting for Wi-Fi Direct address"
+                }
+                DiagLog.i(tag, "Car requested phone IP address$actionDesc | exchange=$exchange addressReady=${phoneIp != null} cmdConnected=$connected")
                 waitingForAddress = phoneIp == null && !connected
                 if (phoneIp != null) sendIp(requested = true) else if (!connected) {
                     progress("The car is waiting for WiFi Direct to connect")
                     onIpRequestWithoutAddress()
                 }
             }
-            HU_STATUS -> DiagLog.i(tag, "car wireless status ${ProtoReader(body).int(1, -1)}")
+            HU_STATUS -> DiagLog.i(tag, "Car reported wireless setup status | status=${ProtoReader(body).int(1, -1)}")
             else -> DiagLog.rx(tag, "bluetooth ${CarLifeProtocol.name(serviceId)}", body)
         }
     }
 
+    private fun wirelessTypeName(type: Int) = when (type) {
+        0 -> "none"
+        1 -> "Wi-Fi"
+        2, 3 -> "Wi-Fi Direct"
+        else -> "unknown"
+    }
+
+    private fun wirelessBandName(band: Int) = when (band) {
+        0 -> "unspecified"
+        1 -> "5 GHz"
+        2 -> "2.4 GHz"
+        in 2400..2500 -> "2.4 GHz"
+        in 5000..5924 -> "5 GHz"
+        else -> "unknown"
+    }
+
+    /**
+     * Sends [MD_WIFI_IP] with the phone's Wi-Fi Direct IPv4 address if the CMD TCP channel is not
+     * already connected, throttling repeated responses within [IP_REPLY_INTERVAL_MS].
+     */
     @Synchronized
     private fun sendIp(requested: Boolean = false) {
         val ip = phoneIp ?: return
@@ -207,6 +259,7 @@ class CarWirelessSetup(
     companion object {
         private const val MAX_BODY = 4096
         private const val IP_REPLY_INTERVAL_MS = 2000L
+        // Baidu CarLife Bluetooth SPP/RFCOMM wireless bootstrap service IDs (0x0010xxxx).
         const val MD_WIRELESS_INFO_REQUEST = 0x00100001
         const val HU_WIRELESS_INFO = 0x00108002
         const val MD_TARGET_INFO_REQUEST = 0x00100004

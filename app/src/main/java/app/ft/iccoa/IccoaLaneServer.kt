@@ -32,12 +32,14 @@ internal class IccoaLaneServer(
         }
     }
 
+    /** Local TCP port bound by this UCAR lane listener. */
     val localPort: Int get() = server.localPort
 
     /** Blocks until stopped or a fatal transport/protocol error occurs. */
     fun run() {
         while (!closed) {
             val socket = server.accept()
+            // Ignore unexpected connections from addresses other than the active Wi-Fi peer.
             if (socket.inetAddress != peer) { socket.close(); continue }
             synchronized(lock) {
                 if (closed) { socket.close(); return }
@@ -56,6 +58,7 @@ internal class IccoaLaneServer(
                     val frame = IccoaControl.readOrNull(socket.getInputStream()) { stage = "header-read" }
                     if (frame == null) {
                         log("LANE $port clean-eof frames=$received")
+                        // Losing the primary control lane is fatal to the session.
                         if (port == CONTROL_PORT) throw EOFException("ICCOA control channel closed")
                         // XA60 may close an auxiliary lane immediately after AuthConfirm.
                         // Keep its listener and the other lanes alive for the next connection.
@@ -90,6 +93,7 @@ internal class IccoaLaneServer(
         }
     }
 
+    /** Stops accepting new connections and closes both the server socket and active client. */
     override fun close() {
         val socket = synchronized(lock) {
             closed = true
@@ -100,7 +104,10 @@ internal class IccoaLaneServer(
     }
 
     companion object {
+        /** Fixed UCAR TCP port for the primary encrypted control lane. */
         const val CONTROL_PORT = 57219
+
+        /** Fixed UCAR TCP port for the auxiliary audio/microphone lane. */
         const val AUDIO_PORT = 57229
     }
 }

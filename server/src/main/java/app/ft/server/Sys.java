@@ -5,12 +5,22 @@ import android.os.Looper;
 
 import java.lang.reflect.Method;
 
+/**
+ * Bootstraps a system {@link Context} for the standalone {@code app_process} helper and aligns its
+ * package identity with {@link #SHELL_PACKAGE} ({@code com.android.shell}).
+ */
 public final class Sys {
     private static Context context;
 
     private Sys() {
     }
 
+    /**
+     * Returns the cached system {@link Context}, initializing the main {@link Looper} and
+     * {@code ActivityThread} if needed.
+     *
+     * @throws IllegalStateException if no system context can be obtained.
+     */
     public static synchronized Context context() {
         if (context != null) {
             return context;
@@ -29,8 +39,10 @@ public final class Sys {
         return context;
     }
 
+    /** Package name associated with the ADB shell UID, used to satisfy framework caller checks. */
     public static final String SHELL_PACKAGE = "com.android.shell";
 
+    /** Patches {@code target} so IPCs from it report {@link #SHELL_PACKAGE} instead of {@code android}. */
     private static void beShell(Context target) {
         if (android.os.Build.VERSION.SDK_INT >= 31 && setAttributionSource(target)) {
             return;
@@ -39,6 +51,7 @@ public final class Sys {
         setString(target, "mBasePackageName");
     }
 
+    /** Updates {@code ContextImpl.mAttributionSource} on Android 12+ with our UID and {@link #SHELL_PACKAGE}. */
     private static boolean setAttributionSource(Context target) {
         try {
             android.content.AttributionSource source = new android.content.AttributionSource.Builder(android.os.Process.myUid())
@@ -58,6 +71,7 @@ public final class Sys {
         }
     }
 
+    /** Assigns {@link #SHELL_PACKAGE} to a named {@link String} field on {@code target} if present. */
     private static void setString(Context target, String name) {
         try {
             java.lang.reflect.Field field = field(target.getClass(), name);
@@ -71,6 +85,7 @@ public final class Sys {
         }
     }
 
+    /** Walks {@code type} and its superclasses to locate a declared field by name. */
     private static java.lang.reflect.Field field(Class<?> type, String name) {
         Class<?> at = type;
         while (at != null) {
@@ -83,6 +98,7 @@ public final class Sys {
         return null;
     }
 
+    /** Obtains the system context via {@code ActivityThread.systemMain().getSystemContext()}. */
     private static Context viaSystemMain() {
         try {
             Class<?> thread = Class.forName("android.app.ActivityThread");
@@ -102,6 +118,7 @@ public final class Sys {
         }
     }
 
+    /** Fallback that fetches or attaches {@code ActivityThread.currentActivityThread()} and reads its system context. */
     private static Context viaCurrentThread() {
         try {
             Class<?> thread = Class.forName("android.app.ActivityThread");
@@ -109,6 +126,7 @@ public final class Sys {
             current.setAccessible(true);
             Object instance = current.invoke(null);
             if (instance == null) {
+                // No ActivityThread exists yet in this raw app_process; attach as a system thread.
                 Method attach = thread.getDeclaredMethod("attach", boolean.class, long.class);
                 attach.setAccessible(true);
                 instance = thread.getDeclaredConstructor().newInstance();

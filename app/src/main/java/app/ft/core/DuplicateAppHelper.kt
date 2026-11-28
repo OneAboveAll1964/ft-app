@@ -5,9 +5,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 
+/**
+ * Detects and helps remove conflicting FT package builds (such as an older package ID)
+ * that would otherwise compete for USB accessories, Bluetooth links, and accessibility bindings.
+ */
 object DuplicateAppHelper {
+    /** Package IDs used across current and legacy builds of FT. */
     val KNOWN_VARIANTS = listOf("com.shkomaghdid.ft", "app.ft")
 
+    /** Returns the first installed variant whose package name differs from the running app, or null. */
     fun findConflictingPackage(context: Context): String? {
         val current = context.packageName
         val pm = context.packageManager ?: return null
@@ -23,6 +29,7 @@ object DuplicateAppHelper {
         return null
     }
 
+    /** Launches Android's system uninstall prompt for [packageName], returning false if no handler exists. */
     fun requestUninstall(context: Context, packageName: String): Boolean {
         val intent = Intent(Intent.ACTION_DELETE).apply {
             data = Uri.parse("package:$packageName")

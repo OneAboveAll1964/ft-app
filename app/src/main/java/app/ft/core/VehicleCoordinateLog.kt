@@ -7,8 +7,14 @@ import java.util.Locale
  * No exact position is formatted unless the owner explicitly opts in.
  */
 internal object VehicleCoordinateLog {
+    // Matches key=value coordinate tokens written by format() so export scrubbing can redact them in place.
     private val coordinateValues = Regex("(?i)\\b(latitude|longitude|rawLat|rawLon)=\\S+")
 
+    /**
+     * Formats a [VehicleLocation] sample for diagnostic logging.
+     *
+     * Coordinates are omitted unless [includeCoordinates] is enabled by the user.
+     */
     fun format(
         sample: VehicleLocation,
         decision: VehicleLogSampler.Decision,
@@ -25,6 +31,7 @@ internal object VehicleCoordinateLog {
             append("coordinates=OMITTED ")
         }
         append("gpsSpeedRaw=${sample.speedRaw ?: "NA"} gearSpeedRaw=${sample.gearSpeedRaw ?: "NA"} ")
+        // Age fields report -1 when no sample timestamp has been observed yet (0L).
         append("gearRaw=${sample.gearRaw ?: "NA"} gearAgeMs=${if (sample.gearAtMs == 0L) -1 else now - sample.gearAtMs} ")
         append("headingRaw=${sample.headingRaw ?: "NA"} ")
         append("satUsed=${sample.satellitesUsed ?: "NA"} satVisible=${sample.satellitesVisible ?: "NA"} ")
@@ -39,6 +46,7 @@ internal object VehicleCoordinateLog {
         // carry position data. Do not export those bytes without current opt-in.
         if (line.contains(": RX ")) return line.substringBefore(": RX ") + ": RX payload=<redacted>"
         if (line.contains(": TX ")) return line.substringBefore(": TX ") + ": TX payload=<redacted>"
+        // Only VehicleGPS lines carry formatted coordinate key=value pairs after RX/TX handling.
         if (!line.contains("VehicleGPS:", ignoreCase = true)) return line
         return coordinateValues.replace(line) { match ->
             "${match.groupValues[1]}=<redacted>"

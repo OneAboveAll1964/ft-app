@@ -6,6 +6,7 @@ package app.ft.iccoa
  * cryptographic identity; the saved OEM server EC key verifies the selected car.
  */
 internal object IccoaQuickTrustPolicy {
+    /** Stable trust-store scope used instead of mutable BLE device names. */
     const val PRIMARY_TRUST_SCOPE = "owner-approved-primary-car-v1"
 
     /**

@@ -49,6 +49,11 @@ import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
 import app.ft.ui.settings.SettingsPage
 
+/**
+ * Manages saved car profiles: list overview, profile creation ([NEW_CAR]), and per-car
+ * connection/settings detail view. Profile switching, editing, and deletion are locked while
+ * a projection session ([CarConnection.busy]) is active.
+ */
 @Composable
 fun CarsScreen(
     pad: PaddingValues,
@@ -192,6 +197,7 @@ fun CarsScreen(
                                     cars.prefsFor(profile.id)?.let { prefs ->
                                         if (prefs.linkMode != mode) {
                                             prefs.linkMode = mode
+                                            // Restart CarLife listener/transport immediately if the service is already running.
                                             if (CarLifeService.state.value.running) CarConnection.startAuto(context)
                                         }
                                     }
@@ -226,6 +232,7 @@ fun CarsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(
                             onClick = { deleteId = profile.id },
+                            // Prevent deleting the active profile or the sole remaining profile.
                             enabled = !selected && !busy && state.profiles.size > 1,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(stringResource(R.string.cars_delete)) }
@@ -388,8 +395,10 @@ private fun OperationError() {
 @Composable
 private fun transportOptions() = (0..2).map { Option(stringResource(transportTitle(it))) }
 
+/** Route sentinel passed as `page` to [CarsScreen] to open the new-car creation form. */
 const val NEW_CAR = "+new"
 
+/** Resolves the legacy default profile name to a localized "My Car" label for display. */
 @Composable
 internal fun CarProfile.displayName(): String = if (id == CarProfiles.LEGACY_ID && name == CarProfiles.DEFAULT_NAME) stringResource(R.string.cars_my_car) else name
 

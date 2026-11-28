@@ -11,8 +11,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Automates privileged app setup and radio recovery when root access is available.
+ *
+ * Grants screen-capture/overlay app-ops, runtime permissions, accessibility touch injection,
+ * battery whitelist exemption, and turns on Wi-Fi, Bluetooth, and Location if disabled.
+ */
 object RootPrep {
     private val _revision = MutableStateFlow(0)
+    /** Monotonic counter incremented after setup or hotspot changes so UI status badges refresh. */
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
     private val RUNTIME = buildList {
@@ -31,12 +38,17 @@ object RootPrep {
 
     @Volatile private var done = false
 
+    /**
+     * Applies one-time permission/service grants (unless [force] is true or [reset] was called)
+     * and re-enables disabled Wi-Fi, Bluetooth, or Location radios on every invocation.
+     */
     fun grants(context: Context, force: Boolean = false) {
         if (!Root.ensure()) return
         val pkg = context.packageName
+        val ranGrants = force || !done
         var missingCount = 0
 
-        if (force || !done) {
+        if (ranGrants) {
             Root.appop(pkg, "PROJECT_MEDIA", "allow")
             Root.appop(pkg, "SYSTEM_ALERT_WINDOW", "allow")
             val missing = RUNTIME.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -55,24 +67,26 @@ object RootPrep {
         if (lm?.isLocationEnabled == false) Root.location(true)
 
         _revision.value++
-        DiagLog.i("Root", "root set things up: screen sharing, permissions, battery, radios" +
-            if (missingCount > 0) " (granted $missingCount permissions)" else "")
+        DiagLog.i("Root", "${if (ranGrants) "Applied root grants (media projection, overlay, permissions, battery, radios)" else "Verified radios via root"} | ranGrants=$ranGrants grantedPermissions=$missingCount")
     }
 
+    /** Starts the phone's saved Wi-Fi hotspot via root when [hotspotUp] is false. */
     fun ensureHotspot(context: Context, hotspotUp: Boolean) {
         if (!Root.granted || hotspotUp) return
         val ap = Root.readSoftAp()
         if (ap == null) {
-            DiagLog.d("Root", "could not read the saved hotspot to start it")
+            DiagLog.d("Root", "Could not read saved SoftAp hotspot config; cannot auto-start hotspot")
             return
         }
         if (Root.startHotspot(ap)) {
-            DiagLog.i("Root", "turned the phone's hotspot '${ap.ssid}' on for the car")
+            DiagLog.i("Root", "Started phone Wi-Fi hotspot for the car | ssid=${ap.ssid} band=${ap.band}GHz open=${ap.open}")
             _revision.value++
         }
     }
 
+    /** Manually bumps [revision] to trigger UI status re-evaluation. */
     fun poke() { _revision.value++ }
 
+    /** Clears the one-time grant cache so the next [grants] call re-applies permissions and app-ops. */
     fun reset() { done = false }
 }

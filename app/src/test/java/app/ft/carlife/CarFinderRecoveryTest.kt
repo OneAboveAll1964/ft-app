@@ -1800,6 +1800,42 @@ class CarFinderRecoveryTest {
         }
     }
 
+    @Test
+    fun roleRetrySurvivesStopAndRestartForSameCaller() = check { h ->
+        `when`(h.prefs.carP2pAutoRole).thenReturn(true)
+        mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
+            val caller = "22:33:44:55:66:77"
+            h.finder.beginBluetoothExchange(caller)
+            startAvailableRoleJoin(h)
+            assertEquals(0, lastOwnerIntent(h, 1))
+            advanceTimeBy(5_000)
+            runCurrent()
+
+            h.restartFinder()
+            h.finder.beginBluetoothExchange(caller)
+            h.broadcastEnabled(false)
+            h.car.status = WifiP2pDevice.AVAILABLE
+            h.broadcastEnabled(true)
+            h.broadcastPeers()
+            h.finder.connectByName("CarLife")
+            assertEquals(15, lastOwnerIntent(h, 2))
+        }
+    }
+
+    @Test
+    fun namedSearchOverEightSecondsInterleavesServiceDiscovery() = check { h ->
+        h.broadcastEnabled(false)
+        h.visible = emptyList()
+        h.broadcastEnabled(true)
+        clearInvocations(h.manager)
+        h.finder.connectByName("Android_2e61")
+        h.finder.search()
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+        verify(h.manager, atLeastOnce()).discoverServices(any(), any())
+    }
+
     private fun startAvailableRoleJoin(h: Harness) {
         h.broadcastEnabled(false)
         h.car.status = WifiP2pDevice.AVAILABLE
@@ -1852,7 +1888,7 @@ class CarFinderRecoveryTest {
         }
     }
 
-    private class Harness(scope: TestScope) {
+    private class Harness(private val scope: TestScope) {
         val manager = mock(WifiP2pManager::class.java)
         private val context = mock(Context::class.java)
         val prefs = mock(Prefs::class.java)
@@ -1870,7 +1906,8 @@ class CarFinderRecoveryTest {
         var visible: List<WifiP2pDevice> = listOf(car)
         var pendingPeerReplies: MutableList<() -> Unit>? = null
         private lateinit var receiver: BroadcastReceiver
-        val finder: CarFinder
+        var finder: CarFinder
+            private set
         lateinit var serviceListener: WifiP2pManager.DnsSdServiceResponseListener
 
         init {
@@ -1910,6 +1947,13 @@ class CarFinderRecoveryTest {
             verify(context).registerReceiver(capture.capture(), any())
             receiver = capture.value
             broadcastPeers()
+        }
+
+        fun restartFinder() {
+            finder.stop()
+            clearInvocations(context)
+            finder = CarFinder(context, prefs, scope.backgroundScope)
+            start()
         }
 
         fun broadcastPeers() {

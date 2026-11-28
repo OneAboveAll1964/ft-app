@@ -64,6 +64,10 @@ import androidx.compose.ui.res.stringResource
 import app.ft.R
 import app.ft.ui.theme.LeftToRight
 
+/**
+ * Car video library grid with idle-scroll thumbnail prefetching and an integrated
+ * full-screen [VideoPlayer] backed by [CarPlayer].
+ */
 @Composable
 fun CarVideos(pad: PaddingValues) {
     val context = LocalContext.current
@@ -74,6 +78,7 @@ fun CarVideos(pad: PaddingValues) {
         val list = videos ?: return@LaunchedEffect
         snapshotFlow { grid.isScrollInProgress to (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) }
             .collect { (moving, last) ->
+                // Prefetch thumbnails for the next 8 items once grid scrolling comes to rest.
                 if (moving || last < 0 || last + 1 >= list.size) return@collect
                 MediaLibrary.prefetch(context, list.subList(last + 1, minOf(list.size, last + 9)).map { it.uri }, 384)
             }
@@ -157,6 +162,7 @@ private fun VideoPlayer(onClose: () -> Unit) = LeftToRight { VideoPlayerBody(onC
 private fun VideoPlayerBody(onClose: () -> Unit) {
     val player by CarPlayer.state.collectAsState()
     var controls by remember { mutableStateOf(true) }
+    // Incremented on each transport tap so the 3.5s auto-hide timer restarts from zero.
     var poke by remember { mutableIntStateOf(0) }
     LaunchedEffect(controls, poke, player.playing) {
         if (controls && player.playing) {

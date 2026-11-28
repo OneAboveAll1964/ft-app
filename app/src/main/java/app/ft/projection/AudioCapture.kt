@@ -8,6 +8,10 @@ import android.media.projection.MediaProjection
 import app.ft.core.DiagLog
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Captures system playback audio via Android's [AudioPlaybackCaptureConfiguration] and delivers
+ * 48 kHz 16-bit stereo PCM chunks to [onPcm].
+ */
 class AudioCapture internal constructor(
     private val createRecord: (MediaProjection) -> AudioRecord,
     private val onPcm: (ByteArray) -> Unit,
@@ -16,6 +20,7 @@ class AudioCapture internal constructor(
     constructor(onPcm: (ByteArray) -> Unit) : this(::buildRecord, onPcm)
 
     private val tag = "Audio"
+    /** Wraps an [AudioRecord] instance so stop/release runs at most once. */
     private class Capture(val record: AudioRecord) {
         private val released = AtomicBoolean(false)
         fun close() {
@@ -25,10 +30,17 @@ class AudioCapture internal constructor(
         }
     }
     @Volatile private var capture: Capture? = null
+    /** Whether playback capture is currently active. */
     val active: Boolean get() = capture != null
+    /** [android.os.SystemClock.elapsedRealtime] timestamp when the current capture started. */
     @Volatile var startedAt = 0L; private set
+    /** [android.os.SystemClock.elapsedRealtime] timestamp of the most recent non-silent audio block. */
     @Volatile var lastLoudAt = 0L; private set
 
+    /**
+     * Starts capturing playback audio from [projection], replacing any existing capture session.
+     * Returns `true` if recording started successfully.
+     */
     @Synchronized
     fun start(projection: MediaProjection): Boolean {
         stop()
@@ -41,12 +53,12 @@ class AudioCapture internal constructor(
             lastLoudAt = startedAt
             capture = next
             Thread { read(next) }.apply { isDaemon = true; start() }
-            DiagLog.i(tag, "audio capture started 48000/2/16")
+            DiagLog.i(tag, "Started system playback audio capture for car | sampleRateHz=48000 channels=2 bitsPerSample=16")
             true
         } catch (t: Throwable) {
             if (capture === owner) capture = null
             owner?.close()
-            DiagLog.e(tag, "audio capture failed", t)
+            DiagLog.e(tag, "Failed to start system playback audio capture", t)
             false
         }
     }
@@ -56,10 +68,18 @@ class AudioCapture internal constructor(
             val buf = ByteArray(3840)
             var blocks = 0L
             var peak = 0
+            var lastSilent: Boolean? = null
             while (capture === owner) {
                 val n = owner.record.read(buf, 0, buf.size)
                 if (n < 0) {
-                    DiagLog.w(tag, "audio capture read failed: $n")
+                    val errorName = when (n) {
+                        AudioRecord.ERROR_INVALID_OPERATION -> "ERROR_INVALID_OPERATION"
+                        AudioRecord.ERROR_BAD_VALUE -> "ERROR_BAD_VALUE"
+                        AudioRecord.ERROR_DEAD_OBJECT -> "ERROR_DEAD_OBJECT"
+                        AudioRecord.ERROR -> "ERROR"
+                        else -> "unknown"
+                    }
+                    DiagLog.w(tag, "Audio capture read returned error, stopping capture loop | result=$n ($errorName)")
                     break
                 }
                 // A zero-byte native read can return immediately. Bound retries
@@ -84,26 +104,31 @@ class AudioCapture internal constructor(
                     if (loudest > 300) lastLoudAt = android.os.SystemClock.elapsedRealtime()
                     blocks++
                     if (blocks % 250 == 0L) {
-                        DiagLog.i(tag, "sound to the car: loudest sample $peak/32767${if (peak < 40) " (nothing playing)" else ""}")
+                        val silent = peak < 40
+                        val state = if (silent) "silent" else "active"
+                        val text = "Captured playback audio for car ($state) | peak=$peak/32767 blocks=$blocks"
+                        if (lastSilent != silent) DiagLog.i(tag, text) else DiagLog.d(tag, text)
+                        lastSilent = silent
                         peak = 0
                     }
                     onPcm(buf.copyOf(n))
                 }
             }
         } catch (t: Exception) {
-            DiagLog.e(tag, "audio capture read failed", t)
+            DiagLog.e(tag, "Audio capture read thread crashed, stopping capture", t)
         } finally {
             synchronized(this) { if (capture === owner) capture = null }
             owner.close()
         }
     }
 
+    /** Stops and releases the active [AudioRecord] capture, if any. */
     @Synchronized
     fun stop() {
         val previous = capture ?: return
         capture = null
         previous.close()
-        DiagLog.i(tag, "audio capture stopped")
+        DiagLog.i(tag, "Stopped system playback audio capture")
     }
 
     companion object {

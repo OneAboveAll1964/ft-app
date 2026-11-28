@@ -86,6 +86,7 @@ class IccoaProjection(
     private var aaJob: Job? = null
     private var aaStartJob: Job? = null
     private var pendingLaunch: Pair<Intent, String>? = null
+    // Track whether the active touch gesture (DOWN..UP) was captured by FT controls or outside an overlay viewport.
     private var touchFt = false
     private var touchBeside = false
     private val mirrorTouches = MirrorTouchSequence()
@@ -95,6 +96,7 @@ class IccoaProjection(
     private var soundDeclined = false
     private var ownsAa = false
     private var savedRotation: Pair<Int, Int>? = null
+    // Actual captured content dimensions reported by MediaProjection.Callback on Android 14+.
     private var capturedSize: Pair<Int, Int>? = null
     private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val rotationListener = object : DisplayManager.DisplayListener {
@@ -113,12 +115,14 @@ class IccoaProjection(
 
     init { CarControls.attach(this) }
 
+    /** Marshals [block] onto the main looper and skips execution once [close] has been called. */
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             if (!closed) block()
         } else main.post { if (!closed) block() }
     }
 
+    /** Starts or reconfigures FT's virtual car display for [plan], routing audio and optionally auto-starting AA. */
     fun start(plan: VideoPlan, onConfig: (ByteArray) -> Unit, onTimedFrame: (ByteArray, Boolean, Long) -> Unit) = onMain {
         if (active && displayPlan == plan) {
             display.requestKeyframe()
@@ -153,25 +157,31 @@ class IccoaProjection(
 
     private fun projectionFailed(error: Throwable) {
         stopInternal()
-        DiagLog.e("ICCOA", "could not create FT's car display", error)
+        DiagLog.e("ICCOA", "Could not start FT virtual car display; stopping projection", error)
         onFailure("Could not create FT's car display (${error.javaClass.simpleName})")
     }
 
+    /** Requests an immediate IDR keyframe from the virtual display encoder. */
     fun requestKeyFrame() = onMain { display.requestKeyframe() }
 
     /** Phone-side button: never require the misaligned HU touch to start calibration. */
     fun startTouchCalibration() = onMain {
         if (!active || state.value.aaOverlay || state.value.mirroring) {
-            DiagLog.w("ICCOA", "FT touch calibration needs active FT launcher/browser projection")
+            DiagLog.w("ICCOA", "Cannot start FT touch calibration while Android Auto or phone mirror is active | active=$active aaOverlay=${state.value.aaOverlay} mirroring=${state.value.mirroring}")
             return@onMain
         }
         CarTouchCalibration.begin(display.width, display.height)
-        DiagLog.i("ICCOA", "FT touch calibration requested from phone display=${display.width}x${display.height}")
+        DiagLog.i("ICCOA", "Started FT touch calibration from phone | display=${display.width}x${display.height}")
     }
+    /** Clears stored HU touch calibration offsets for the current display dimensions and profile. */
     fun resetTouchCalibration() = onMain {
         if (!active) return@onMain
         CarTouchCalibration.reset(context, display.width, display.height, prefs.profileId)
     }
+    /**
+     * Translates a raw UIBC [nativeTouch] from HU stream coordinates to FT content coordinates,
+     * applies touch calibration, and routes to calibration, FT chrome, Android Auto, phone mirror, or default UI.
+     */
     internal fun touch(nativeTouch: CarTouch, video: IccoaVideoConfig) = onMain {
         if (!active) return@onMain
         val raw = IccoaInputEvent.toStream(nativeTouch, video, display.streamWidth, display.streamHeight)
@@ -190,7 +200,7 @@ class IccoaProjection(
         val assistantTouch = CarAssistantPanel.routesTouch(this, t.action)
         if (t.action == CarTouch.DOWN) touchFt = assistantTouch || CarTouchZones.hit(mappedX, mappedY)
         if (touchFt) {
-            if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "touch route=FT content=$mappedX,$mappedY")
+            if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "Routing car touch DOWN to FT controls | route=FT content=$mappedX,$mappedY")
             display.dispatchTouch(t)
             return@onMain
         }
@@ -201,7 +211,7 @@ class IccoaProjection(
                 val viewport = AaTouchViewport.bounds ?: return@onMain
                 if (t.action == CarTouch.DOWN) touchBeside = !viewport.contains(mappedX, mappedY)
                 if (touchBeside) {
-                    if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "touch beside AA content=$mappedX,$mappedY viewport=$viewport")
+                    if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "Ignored car touch DOWN outside Android Auto viewport | content=$mappedX,$mappedY viewport=$viewport")
                     return@onMain
                 }
                 val display = aa.displayConfig
@@ -209,7 +219,7 @@ class IccoaProjection(
                 val targetHeight = display?.height ?: prefs.aaHeight
                 val point = viewport.map(mappedX, mappedY, targetWidth, targetHeight)
                 if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA",
-                    "touch route=AA content=$mappedX,$mappedY viewport=$viewport target=${targetWidth}x${targetHeight} mapped=${point.first},${point.second}")
+                    "Routing car touch DOWN to Android Auto | route=AA content=$mappedX,$mappedY viewport=$viewport target=${targetWidth}x${targetHeight} mapped=${point.first},${point.second}")
                 aa.sendTouch(point.first, point.second, t.action)
             }
             state.value.mirroring -> {
@@ -223,7 +233,7 @@ class IccoaProjection(
                 if (t.action == CarTouch.DOWN) {
                     mirrorTouches.reset()
                     touchBeside = mapped == null
-                    DiagLog.i("Mirror", "touch DOWN car=$mappedX,$mappedY phone=${mapped?.first},${mapped?.second} " +
+                    DiagLog.i("Mirror", "Routing car touch DOWN to phone mirror | car=$mappedX,$mappedY phone=${mapped?.first},${mapped?.second} " +
                         "source=${mirror.width}x${mirror.height} surface=${frame.width}x${frame.height}")
                 }
                 if (!touchBeside && mapped != null) {
@@ -238,6 +248,7 @@ class IccoaProjection(
         }
     }
 
+    /** Dispatches an Android key event from the HU (voice assistant, back/home, media controls, or AA forwarding). */
     fun key(code: Int) = onMain {
         if (!active) return@onMain
         if ((code == 3 || code == 4) && CarAssistantPanel.close(this)) return@onMain
@@ -245,6 +256,7 @@ class IccoaProjection(
             CarTouchCalibration.cancel()
             return@onMain
         }
+        // Standard Android voice/search/assist keycodes trigger FT's voice assistant handler.
         if (code == 84 || code == 219 || code == 231) {
             voiceAssistant.press()
         } else if (state.value.aaOverlay) {
@@ -261,12 +273,14 @@ class IccoaProjection(
         }
     }
 
+    /** Ensures playback audio capture is active, prompting for MediaProjection consent if needed. */
     override fun soundSoon() = onMain {
         if (!active || soundDeclined || audio.active || state.value.waitingForShare || state.value.aaOverlay) return@onMain
         if (projection != null || app.mirrorData != null) startCapturedAudio()
         else if (canRecord()) askShare(forSound = true)
     }
 
+    /** Completes a pending phone-mirror launch or audio capture once screen-share permission is granted. */
     override fun startAudio(context: Context) = onMain {
         if (!active) return@onMain
         val launch = pendingLaunch
@@ -304,7 +318,7 @@ class IccoaProjection(
                     onMain {
                         if (projection !== mp || width < 1 || height < 1) return@onMain
                         capturedSize = width to height
-                        DiagLog.i("Mirror", "actual Android capture content size=${width}x${height}")
+                        DiagLog.i("Mirror", "Android reported MediaProjection capture size | size=${width}x${height}")
                         if (mirror.resize(width, height)) MirrorSink.surface.value?.let { mirror.show(it) }
                     }
                 }
@@ -319,7 +333,7 @@ class IccoaProjection(
         } catch (t: Throwable) {
             releaseProjection()
             app.mirrorGranted.value = false
-            DiagLog.e("ICCOA", "could not start phone screen sharing", t)
+            DiagLog.e("ICCOA", "Could not start MediaProjection screen sharing; releasing projection", t)
             null
         } finally {
             if (app.mirrorData === data) {
@@ -333,7 +347,7 @@ class IccoaProjection(
         mutableState.update { it.copy(waitingForShare = true, shareForSound = forSound) }
         runCatching {
             ShareActivity.request(context)
-        }.onFailure { DiagLog.w("ICCOA", "open FT on the phone to allow screen sharing: ${it.message}") }
+        }.onFailure { DiagLog.w("ICCOA", "Could not open screen-sharing prompt; user must open FT on phone | error=${it.message ?: it.javaClass.simpleName}") }
     }
 
     override fun showPhone() = onMain {
@@ -365,13 +379,13 @@ class IccoaProjection(
             }
         }
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) }
-            .onFailure { DiagLog.e("ICCOA", "could not launch $pkg", it); return }
+            .onFailure { DiagLog.e("ICCOA", "Could not launch app '$pkg' for phone mirror", it); return }
         mutableState.update { it.copy(mirroring = true, mirrorPackage = pkg, waitingForShare = false, shareForSound = false) }
         mirrorJob?.cancel()
         mirrorJob = scope.launch {
             MirrorSink.surface.collect { surface ->
                 runCatching { if (surface == null) mirror.hide() else mirror.show(surface) }
-                    .onFailure { DiagLog.e("ICCOA", "could not attach the phone picture", it) }
+                    .onFailure { DiagLog.e("ICCOA", "Could not attach phone mirror surface", it) }
             }
         }
         startCapturedAudio()
@@ -395,6 +409,7 @@ class IccoaProjection(
         mutableState.update { it.copy(mirroring = false, mirrorPackage = "", waitingForShare = false, shareForSound = false) }
     }
 
+    /** Starts or reveals the embedded Android Auto head-unit session sized to the car display. */
     override fun startAa() = onMain {
         if (!active) return@onMain
         if (runCatching { context.packageManager.getPackageInfo(prefs.aaPackage, 0) }.isFailure) return@onMain
@@ -403,7 +418,7 @@ class IccoaProjection(
             val (width, height) = IccoaAaSize.fit(display.width, display.height)
             prefs.aaWidth = width
             prefs.aaHeight = height
-            DiagLog.i("ICCOA", "AA active size=${width}x$height for car=${display.width}x${display.height}")
+            DiagLog.i("ICCOA", "Fitted Android Auto resolution to car display | aa=${width}x$height car=${display.width}x${display.height}")
         }
         ownsAa = true
         if (AaHeadUnitService.current == null && !AaHeadUnitService.state.value.listening) {
@@ -415,7 +430,7 @@ class IccoaProjection(
             AaHeadUnitService.state.collect { aa ->
                 val connected = aa.connected
                 if (mutableState.value.aaOverlay != aa.showProjection) {
-                    DiagLog.i("ICCOA", "AA visible=${aa.showProjection} connected=$connected focus=${aa.videoFocus}")
+                    DiagLog.i("ICCOA", "Android Auto overlay visibility changed (${if (aa.showProjection) "shown" else "hidden"}) | visible=${aa.showProjection} connected=$connected focus=${aa.videoFocus}")
                     mutableState.update { it.copy(aaOverlay = aa.showProjection) }
                     display.setFrameRateCap(if (aa.showProjection) prefs.aaFps else 0)
                 }
@@ -442,7 +457,7 @@ class IccoaProjection(
                     "com.google.android.apps.auto.wireless.setup.receiver.WirelessStartupReceiver"))
                 .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra("ip_address", "127.0.0.1").putExtra("projection_port", prefs.aaPort))
-        }.onFailure { DiagLog.w("ICCOA", "Android Auto connection request failed: ${it.message}") }
+        }.onFailure { DiagLog.w("ICCOA", "Failed to send Android Auto wireless startup broadcast | error=${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun stopAa() {
@@ -479,7 +494,7 @@ class IccoaProjection(
             val (w, h) = phoneSize()
             Settings.System.putInt(cr, Settings.System.ACCELEROMETER_ROTATION, 0)
             Settings.System.putInt(cr, Settings.System.USER_ROTATION, if (h >= w) Surface.ROTATION_90 else Surface.ROTATION_0)
-        }.onFailure { DiagLog.w("ICCOA", "could not rotate the phone: ${it.message}") }
+        }.onFailure { DiagLog.w("ICCOA", "Could not change phone screen rotation | error=${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun restoreRotation() {
@@ -511,6 +526,7 @@ class IccoaProjection(
         }
     }
 
+    /** Stops projection, AA, audio capture, and display listeners while leaving the backend attached. */
     fun stop() = onMain { stopInternal() }
     private fun stopInternal() {
         CarAssistantPanel.close(this)
@@ -532,6 +548,7 @@ class IccoaProjection(
         mutableState.value = CarControls.ScreenState()
     }
 
+    /** Permanently tears down the projection backend, detaches from [CarControls], and cancels its scope. */
     fun close() = onMain {
         stopInternal()
         closed = true

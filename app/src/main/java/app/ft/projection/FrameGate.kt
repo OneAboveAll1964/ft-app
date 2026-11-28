@@ -21,6 +21,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * EGL/OpenGL ES 2.0 surface bridge that accepts virtual-display frames on [input] ([SurfaceTexture]),
+ * optionally letterboxes them to [width] x [height], and paces buffer swaps onto the encoder [output]
+ * surface at the target frame rate while throttling idle keepalives.
+ */
 class FrameGate(
     private val inWidth: Int,
     private val inHeight: Int,
@@ -63,11 +68,16 @@ class FrameGate(
     private var lateNs = 0L
     @Volatile private var intervalNs = 33_333_333L
     @Volatile private var awakeUntilNs = 0L
+    /** Input [Surface] backed by the gate's [SurfaceTexture]; available after [start] succeeds. */
     var input: Surface? = null
         private set
 
     private val tick = Runnable { onTick() }
 
+    /**
+     * Starts the dedicated GL render thread and initializes the EGL pipeline synchronously (up to 3 s).
+     * Returns `true` if [input] is ready for virtual-display rendering.
+     */
     fun start(fps: Int): Boolean {
         setRate(fps)
         val t = HandlerThread("FT-FrameGate", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
@@ -78,7 +88,7 @@ class FrameGate(
         var ok = false
         h.post {
             ok = runCatching { setUp(h) }
-                .onFailure { DiagLog.e(tag, "frame gate unavailable, the car gets every frame", it) }
+                .onFailure { DiagLog.e(tag, "Frame gate failed to start; sending every rendered frame directly to the encoder | input=${inWidth}x$inHeight output=${width}x$height", it) }
                 .isSuccess
             done.countDown()
         }
@@ -87,15 +97,18 @@ class FrameGate(
         return ok
     }
 
+    /** Updates the target output frame rate (clamped to `1..60` fps) and schedules a draw check. */
     fun setRate(fps: Int) {
         intervalNs = 1_000_000_000L / fps.coerceIn(1, 60)
         handler?.post { requestDraw() }
     }
 
+    /** Triggers an immediate pace-checked redraw (used after keyframe requests). */
     fun redraw() {
         handler?.post { requestDraw() }
     }
 
+    /** Temporarily suppresses idle keepalive throttling for [ms] milliseconds. */
     fun wake(ms: Long) {
         awakeUntilNs = System.nanoTime() + ms * 1_000_000L
         handler?.post {
@@ -145,7 +158,7 @@ class FrameGate(
         texture = st
         input = Surface(st)
         reportedNs = System.nanoTime()
-        DiagLog.i(tag, "frames to the car follow the rate the head unit asks for" + if (inWidth != width || inHeight != height) ", ${inWidth}x$inHeight drawn into ${width}x$height" else "")
+        DiagLog.i(tag, "Frame gate ready, pacing frames at the rate requested by the head unit | input=${inWidth}x$inHeight output=${width}x$height fps=${1_000_000_000L / intervalNs} preserveAspect=$preserveAspect")
     }
 
     private fun onFrame() {
@@ -156,7 +169,7 @@ class FrameGate(
         val late = (arrivedNs - drawnNs) / 1_000_000
         if (drawnNs > 0 && late > 500 && late <= 60_000 && arrivedNs - lateNs > 5_000_000_000L) {
             lateNs = arrivedNs
-            DiagLog.w(tag, "a picture reached the frame gate $late ms after the screen drew it")
+            DiagLog.w(tag, "Frame arrived at the frame gate well after it was drawn | delayMs=$late")
         }
         if (fresh) skipped++
         fresh = true
@@ -220,7 +233,7 @@ class FrameGate(
             check(EGL14.eglSwapBuffers(display, surface)) { "eglSwapBuffers error=${EGL14.eglGetError()}" }
         } catch (t: Throwable) {
             if (handler != null && failed?.compareAndSet(false, true) == true) {
-                DiagLog.e(tag, "FRAME_GATE_FATAL stage=draw", t)
+                DiagLog.e(tag, "Frame gate failed while drawing frame; notifying projection controller | stage=draw", t)
                 onFailure?.invoke(t)
             }
         }
@@ -232,7 +245,9 @@ class FrameGate(
         val delayNs = intervalNs * if (empty >= IDLE_TICKS && now >= awakeUntilNs) IDLE_EVERY else 1
         h.postDelayed(tick, (delayNs + 999_999) / 1_000_000)
         if (now - reportedNs >= REPORT_NS) {
-            DiagLog.i(tag, "last ${(now - reportedNs) / 1_000_000_000}s at ${1_000_000_000L / intervalNs} fps: $newFrames new frames sent, $repeats repeats, $skipped skipped")
+            val windowSec = (now - reportedNs) / 1_000_000_000
+            val targetFps = 1_000_000_000L / intervalNs
+            DiagLog.i(tag, "Frame gate throughput summary | windowSec=$windowSec targetFps=$targetFps newFrames=$newFrames repeats=$repeats skipped=$skipped")
             newFrames = 0
             repeats = 0
             skipped = 0
@@ -265,6 +280,7 @@ class FrameGate(
         return s
     }
 
+    /** Releases the input [Surface], [SurfaceTexture], GL objects, and EGL context on the gate thread. */
     fun stop() {
         val h = handler ?: run {
             thread?.quitSafely()

@@ -13,6 +13,10 @@ internal object CarLifeCarSensors {
     const val GPS = CarLifeProtocol.CMD_CAR_GPS
     const val SPEED = CarLifeProtocol.CMD_CAR_VELOCITY
 
+    /**
+     * Parses a `CarlifeCarGpsProto` payload and publishes a `BAIDU` [VehicleLocation].
+     * Returns `false` if the payload is empty, oversized, or missing required lat/lon/speed/heading fields.
+     */
     fun onGps(payload: ByteArray): Boolean {
         if (payload.isEmpty() || payload.size > 512) return false
         val fields = ProtoReader(payload)
@@ -38,6 +42,10 @@ internal object CarLifeCarSensors {
         return true
     }
 
+    /**
+     * Parses a `CarlifeCarSpeedProto` varint pair `(speed, timestamp)` and forwards valid speeds
+     * to [VehicleTelemetry]. Returns `false` if the payload is malformed or speed is out of bounds.
+     */
     fun onSpeed(payload: ByteArray): Boolean {
         if (payload.isEmpty() || payload.size > 64) return false
         val (speed, timestamp) = readVarintPair(payload) ?: return false

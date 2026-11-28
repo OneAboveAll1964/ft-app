@@ -79,6 +79,10 @@ import app.ft.ui.theme.LeftToRight
 
 private enum class MusicTab { SONGS, ALBUMS }
 
+/**
+ * Car audio browser with Songs and Albums tabs, album drill-down, shuffle-all,
+ * and a switchable full-screen [NowPlaying] view.
+ */
 @Composable
 fun CarMusic(pad: PaddingValues, showPlaying: Boolean, onPlaying: (Boolean) -> Unit) {
     val context = LocalContext.current
@@ -178,6 +182,7 @@ private fun SongList(list: List<Track>, current: Track?, onPlay: (Int) -> Unit) 
     LaunchedEffect(list, state) {
         snapshotFlow { state.isScrollInProgress to (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) }
             .collect { (moving, last) ->
+                // Wait until scrolling stops before warming thumbnails for the next ~12 rows.
                 if (moving || last < 0 || last + 1 >= list.size) return@collect
                 MediaLibrary.prefetch(context, list.subList(last + 1, minOf(list.size, last + 13)).map { MediaLibrary.artUri(it) }, px)
             }
@@ -217,6 +222,7 @@ private fun SongList(list: List<Track>, current: Track?, onPlay: (Int) -> Unit) 
     }
 }
 
+/** Full-screen audio player view with blurred album backdrop, seek bar, and transport controls. */
 @Composable
 fun NowPlaying(pad: PaddingValues, player: CarPlayer.State, onClose: () -> Unit) {
     val t = player.track ?: return
@@ -275,11 +281,13 @@ fun NowPlaying(pad: PaddingValues, player: CarPlayer.State, onClose: () -> Unit)
     }
 }
 
+/** Scrubber slider and elapsed/total time labels; holds local drag state until touch release. */
 @Composable
 fun SeekBar(player: CarPlayer.State, light: Boolean = true) {
     var dragging by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val dur = player.durationMs.coerceAtLeast(1)
+    // Show the user's scrub fraction while dragging so player position ticks don't fight the thumb.
     val shown = if (dragging) drag else (player.positionMs.toFloat() / dur).coerceIn(0f, 1f)
     val text = if (light) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
     LeftToRight {
@@ -304,6 +312,7 @@ fun SeekBar(player: CarPlayer.State, light: Boolean = true) {
     }
 }
 
+/** Circular transport control button used in [NowPlaying] and the video player overlay. */
 @Composable
 fun RoundKey(icon: ImageVector, size: Dp, filled: Boolean = false, active: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -326,6 +335,7 @@ fun RoundKey(icon: ImageVector, size: Dp, filled: Boolean = false, active: Boole
     }
 }
 
+/** Rounded media artwork box that falls back to [icon] while loading or when art is absent. */
 @Composable
 fun Artwork(uri: Uri?, fallback: Uri?, size: Dp?, corner: Dp, icon: ImageVector, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size?.roundToPx() }
@@ -342,8 +352,10 @@ fun Artwork(uri: Uri?, fallback: Uri?, size: Dp?, corner: Dp, icon: ImageVector,
 
 private val ART_SIZES = listOf(96, 128, 192, 256, 384, 512)
 
+/** Rounds a requested pixel dimension up to a fixed bucket so thumbnail cache entries are shared. */
 fun artSize(px: Int?): Int = if (px == null) 320 else ART_SIZES.firstOrNull { it >= px } ?: ART_SIZES.last()
 
+/** Asynchronously loads a scaled thumbnail for [uri], falling back to [fallback] if unavailable. */
 @Composable
 fun rememberArt(uri: Uri?, fallback: Uri?, px: Int): ImageBitmap? {
     val context = LocalContext.current
@@ -353,6 +365,7 @@ fun rememberArt(uri: Uri?, fallback: Uri?, px: Int): ImageBitmap? {
     return art
 }
 
+/** Centered placeholder shown when a media permission is missing or a library list is empty. */
 @Composable
 fun Empty(text: String, icon: ImageVector) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -363,14 +376,17 @@ fun Empty(text: String, icon: ImageVector) {
     }
 }
 
+/** Builds the MediaStore album-art lookup URI for [albumId], or null for non-positive IDs. */
 fun albumUri(albumId: Long): Uri? =
     if (albumId > 0) ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, albumId) else null
 
 private fun canReadMusic(context: android.content.Context): Boolean {
+    // Android 13 (API 33) splits external storage read permission into granular media permissions.
     val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
     return context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 }
 
+/** Returns whether the app currently holds permission to query device videos from MediaStore. */
 fun canReadVideos(context: android.content.Context): Boolean {
     val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
     return context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED

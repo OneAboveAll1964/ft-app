@@ -1,5 +1,14 @@
 package app.ft.core
 
+/**
+ * Token-bucket pacer for real-time PCM audio streaming.
+ *
+ * Splits incoming buffers into fixed [chunk]-byte frames and emits them to [out]
+ * at [bytesPerSecond], allowing up to [leadMs] of initial burst and dropping the
+ * oldest frames once queued audio exceeds [maxQueueMs].
+ *
+ * Set [threaded] to `false` in tests to drive [due] and [waitNs] deterministically.
+ */
 class PcmPacer(
     private val bytesPerSecond: Int,
     leadMs: Int,
@@ -9,6 +18,7 @@ class PcmPacer(
     private val threaded: Boolean = true,
     private val out: (ByteArray) -> Unit
 ) {
+    // Ensure the token bucket can always hold at least one full output chunk.
     private val lead = maxOf(bytesPerSecond.toDouble() * leadMs / 1000, chunk.toDouble())
     private val cap = bytesPerSecond.toLong() * maxQueueMs / 1000
     private val lock = Object()
@@ -20,8 +30,13 @@ class PcmPacer(
     private var held = false
     @Volatile private var thread: Thread? = null
 
+    /** Total PCM bytes currently queued awaiting emission. */
     val backlog: Long get() = synchronized(lock) { queued }
 
+    /**
+     * Enqueues [pcm] split into [chunk]-sized frames, dropping oldest frames if the
+     * queue exceeds [cap]. Starts the pacer thread on demand when [threaded] is true.
+     */
     fun add(pcm: ByteArray) {
         if (pcm.isEmpty()) return
         synchronized(lock) {
@@ -32,6 +47,7 @@ class PcmPacer(
                 queued += n
                 at += n
             }
+            // Drop oldest chunks first so live audio latency stays bounded.
             while (queued > cap) {
                 val first = queue.removeFirst()
                 queued -= first.size
@@ -42,22 +58,26 @@ class PcmPacer(
         if (threaded) start()
     }
 
+    /** Discards all queued PCM frames without resetting the token bucket. */
     fun clear() = synchronized(lock) {
         queue.clear()
         queued = 0
     }
 
+    /** Pauses ([on] = true) or resumes emission while keeping queued frames buffered. */
     fun hold(on: Boolean) = synchronized(lock) {
         held = on
         lock.notifyAll()
     }
 
+    /** Returns and resets the number of bytes dropped due to queue overflow since last read. */
     fun takeDropped(): Long = synchronized(lock) {
         val n = dropped
         dropped = 0
         n
     }
 
+    /** Refills tokens up to [nowNs] and pops all queued frames currently covered by tokens. */
     fun due(nowNs: Long): List<ByteArray> = synchronized(lock) {
         refill(nowNs)
         if (held) return emptyList()
@@ -73,6 +93,7 @@ class PcmPacer(
         ready
     }
 
+    /** Returns how many nanoseconds to wait until the next queued frame becomes due. */
     fun waitNs(nowNs: Long): Long = synchronized(lock) {
         refill(nowNs)
         val first = queue.firstOrNull()
@@ -82,6 +103,7 @@ class PcmPacer(
     }
 
     private fun refill(nowNs: Long) {
+        // Start with a full lead bucket so the first frames transmit without startup lag.
         if (lastNs == 0L) {
             tokens = lead
             lastNs = nowNs

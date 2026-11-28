@@ -8,6 +8,10 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import app.ft.core.DiagLog
 
+/**
+ * Manages the Android Bluetooth A2DP profile proxy to detect active Bluetooth audio devices
+ * and prompt the car head unit to connect for A2DP audio routing.
+ */
 @SuppressLint("MissingPermission")
 class CarBtAudio(private val context: Context) {
     private val tag = "CarBT"
@@ -17,6 +21,7 @@ class CarBtAudio(private val context: Context) {
     @Volatile
     private var a2dp: BluetoothProfile? = null
 
+    /** Binds to the system A2DP profile service asynchronously if Bluetooth is enabled. */
     fun open() {
         val a = adapter ?: return
         if (a2dp != null || !a.isEnabled) return
@@ -33,15 +38,21 @@ class CarBtAudio(private val context: Context) {
         }
     }
 
+    /** Releases the A2DP profile proxy binding. */
     fun close() {
         val a = adapter ?: return
         a2dp?.let { runCatching { a.closeProfileProxy(BluetoothProfile.A2DP, it) } }
         a2dp = null
     }
 
+    /** Returns the first currently connected A2DP sink device, or null if none is connected. */
     fun somethingIsPlaying(): BluetoothDevice? =
         runCatching { a2dp?.connectedDevices?.firstOrNull() }.getOrNull()
 
+    /**
+     * Looks up the bonded car [BluetoothDevice] by exact MAC [address] first, then by substring
+     * match on [preferredName] unless [strictAddress] is true.
+     */
     fun theCar(preferredName: String, address: String, strictAddress: Boolean = false): BluetoothDevice? {
         val a = adapter ?: return null
         val bonded = runCatching { a.bondedDevices?.toList() }.getOrNull().orEmpty()
@@ -55,6 +66,12 @@ class CarBtAudio(private val context: Context) {
         return null
     }
 
+    /**
+     * Requests an A2DP connection to [device] if it is not already connected.
+     *
+     * Uses reflection on `BluetoothA2dp.connect(BluetoothDevice)` because the method is hidden
+     * from the public Android SDK and may be blocked by OEM restrictions.
+     */
     fun askCarToPlay(device: BluetoothDevice): Boolean {
         val proxy = a2dp ?: return false
         if (runCatching { proxy.getConnectionState(device) }.getOrNull() == BluetoothProfile.STATE_CONNECTED) return true
@@ -62,13 +79,14 @@ class CarBtAudio(private val context: Context) {
             val m = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
             m.isAccessible = true
             val ok = m.invoke(proxy, device) as? Boolean ?: false
-            if (ok) DiagLog.i(tag, "asked the car to take this phone's sound over bluetooth")
+            if (ok) DiagLog.i(tag, "Asked the car to route phone audio over Bluetooth")
             ok
         }.getOrElse {
-            DiagLog.w(tag, "this phone will not let FT switch on the car's bluetooth sound, do it once from the car or the phone's bluetooth screen")
+            DiagLog.w(tag, "Phone blocked FT from connecting Bluetooth audio, connect manually from car or phone settings | error=${it.javaClass.simpleName}")
             false
         }
     }
 
+    /** Returns true once the A2DP profile proxy is bound. */
     fun ready(): Boolean = a2dp != null
 }

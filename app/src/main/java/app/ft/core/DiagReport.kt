@@ -15,19 +15,29 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+/**
+ * Builds and exports zipped developer diagnostic bundles (`FT-report-*.zip`) containing the
+ * device/app snapshot, rotating FT logs, historical process exit reasons, and (when opted in) logcat.
+ */
 object DiagReport {
     private const val LOGCAT_LIMIT = 6 * 1024 * 1024
     private const val TRACE_LIMIT = 96 * 1024
     private val SYSTEM_TAGS = Regex("(?i)(app\\.ft|FT/|gearhead|projection|WifiP2p|wifi_?p2p|p2p-wlan|p2p0|SoftAp|hostapd|Tethering|Bluetooth|bt_stack|btif|bta_|A2dp|Hfp|Rfcomm|Sdp|carlife|AndroidRuntime|DEBUG\\s*:|Usb|MediaCodec|CCodec|ActivityManager.*(app\\.ft|gearhead)|libc\\s*:|lowmemorykiller|am_kill.*app\\.ft)")
 
+    /** Generated diagnostic archive location and suggested share/download filename. */
     class Result(val file: File, val name: String)
 
+    /**
+     * Collects diagnostics into a fresh zip archive under `cacheDir/reports`, replacing any prior report.
+     * Scrubs stored coordinates and omits system logcat unless `vehicleCoordinateLogging` is enabled.
+     */
     fun build(c: Context): Result {
-        DiagLog.i("Report", "making a report for the developer")
+        DiagLog.i("Report", "Building diagnostic report zip")
         DiagLog.flush()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val who = "${Build.MANUFACTURER}-${Build.MODEL}".replace(Regex("[^A-Za-z0-9-]"), "")
         val name = "FT-report-$who-$stamp.zip"
+        // Keep only the latest report in cache so repeated exports do not accumulate.
         val dir = File(c.cacheDir, "reports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val out = File(dir, name)
         val recordCoordinates = Prefs(c).vehicleCoordinateLogging
@@ -67,16 +77,18 @@ object DiagReport {
                 put("logcat-ft.txt", "System logcat excluded: coordinate recording is disabled in FT settings.\n")
             }
         }
-        DiagLog.i("Report", "report ready: $name (${out.length() / 1024} KB)")
+        DiagLog.i("Report", "Diagnostic report archive is ready | file=$name sizeKb=${out.length() / 1024}")
         return Result(out, name)
     }
 
+    /** Copies the generated zip archive [r] into the user's Downloads collection via [MediaStore]. */
     fun saveToDownloads(c: Context, r: Result): Uri? {
         return runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, r.name)
                 put(MediaStore.Downloads.MIME_TYPE, "application/zip")
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                // Mark pending until the stream copy finishes so observers never see a partial zip.
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -86,7 +98,7 @@ object DiagReport {
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             c.contentResolver.update(uri, values, null, null)
             uri
-        }.onFailure { DiagLog.e("Report", "could not save the report to Downloads", it) }.getOrNull()
+        }.onFailure { DiagLog.e("Report", "Could not save diagnostic report '${r.name}' to Downloads", it) }.getOrNull()
     }
 
     private fun snapshot(c: Context): String = buildString {
@@ -105,6 +117,7 @@ object DiagReport {
         section("video codecs", DiagSnapshot.codecs())
     }
 
+    /** Formats up to 25 historical process exits (API 30+), attaching bounded traces for up to 4 ANRs/native crashes. */
     private fun exits(c: Context): String = buildString {
         if (Build.VERSION.SDK_INT < 30) {
             append("process exit history needs Android 11 or newer\n")
@@ -143,6 +156,7 @@ object DiagReport {
         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
         ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
         ApplicationExitInfo.REASON_OTHER -> "OTHER"
+        // Newer API exit reason codes kept as literals so compileSdk stays backward-compatible.
         14 -> "FREEZER"
         15 -> "PACKAGE_STATE_CHANGE"
         16 -> "PACKAGE_UPDATED"

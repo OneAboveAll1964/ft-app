@@ -5,7 +5,9 @@ import app.ft.core.Bytes
 import app.ft.core.ProtoReader
 import app.ft.core.ProtoWriter
 
+/** Encoders and decoders for Android Auto control, media, input, and sensor message bodies. */
 object AaMessages {
+    /** Builds the 4-byte `VERSION_REQUEST` payload advertising [AaProtocol.PROTOCOL_MAJOR].[AaProtocol.PROTOCOL_MINOR]. */
     fun versionRequest(): ByteArray {
         val b = ByteArray(4)
         Bytes.putU16(AaProtocol.PROTOCOL_MAJOR, b, 0)
@@ -13,6 +15,7 @@ object AaMessages {
         return b
     }
 
+    /** Negotiated protocol version and handshake status parsed from `VERSION_RESPONSE`. */
     data class Version(val major: Int, val minor: Int, val status: Int)
 
     fun parseVersionResponse(b: ByteArray): Version =
@@ -20,7 +23,12 @@ object AaMessages {
 
     fun authComplete(): ByteArray = ProtoWriter().enum(1, AaProtocol.STATUS_OK).toByteArray()
 
+    /**
+     * Builds `SERVICE_DISCOVERY_RESPONSE` describing all head-unit channels (video, touch/key input,
+     * sensors, media/navigation metadata, and optionally PCM audio sinks + mic input) plus identity fields.
+     */
     fun serviceDiscoveryResponse(width: Int, height: Int, fps: Int, density: Int, advertiseAudio: Boolean, name: String, controlsLeft: Boolean = true, advertiseCarLocation: Boolean = false): ByteArray {
+        // AA requires one of its standard buckets; non-standard displays declare margins inside it.
         val (fullW, fullH) = AaProtocol.standardSize(width, height)
         val resolution = when (fullW) {
             1920 -> AaProtocol.RES_1920x1080
@@ -45,6 +53,7 @@ object AaMessages {
                     )
                     .bool(5, true)
             )
+        // Standard Android keycodes (nav, d-pad, media, voice, plus AA rotary/cluster keys 65536..65538).
         val keycodes = listOf(3, 4, 5, 6, 19, 20, 21, 22, 23, 24, 25, 84, 85, 86, 87, 88, 126, 127, 65536, 65537, 65538)
         val input = ProtoWriter()
             .int32(1, AaProtocol.CH_INPUT)
@@ -95,6 +104,7 @@ object AaMessages {
                     )
             )
         }
+        // Field 6 is driver/rail side (0 = left/LHD, 1 = right/RHD); field 17 mirrors identity for newer phones.
         w.string(2, name)
             .string(3, "Universal")
             .string(4, "2024")
@@ -121,6 +131,7 @@ object AaMessages {
         return w.toByteArray()
     }
 
+    // Response and indication payload builders
     fun channelOpenResponse(): ByteArray = ProtoWriter().enum(1, AaProtocol.STATUS_OK).toByteArray()
     fun avSetupResponse(maxUnacked: Int = AaProtocol.MAX_UNACKED): ByteArray =
         ProtoWriter().enum(1, AaProtocol.SETUP_READY).uint32(2, maxUnacked).uint32(3, 0).toByteArray()
@@ -137,6 +148,7 @@ object AaMessages {
     fun byeByeResponse(): ByteArray = ByteArray(0)
     fun avInputOpenResponse(session: Int): ByteArray = ProtoWriter().int32(1, session).int32(2, 0).toByteArray()
 
+    /** Builds a single-pointer `INPUT_EVENT_INDICATION` touch event at ([x], [y]) in AA coordinates. */
     fun inputTouch(timestampNs: Long, x: Int, y: Int, action: Int, pointerId: Int = 0): ByteArray =
         ProtoWriter()
             .uint64(1, timestampNs)
@@ -148,12 +160,14 @@ object AaMessages {
             )
             .toByteArray()
 
+    /** Builds an `INPUT_EVENT_INDICATION` hardware/navigation key press or release event. */
     fun inputKey(timestampNs: Long, keycode: Int, down: Boolean): ByteArray =
         ProtoWriter()
             .uint64(1, timestampNs)
             .message(4, ProtoWriter().message(1, ProtoWriter().uint32(1, keycode).bool(2, down).uint32(3, 0)))
             .toByteArray()
 
+    // Incoming request field extractors
     fun deviceName(b: ByteArray): String = ProtoReader(b).let { it.string(5) ?: it.string(4) ?: Build.MODEL }
     fun channelOpenServiceId(b: ByteArray): Int = ProtoReader(b).int(2, -1)
     fun setupConfigIndex(b: ByteArray): Int = ProtoReader(b).int(1, 0)

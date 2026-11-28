@@ -31,12 +31,22 @@ import app.ft.core.BluetoothCallsState
 import app.ft.core.BluetoothCallsStatus
 import app.ft.ui.home.Fixes
 
+/**
+ * Displays live Bluetooth hands-free/call connection status via a lifecycle-scoped [BluetoothCalls]
+ * monitor and lets the user grant `BLUETOOTH_CONNECT` or jump to Bluetooth settings.
+ *
+ * @param prominent Wraps the content in a tinted [Card] (highlighted with error colors when
+ *   attention is needed), used on the Home screen for ICCOA mode.
+ * @param projectionConnected Tailors the help copy when screen projection is active without
+ *   Bluetooth call audio connected.
+ */
 @Composable
 fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boolean = false) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(BluetoothCallsState()) }
     var monitor by remember { mutableStateOf<BluetoothCalls?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Fall back to App Settings if the user denied or permanently blocked the permission.
         if (!granted) Fixes.open(context, Fixes.appSettings(context))
         monitor?.refresh()
     }
@@ -47,6 +57,7 @@ fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boole
         state = current.state.value
         onPauseOrDispose {
             current.close()
+            // Guard against clearing a newer monitor if composition restarted concurrently.
             if (monitor === current) monitor = null
         }
     }

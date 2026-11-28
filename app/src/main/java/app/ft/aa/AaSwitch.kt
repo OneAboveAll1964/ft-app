@@ -24,22 +24,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+/**
+ * Non-root fallback that toggles Android Auto's developer head unit server through
+ * [AaStarterAccessibilityService] when root is unavailable.
+ */
 object AaSwitch {
+    /** Outcome of a UI-assisted head unit server start attempt. */
     enum class Result {
         ON, LOCKED, NO_HELPER, NOT_INSTALLED, FAILED,
         NO_AA_WINDOW, MENU_UNAVAILABLE, START_UNAVAILABLE, ACTION_REJECTED, NOT_CONFIRMED, FOCUS_LOST;
 
+        /** True when a UI attempt actually ran and failed, warranting per-profile suppression. */
         val failedAttempt: Boolean get() = this !in setOf(ON, LOCKED, NO_HELPER, NOT_INSTALLED)
     }
 
+    /** Checks whether [AaStarterAccessibilityService] is enabled in system secure settings. */
     fun isStarterServiceEnabled(context: Context): Boolean {
         val expected = ComponentName(context, AaStarterAccessibilityService::class.java)
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         return enabled.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
 
+    /** Returns true when the accessibility starter service is both enabled and currently bound. */
     fun canTap(): Boolean = AaStarterAccessibilityService.instance != null && isStarterServiceEnabled(FTApp.instance)
 
+    /** Opens the accessibility settings page for [AaStarterAccessibilityService], falling back to the top-level list. */
     fun openAccessibilitySettings(context: Context) {
         val component = ComponentName(context, AaStarterAccessibilityService::class.java)
         // This Settings action exists in AOSP but its constant is hidden from the public SDK.
@@ -56,7 +65,7 @@ object AaSwitch {
         if (Looper.myLooper() == Looper.getMainLooper()) return Result.FAILED
         val port = FTApp.instance.prefs.aaSelfPort
         if (AaInstaller.serverRunning(port)) return Result.ON
-        DiagLog.i("AA", "Android Auto starter requested; enabled=${isStarterServiceEnabled(context)} connected=${AaStarterAccessibilityService.connected.value}")
+        DiagLog.i("AA", "Starting Android Auto head-unit server via accessibility helper | enabled=${isStarterServiceEnabled(context)} connected=${AaStarterAccessibilityService.connected.value}")
         val service = AaStarterAccessibilityService.instance ?: return Result.NO_HELPER
         if (!isStarterServiceEnabled(context)) return Result.NO_HELPER
         if (AaInstaller.settingsPackage(context) != AaInstaller.GEARHEAD || AaInstaller.stub(context)) return Result.NOT_INSTALLED
@@ -77,7 +86,7 @@ object AaSwitch {
                     service.cancel(token)
                 }
             } catch (e: Exception) {
-                DiagLog.w("AA", "opening Android Auto starter failed (${e.javaClass.simpleName})")
+                DiagLog.w("AA", "Failed while launching Android Auto settings for accessibility starter | error=${e.javaClass.simpleName}")
                 service.cancel(token)
                 answer.complete(Result.FAILED)
             }
@@ -88,7 +97,7 @@ object AaSwitch {
             Thread.currentThread().interrupt()
             Result.FAILED
         } catch (e: Exception) {
-            DiagLog.w("AA", "waiting for Android Auto starter failed (${e.javaClass.simpleName})")
+            DiagLog.w("AA", "Timed out or failed waiting for accessibility starter result | error=${e.javaClass.simpleName}")
             Result.FAILED
         } finally {
             answer.cancel(false)
@@ -96,10 +105,16 @@ object AaSwitch {
         }
     }
 
+    /** Returns true if the keyguard is locked or the screen is non-interactive. */
     internal fun locked(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true ||
             context.getSystemService(PowerManager::class.java)?.isInteractive == false
 }
+
+/**
+ * Coordinates automatic keeping/re-enabling of Android Auto's head unit server across projection
+ * attempts, enforcing cooldowns, lock-screen deferral, and per-profile failure suppression.
+ */
 object AaKeep {
     private const val TAG = "AA"
     private const val GAP_MS = 20_000L
@@ -110,6 +125,7 @@ object AaKeep {
     @Volatile private var waiting: BroadcastReceiver? = null
     @Volatile private var stubSaid = false
 
+    /** Rate-limited nudge during active CarLife projection to ensure AA's head unit server is running. */
     fun poke(context: Context) {
         if (CarLifeService.state.value.session !is CarLifeSession.State.Projecting) return
         val now = SystemClock.elapsedRealtime()
@@ -118,6 +134,7 @@ object AaKeep {
         scope.launch { switchOn(context) }
     }
 
+    // Serializes switchOnNow() calls so root/accessibility toggles never overlap.
     private val one = Any()
 
     @Volatile private var failedPreparationProfile: String? = null
@@ -134,9 +151,11 @@ object AaKeep {
         failedPreparationProfile = profileId.takeIf { result.failedAttempt }
     }
 
+    /** Returns true when preflight UI start already failed for [profileId] and automatic retries should stay suppressed. */
     internal fun preparationFailed(profileId: String, enabled: Boolean): Boolean =
         enabled && failedPreparationProfile == profileId
 
+    /** Synchronously ensures AA's head unit server is up via root or accessibility, returning true if active. */
     fun switchOn(context: Context): Boolean = synchronized(one) {
         // Cancellation can happen while a caller is waiting to enter this monitor.
         if (Thread.currentThread().isInterrupted) false else switchOnNow(context)
@@ -150,7 +169,7 @@ object AaKeep {
         if (!AaInstaller.installed(app)) return false
         val target = AaInstaller.settingsPackage(app) ?: return false
         if (AaInstaller.stub(app, target)) {
-            if (!stubSaid) DiagLog.i(TAG, "Android Auto on this phone is only Google's placeholder, so FT does not try to switch its head unit server on")
+            if (!stubSaid) DiagLog.i(TAG, "Android Auto on this phone is only a system stub; skipping automatic head-unit server start | package=$target")
             stubSaid = true
             return false
         }
@@ -171,9 +190,10 @@ object AaKeep {
         return on
     }
 
+    // Registers a one-shot USER_PRESENT listener to retry switching AA on once the user unlocks.
     private fun whenUnlocked(context: Context) {
         if (waiting != null) return
-        DiagLog.i(TAG, "the phone is locked, so FT switches Android Auto's head unit server on as soon as it is unlocked")
+        DiagLog.i(TAG, "Phone is locked; deferring Android Auto head-unit server startup until screen unlock")
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 runCatching { context.unregisterReceiver(this) }

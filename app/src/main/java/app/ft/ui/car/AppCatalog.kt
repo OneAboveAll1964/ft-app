@@ -17,16 +17,25 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/**
+ * Caches launchable device apps and their scaled bitmap icons for the car app drawer.
+ */
 object AppCatalog {
+    /** Metadata for a launchable activity displayed in the car app drawer. */
     data class App(val pkg: String, val activity: String, val label: String)
 
     private val _apps = MutableStateFlow<List<App>?>(null)
     val apps: StateFlow<List<App>?> = _apps
     private val loading = Mutex()
     private val icons = LruCache<String, ImageBitmap>(240)
+    // Cap concurrent PackageManager icon decodes so scrolling doesn't saturate IO or binder IPC.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val iconWork = Dispatchers.IO.limitedParallelism(3)
 
+    /**
+     * Queries [PackageManager] for launcher activities (excluding FT itself) and updates [apps].
+     * Concurrent calls are dropped while a scan is already in progress.
+     */
     suspend fun refresh(context: Context) {
         if (loading.isLocked) return
         loading.withLock {
@@ -37,6 +46,7 @@ object AppCatalog {
                     pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL)
                         .asSequence()
                         .filter { it.activityInfo.packageName != context.packageName }
+                        // Keep one launcher entry per package to avoid duplicate tiles for multi-activity apps.
                         .distinctBy { it.activityInfo.packageName }
                         .map { App(it.activityInfo.packageName, it.activityInfo.name, it.loadLabel(pm).toString()) }
                         .sortedBy { it.label.lowercase() }
@@ -45,21 +55,28 @@ object AppCatalog {
             }
             val first = _apps.value == null
             _apps.value = list
-            if (first) DiagLog.i("Car", "app list ready: ${list.size} apps in ${(System.nanoTime() - started) / 1_000_000} ms")
+            if (first) {
+                val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                DiagLog.i("Car", "Loaded launchable phone app list for car drawer | count=${list.size} elapsedMs=$elapsedMs")
+            }
         }
     }
 
+    /** Returns an already-cached icon bitmap of [px] size, or null if not yet loaded. */
     fun cachedIcon(app: App, px: Int): ImageBitmap? = icons.get(key(app, px))
 
+    /** Loads, scales to [px]x[px], and caches the activity icon on a bounded IO dispatcher. */
     suspend fun icon(context: Context, app: App, px: Int): ImageBitmap? {
         icons.get(key(app, px))?.let { return it }
         return withContext(iconWork) {
+            // Re-check cache inside the worker in case another coroutine decoded the same key.
             icons.get(key(app, px)) ?: runCatching {
                 context.packageManager.getActivityIcon(ComponentName(app.pkg, app.activity)).toBitmap(px, px).asImageBitmap()
             }.getOrNull()?.also { icons.put(key(app, px), it) }
         }
     }
 
+    /** Preloads icons for [list] into the LRU cache at [px] resolution. */
     suspend fun warm(context: Context, list: List<App>, px: Int) {
         list.forEach { icon(context, it, px) }
     }

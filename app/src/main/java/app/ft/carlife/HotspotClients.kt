@@ -12,6 +12,10 @@ import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.net.InetAddress
 
+/**
+ * Periodically probes the phone's Wi-Fi hotspot subnet(s) to discover connected clients (e.g. a
+ * head unit) while waiting for an incoming CarLife TCP connection, reporting changes via [onChange].
+ */
 class HotspotClients(
     private val scope: CoroutineScope,
     private val addresses: () -> List<Pair<Inet4Address, Int>>,
@@ -22,6 +26,7 @@ class HotspotClients(
     private var last: List<String>? = null
     private var reported = false
 
+    /** Starts periodic hotspot subnet scanning if not already running. */
     fun start() {
         if (job?.isActive == true) return
         last = null
@@ -31,6 +36,7 @@ class HotspotClients(
                 if (wanted()) {
                     val own = runCatching { addresses() }.getOrDefault(emptyList())
                     val found = if (own.isEmpty()) null else runCatching { sweep(own) }.getOrDefault(emptyList())
+                    // Emit on the first poll even when null/empty so callers know whether the hotspot is up.
                     if (!reported || found != last) {
                         reported = true
                         last = found
@@ -42,6 +48,7 @@ class HotspotClients(
         }
     }
 
+    /** Stops scanning and resets cached client state. */
     fun stop() {
         job?.cancel()
         job = null
@@ -61,6 +68,10 @@ class HotspotClients(
         private const val PARALLEL = 48
         private const val TIMEOUT_MS = 400
 
+        /**
+         * Enumerates candidate IPv4 host addresses in [own]'s subnet (excluding network, broadcast,
+         * and [own] itself), clamping prefixes wider than `/24` to `/24` to bound the probe count.
+         */
         fun hostsOf(own: Inet4Address, prefix: Int): List<String> {
             if (prefix !in 1..30) return emptyList()
             val bits = prefix.coerceAtLeast(24)

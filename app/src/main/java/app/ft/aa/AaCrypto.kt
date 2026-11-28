@@ -18,12 +18,21 @@ import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
+/**
+ * Thread-safe TLS 1.2 [SSLEngine] wrapper (client mode) used to authenticate and encrypt
+ * Android Auto protocol frames.
+ *
+ * Loads the head-unit certificate and RSA private key from bundled assets (`aa_hu_cert.pem`,
+ * `aa_hu_key.pem`) and buffers partial TLS records across handshake and decryption steps.
+ */
 class AaCrypto(context: Context) {
     private val engine: SSLEngine
+    // Guards all SSLEngine calls and shared staging buffers (netOut, appIn, pending).
     private val lock = Any()
     private var netOut = ByteBuffer.allocate(1 shl 16)
     private var appIn = ByteBuffer.allocate(1 shl 16)
     private var pending = ByteArray(0)
+    /** `true` once the TLS handshake reaches `FINISHED` or `NOT_HANDSHAKING`. */
     @Volatile var handshakeDone = false
         private set
 
@@ -38,6 +47,7 @@ class AaCrypto(context: Context) {
             setKeyEntry("aa", key, pwd, arrayOf(cert))
         }
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, pwd) }
+        // AA head-unit/phone peers do not chain to a public CA, so accept the peer certificate.
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
@@ -57,11 +67,16 @@ class AaCrypto(context: Context) {
         return KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(der))
     }
 
+    /**
+     * Advances the TLS handshake using any [incoming] peer bytes (plus buffered partial records)
+     * and returns outbound TLS handshake bytes to transmit to the peer.
+     */
     fun handshakeStep(incoming: ByteArray?): ByteArray = synchronized(lock) {
         val out = ByteArrayOutputStream()
         val netIn = ByteBuffer.wrap(if (incoming != null && incoming.isNotEmpty()) pending + incoming else pending)
         pending = ByteArray(0)
         var guard = 0
+        // Cap state-machine iterations to prevent infinite spinning on unexpected engine states.
         loop@ while (guard++ < 64) {
             when (engine.handshakeStatus) {
                 SSLEngineResult.HandshakeStatus.NEED_WRAP -> {
@@ -78,6 +93,7 @@ class AaCrypto(context: Context) {
                     appIn.clear()
                     val r = engine.unwrap(netIn, appIn)
                     if (r.status == SSLEngineResult.Status.BUFFER_UNDERFLOW) {
+                        // Save incomplete TLS record tail until the next handshake frame arrives.
                         val rest = ByteArray(netIn.remaining())
                         netIn.get(rest)
                         pending = rest
@@ -107,6 +123,7 @@ class AaCrypto(context: Context) {
         out.toByteArray()
     }
 
+    /** Encrypts [plain] application bytes into one or more TLS records. */
     fun encrypt(plain: ByteArray): ByteArray = synchronized(lock) {
         val src = ByteBuffer.wrap(plain)
         val out = ByteArrayOutputStream()
@@ -126,6 +143,7 @@ class AaCrypto(context: Context) {
         out.toByteArray()
     }
 
+    /** Decrypts [cipher] TLS record bytes back into plaintext application bytes. */
     fun decrypt(cipher: ByteArray): ByteArray = synchronized(lock) {
         val src = ByteBuffer.wrap(cipher)
         val out = ByteArrayOutputStream()

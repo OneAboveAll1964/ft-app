@@ -7,8 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
+/** Vehicle silhouette / model identifier shown in profile pickers and home screens. */
 enum class CarModel { RAV4_XA50, RAV4_XA60, COROLLA, CAMRY, SUV, SEDAN, HATCHBACK, OTHER }
 
+/** Summary of a configured vehicle profile backed by its own [Prefs] instance. */
 data class CarProfile(
     val id: String,
     val name: String,
@@ -18,9 +20,14 @@ data class CarProfile(
     val autoConnect: Boolean
 )
 
+/** Snapshot of all defined [profiles] and the currently selected [activeId]. */
 data class CarProfilesState(val profiles: List<CarProfile>, val activeId: String)
 
-/** Metadata contains no pairing material; every Prefs handle is permanently bound to one vehicle. */
+/**
+ * Manages multiple per-vehicle preference profiles and switches the active [Prefs] handle.
+ *
+ * Metadata contains no pairing material; every Prefs handle is permanently bound to one vehicle.
+ */
 class CarProfiles(
     private val context: Context,
     initialPrefs: Prefs,
@@ -34,8 +41,10 @@ class CarProfiles(
     private val listeners = mutableMapOf<String, SharedPreferences.OnSharedPreferenceChangeListener>()
     private val ids = readIds(metadata).toMutableList()
     private var activeId = initialPrefs.profileId.takeIf { it in ids } ?: ids.first()
+    // Guards against re-entrant profile switches and suppresses intermediate preference notifications.
     private var switching = false
     private val mutableState: MutableStateFlow<CarProfilesState>
+    /** Observable list of vehicle profiles and the active profile ID. */
     val state: StateFlow<CarProfilesState> get() = mutableState.asStateFlow()
 
     init {
@@ -52,6 +61,7 @@ class CarProfiles(
         boundPrefs.values.forEach(::observe)
     }
 
+    /** Returns the [Prefs] handle bound to profile [id], or `null` if no such profile exists. */
     fun prefsFor(id: String): Prefs? = synchronized(lock) { boundPrefs[id] }
 
     /** Starts with defaults and no saved vehicle, trust or cached video negotiation. */
@@ -93,6 +103,7 @@ class CarProfiles(
         id
     }
 
+    /** Switches the active profile to [id] if switching is currently allowed. */
     fun select(id: String): Boolean = synchronized(lock) {
         val prefs = boundPrefs[id] ?: return@synchronized false
         if (switching || !canSwitch()) return@synchronized false
@@ -109,6 +120,7 @@ class CarProfiles(
         true
     }
 
+    /** Deletes an inactive profile [id] and its per-profile preferences, keeping at least one profile. */
     fun delete(id: String): Boolean = synchronized(lock) {
         if (switching || id == activeId || ids.size <= 1 || id !in ids || !canSwitch()) return@synchronized false
         val removedPrefs = boundPrefs.remove(id)
@@ -126,6 +138,7 @@ class CarProfiles(
         true
     }
 
+    /** Unregisters all preference change listeners registered by this manager. */
     fun close() = synchronized(lock) {
         boundPrefs.forEach { (id, prefs) -> listeners[id]?.let { prefs.unregisterListener(it) } }
         listeners.clear()
@@ -173,7 +186,9 @@ class CarProfiles(
     private fun publish() { mutableState.value = snapshot() }
 
     companion object {
+        /** Identifier of the default/legacy profile stored in the main `"ft"` preference file. */
         const val LEGACY_ID = Prefs.LEGACY_ID
+        /** Fallback display name assigned to newly initialized legacy profiles. */
         const val DEFAULT_NAME = "My car"
         internal const val STORE = "ft-car-profiles"
         private const val IDS = "ids"
@@ -181,6 +196,7 @@ class CarProfiles(
         private fun nameKey(id: String) = "name.$id"
         private fun modelKey(id: String) = "model.$id"
 
+        /** Validates that [id] is either [LEGACY_ID] or a canonical UUID string. */
         internal fun isProfileId(id: String) = id == LEGACY_ID || runCatching {
             UUID.fromString(id).toString() == id
         }.getOrDefault(false)
@@ -188,6 +204,7 @@ class CarProfiles(
         private fun readIds(metadata: SharedPreferences?): List<String> = metadata?.getString(IDS, null)
             ?.split(',')?.filter(::isProfileId)?.distinct()?.takeIf { it.isNotEmpty() } ?: listOf(LEGACY_ID)
 
+        /** Reads the persisted active profile ID on startup before [CarProfiles] is constructed. */
         internal fun selectedId(context: Context): String {
             val metadata = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
             val ids = readIds(metadata)

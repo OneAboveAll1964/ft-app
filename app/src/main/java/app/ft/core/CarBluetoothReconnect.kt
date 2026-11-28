@@ -91,11 +91,12 @@ class CarBluetoothReconnect(
                 }
             } catch (e: SecurityException) {
                 cancelRecovery()
-                DiagLog.w(TAG, "Bluetooth permission unavailable")
+                DiagLog.w(TAG, "Bluetooth permission missing while handling event; cancelling profile recovery | error=SecurityException")
             }
         }
     }
 
+    /** Starts listening to preferences and Bluetooth state to recover dropped car A2DP/HFP profiles. */
     fun start() {
         if (started || closed) return
         started = true
@@ -103,6 +104,7 @@ class CarBluetoothReconnect(
         refresh()
     }
 
+    /** Reconciles preference state, receiver registration, profile proxies, and recovery scheduling. */
     internal fun refresh() {
         if (closed) return
         if (!prefs.carBtReconnect) {
@@ -126,7 +128,7 @@ class CarBluetoothReconnect(
                     addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
                 }, ContextCompat.RECEIVER_EXPORTED)
                 registered = true
-            }.onFailure { DiagLog.w(TAG, "Bluetooth events unavailable: ${it.javaClass.simpleName}") }
+            }.onFailure { DiagLog.w(TAG, "Could not register Bluetooth broadcast receiver; profile recovery paused | error=${it.javaClass.simpleName}") }
         }
         if (!available()) {
             cancelRecovery()
@@ -166,12 +168,16 @@ class CarBluetoothReconnect(
         val audioActive = projectionAudio()
         if (audioActive != projectionAudioActive) {
             projectionAudioActive = audioActive
-            DiagLog.i(TAG, if (audioActive) "Projection carries music; A2DP recovery paused, HFP recovery unchanged"
-                else "Projection music route released; A2DP recovery allowed")
+            DiagLog.i(
+                TAG,
+                if (audioActive) "Projection now carries music; pausing A2DP media recovery while keeping HFP call recovery active | projectionAudio=true"
+                else "Projection released music route; allowing A2DP media recovery again | projectionAudio=false"
+            )
         }
         updateRecovery()
     }
 
+    /** Handles a profile connection transition for [car], updating recovery targets and stability timers. */
     internal fun onConnectionChanged(id: Int, car: BluetoothDevice, state: Int, previous: Int) {
         if (closed || !prefs.carBtReconnect || !available()) return
         if (state == BluetoothProfile.STATE_CONNECTED) rememberCar(car)
@@ -187,7 +193,7 @@ class CarBluetoothReconnect(
                         delay(STABLE_CONNECTION_MS)
                         attempts.remove(id)
                         stableConnections.remove(id)
-                        DiagLog.i(TAG, "Profile $id stable for ${STABLE_CONNECTION_MS / 1000}s; recovery budget reset")
+                        DiagLog.i(TAG, "${profileName(id)} connection remained stable; recovery attempt budget reset | profile=${profileName(id)} profileId=$id stableSec=${STABLE_CONNECTION_MS / 1000}")
                     }
                 }
             }
@@ -199,13 +205,14 @@ class CarBluetoothReconnect(
                         missing.add(id)
                         updateRecovery()
                     } else {
-                        DiagLog.w(TAG, "Profile $id recovery paused after $MAX_ATTEMPTS attempts; waiting for a stable connection")
+                        DiagLog.w(TAG, "Paused ${profileName(id)} recovery after reaching attempt limit; waiting for a stable connection | profile=${profileName(id)} profileId=$id attempts=$MAX_ATTEMPTS maxAttempts=$MAX_ATTEMPTS")
                     }
                 }
             }
         }
     }
 
+    // CarLife locks Bluetooth recovery to the head unit's reported vehicle MAC when available.
     private fun lockedAddress() = if (prefs.carProtocol == CarProtocol.CARLIFE) prefs.carLifeVehicleAddress.orEmpty() else ""
 
     private fun rememberCar(car: BluetoothDevice) {
@@ -225,6 +232,7 @@ class CarBluetoothReconnect(
         }
     }
 
+    /** Completes the active proximity discovery wait when the bonded target [car] is sighted. */
     internal fun onDeviceFound(car: BluetoothDevice) {
         if (!closed && prefs.carBtReconnect && isTarget(car) && car.bondState == BluetoothDevice.BOND_BONDED) found?.complete(Unit)
     }
@@ -251,6 +259,7 @@ class CarBluetoothReconnect(
         if (job?.isActive == true || pendingProfiles().isEmpty() || !available() || !registered) return
         val address = target
         val car = runCatching { adapter?.bondedDevices?.firstOrNull { it.address.equals(address, true) } }.getOrNull() ?: return
+        // Generation ticket prevents an older cancelled coroutine's finally block from clearing a newer job's state.
         val ticket = ++generation
         job = scope.launch {
             try {
@@ -272,7 +281,9 @@ class CarBluetoothReconnect(
                     val sighting = CompletableDeferred<Unit>()
                     found = sighting
                     if (adapter?.isDiscovering != true) ownDiscovery = adapter?.startDiscovery() == true
-                    DiagLog.i(TAG, "Looking for last car, recovery profiles=${pending.joinToString { "$it:${attempts[it]}/$MAX_ATTEMPTS" }}")
+                    val profileSummary = pending.joinToString(", ") { "${profileName(it)} (${attempts[it]}/$MAX_ATTEMPTS)" }
+                    val profileParams = pending.joinToString(",") { "${profileName(it)}:${attempts[it]}/$MAX_ATTEMPTS" }
+                    DiagLog.i(TAG, "Scanning for bonded car to recover dropped Bluetooth profiles ($profileSummary) | profiles=$profileParams discoveryStarted=$ownDiscovery")
                     val seen = withTimeoutOrNull(15_000) { sighting.await(); true } == true
                     found = null
                     stopDiscovery()
@@ -286,7 +297,12 @@ class CarBluetoothReconnect(
                         val state = proxy.getConnectionState(car)
                         if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_CONNECTING) continue
                         val accepted = runCatching { requestConnection(proxy, car) }.getOrDefault(false)
-                        DiagLog.i(TAG, "Profile $id recovery ${attempts[id]}/$MAX_ATTEMPTS requested=$accepted")
+                        val attempt = attempts[id] ?: 0
+                        DiagLog.i(
+                            TAG,
+                            if (accepted) "Requested ${profileName(id)} reconnect to car; waiting for profile connection event | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=true"
+                            else "System declined ${profileName(id)} reconnect request; will retry if budget remains | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=false"
+                        )
                     }
                     // An accepted request is not a connection; wait for the real profile event.
                     delay(8_000)
@@ -295,7 +311,7 @@ class CarBluetoothReconnect(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                DiagLog.w(TAG, "Bluetooth recovery stopped: ${e.javaClass.simpleName}")
+                DiagLog.w(TAG, "Bluetooth profile recovery loop stopped unexpectedly | error=${e.javaClass.simpleName}")
             } finally {
                 if (ticket == generation) {
                     activeRoundProfiles = emptySet()
@@ -344,6 +360,7 @@ class CarBluetoothReconnect(
         registered = false
     }
 
+    /** Permanently stops recovery, unregisters receivers/listeners, closes profile proxies, and cancels [scope]. */
     override fun close() {
         if (closed) return
         closed = true
@@ -362,5 +379,11 @@ class CarBluetoothReconnect(
         const val MAX_ATTEMPTS = 3
         const val STABLE_CONNECTION_MS = 60_000L
         val PROFILE_IDS = listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)
+
+        private fun profileName(id: Int) = when (id) {
+            BluetoothProfile.A2DP -> "A2DP"
+            BluetoothProfile.HEADSET -> "HFP"
+            else -> "profile($id)"
+        }
     }
 }

@@ -2,27 +2,48 @@ package app.ft.core
 
 import java.util.ArrayDeque
 
+/**
+ * Central PCM audio router and mixer feeding the car projection link.
+ *
+ * Accepts 16-bit signed PCM across multiple logical lanes (phone capture, local player, AA media,
+ * navigation speech, and system prompts), resamples to 48 kHz stereo (`RATE`), handles music
+ * ducking/blending vs. a dedicated car [Voice] channel, and forwards frames to [sink].
+ */
 object CarAudioBus {
+    /** Captured phone playback audio lane. */
     const val LANE_PHONE = 0
+    /** FT's built-in car media player lane. */
     const val LANE_PLAYER = 1
+    /** Android Auto main media stream lane. */
     const val LANE_MEDIA = 4
+    /** Navigation / voice assistant guidance lane. */
     const val LANE_SPEECH = 5
+    /** Android Auto system sound effects / chimes lane. */
     const val LANE_SYSTEM = 6
+    /** Mix navigation prompts directly into the music stream while ducking music. */
     const val GUIDANCE_IN_STEP = 0
+    /** Route guidance to [voice] and duck the music stream while guidance is active. */
     const val GUIDANCE_DIP = 1
+    /** Route guidance to [voice] without altering the music stream's gain. */
     const val GUIDANCE_UNTOUCHED = 2
 
+    /** Dedicated head-unit voice/TTS output channel separate from the main music stream. */
     interface Voice {
+        /** Opens or configures the voice channel for [rate] Hz and [channels]. */
         fun begin(rate: Int, channels: Int)
+        /** Sends a chunk of 16-bit PCM voice audio. */
         fun data(pcm: ByteArray)
+        /** Signals the end of the current voice utterance. */
         fun end()
     }
 
+    // Car projection output format: 48 kHz, stereo, 16-bit little-endian (4 bytes/frame).
     private const val RATE = 48000
     private const val REAL_TIME = RATE * 4
     private const val MAIN_ALIVE_NS = 400_000_000L
     private const val MUSIC_HEARD_NS = 2_000_000_000L
     private const val HOLD_CAP = REAL_TIME
+    // Hold 150 ms of blended prompt before mixing/ducking so transient silence or jitter doesn't stutter.
     private const val PRIME_BYTES = REAL_TIME * 15 / 100
     private const val PRIME_NS = 150_000_000L
     private const val VOICE_IDLE_NS = 1_500_000_000L
@@ -77,18 +98,23 @@ object CarAudioBus {
     private var promptN = 0.0
     private var promptSkip = 0
 
+    /** Whether secondary audio (speech/system) is mixed into active music when no [voice] channel is used. */
     @Volatile
     var mixTogether = true
 
+    /** Guidance handling mode: [GUIDANCE_IN_STEP], [GUIDANCE_DIP], or [GUIDANCE_UNTOUCHED]. */
     @Volatile
     var guidance = GUIDANCE_UNTOUCHED
 
+    /** Master output gain multiplier in `[0f, 1f]`, smoothly ramped across samples. */
     @Volatile
     var soundLevel = 1f
 
+    /** Optional dedicated voice-channel sink for guidance audio. */
     @Volatile
     var voice: Voice? = null
 
+    /** True while an HFP phone call is active; suppresses and closes guidance/blended prompts. */
     @Volatile
     var inCall = false
         set(value) {
@@ -107,6 +133,11 @@ object CarAudioBus {
     @Volatile
     private var out: ((ByteArray) -> Unit)? = null
 
+    /**
+     * Consumer for mixed 48 kHz stereo PCM16 packets.
+     *
+     * Assigning a new sink (or `null` on disconnect) resets all lane buffers, ducking state, and timers.
+     */
     var sink: ((ByteArray) -> Unit)?
         get() = out
         set(value) {
@@ -136,10 +167,13 @@ object CarAudioBus {
             }
         }
 
+    /** Optional callback notified with a reason string when a music lane stops. */
     @Volatile var onBreak: ((String) -> Unit)? = null
 
+    /** True when an output [sink] is attached. */
     val open: Boolean get() = out != null
 
+    /** Resets accounting for [lane] and closes/flushes any active speech/system prompt state. */
     fun clear(lane: Int) {
         synchronized(lock) { perLane.remove(lane) }
         if (lane == LANE_SPEECH || lane == LANE_SYSTEM) {
@@ -154,10 +188,12 @@ object CarAudioBus {
         }
     }
 
+    /** Marks [lane] as actively starting (currently tracks [LANE_SPEECH] priority over [LANE_SYSTEM]). */
     fun begin(lane: Int) {
         if (lane == LANE_SPEECH) synchronized(lock) { speaking = true }
     }
 
+    /** Marks [lane] as finished, closing any open [voice] session or blended prompt for that lane. */
     fun end(lane: Int) {
         if (lane == LANE_MEDIA || lane == LANE_PLAYER) onBreak?.invoke("the music stopping")
         synchronized(lock) {
@@ -168,6 +204,7 @@ object CarAudioBus {
         }
     }
 
+    /** Periodically closes idle voice or blended prompt sessions that went silent without an explicit [end]. */
     fun tick() {
         synchronized(lock) {
             val now = System.nanoTime()
@@ -208,7 +245,9 @@ object CarAudioBus {
         if (before < SILENT) return
         val during = Math.sqrt(promptSq / promptN)
         val db = 20 * Math.log10(maxOf(during, 1.0) / before)
-        DiagLog.i("Audio", "music coming in under the directions: %+.1f dB against just before".format(java.util.Locale.US, db))
+        val deltaDb = "%+.1f dB".format(java.util.Locale.US, db)
+        val rawDb = "%.1f".format(java.util.Locale.US, db)
+        DiagLog.i("Audio", "Measured incoming music level during guidance ($deltaDb vs pre-prompt baseline) | deltaDb=$rawDb beforeRms=${before.toInt()} duringRms=${during.toInt()}")
     }
 
     private fun level(pcm: ByteArray) {
@@ -233,6 +272,7 @@ object CarAudioBus {
         while (recentBytes > REAL_TIME && recentLevels.size > 1) recentBytes -= recentLevels.removeFirst()[2].toInt()
     }
 
+    /** Returns a human-readable summary of whether music is currently being sent and its RMS level. */
     fun describe(): String = synchronized(lock) {
         val now = System.nanoTime()
         if (mainAt == 0L || now - mainAt > MAIN_ALIVE_NS) return "FT is sending no music to the car"
@@ -242,6 +282,13 @@ object CarAudioBus {
         "FT is sending music to the car at ${(mainTurn * 100).toInt()}% of level ${rms.toInt()}"
     }
 
+    /**
+     * Submits a PCM16 audio chunk on [lane] at [rate] Hz and [channels].
+     *
+     * Main media lanes are resampled and written directly via [write]. Speech/system lanes are
+     * either blended into active music (when [guidance] is [GUIDANCE_IN_STEP] or [voice] is null)
+     * or forwarded to [voice] with automatic gain normalization.
+     */
     fun play(lane: Int, pcm: ByteArray, rate: Int, channels: Int) {
         if (pcm.isEmpty() || out == null) return
         if (lane != LANE_SPEECH && lane != LANE_SYSTEM) {
@@ -254,6 +301,7 @@ object CarAudioBus {
         val loud = top > SILENT
         var mix: ByteArray? = null
         var started = false
+        var startedGain = 1f
         synchronized(lock) {
             if (inCall) {
                 perLane[lane] = (perLane[lane] ?: 0L) + pcm.size
@@ -264,6 +312,7 @@ object CarAudioBus {
             if (!blending && !voiceOpen) {
                 val musicOn = now - mainAt < MAIN_ALIVE_NS && now - heardAt < MUSIC_HEARD_NS
                 if (v == null || (guidance == GUIDANCE_IN_STEP && musicOn)) {
+                    // Wait for an audible sample before entering blend mode and ducking music.
                     if (!loud) {
                         perLane[lane] = (perLane[lane] ?: 0L) + pcm.size
                         return
@@ -273,12 +322,14 @@ object CarAudioBus {
                     blendStartAt = now
                     blendLoudAt = now
                     blendGain = gainFor(top, BLEND_TARGET)
+                    startedGain = blendGain
                     primed = false
                     started = true
                     startMeasure()
                 }
             }
             if (blending) {
+                // Navigation speech takes precedence over system chimes while speaking.
                 if (lane == LANE_SYSTEM && speaking && blendLane == LANE_SPEECH) {
                     perLane[lane] = (perLane[lane] ?: 0L) + pcm.size
                     return
@@ -286,12 +337,16 @@ object CarAudioBus {
                 if (loud) blendLoudAt = now
                 if (!started) {
                     val want = gainFor(top, BLEND_TARGET)
+                    // Drop gain immediately to prevent clipping, but recover upward gradually.
                     blendGain = if (want < blendGain) want else blendGain + (want - blendGain) * 0.1f
                 }
                 mix = toCarFormat(if (blendGain > 1.01f) louder(pcm, blendGain) else pcm, rate, channels)
             }
         }
-        if (started) DiagLog.i("Audio", "directions mixed into the music, which dips in step with them")
+        if (started) {
+            val laneLabel = laneName(lane)
+            DiagLog.i("Audio", "Blending $laneLabel prompt into music and ducking music gain | lane=$laneLabel laneId=$lane initialGain=${"%.2f".format(java.util.Locale.US, startedGain)}")
+        }
         val m = mix
         if (m != null) {
             write(lane, m)
@@ -405,6 +460,12 @@ object CarAudioBus {
         return top
     }
 
+    /**
+     * Enqueues or mixes a 48 kHz stereo PCM16 packet for [lane] and dispatches output packets to [sink].
+     *
+     * All mixing and ducking state is updated under [lock], while [sink] invocation and logging
+     * happen outside [lock] to avoid blocking other audio producers.
+     */
     fun write(lane: Int, data: ByteArray) {
         val target = out ?: return
         // Every packet contains PCM16 stereo frames. Ignore an incomplete trailing frame,
@@ -418,10 +479,12 @@ object CarAudioBus {
         val send = ArrayList<ByteArray>(3)
         synchronized(lock) {
             perLane[lane] = (perLane[lane] ?: 0L) + pcm.size
+            // Suppress phone audio capture while FT's own media/player lanes are actively streaming.
             if (lane == LANE_PHONE && ownAt != 0L && now - ownAt < MAIN_ALIVE_NS) {
                 shadowed += pcm.size
                 return
             }
+            // Gate prolonged silence on phone audio capture so idle capture doesn't hold the bus open.
             if (lane == LANE_PHONE) {
                 if (audible) phoneLoudAt = now
                 else if (phoneLoudAt == 0L || now - phoneLoudAt > PHONE_QUIET_NS) {
@@ -430,6 +493,7 @@ object CarAudioBus {
                 }
             }
             if (blending && now - blendLoudAt > VOICE_IDLE_NS) finishBlend()
+            // If the main music stream stopped, flush any queued guidance packets directly.
             if (held > 0 && now - mainAt >= MAIN_ALIVE_NS) {
                 while (true) {
                     val first = waiting.pollFirst() ?: break
@@ -513,12 +577,21 @@ object CarAudioBus {
             if (now - reported < 5_000_000_000L) return
             val secs = (now - reported) / 1_000_000_000.0
             reported = now
-            val lanes = perLane.entries.joinToString(" | ") { "${laneName(it.key)} ${(it.value / secs).toInt()}" }
-            val spoken = if (voiceSent > 0) ", voice channel ${(voiceSent / secs).toInt()} B/s" else ""
-            val mixed = if (mixedIn > 0) ", mixed into the music ${(mixedIn / secs).toInt()} B/s" else ""
-            val muted = if (shadowed > 0) ", phone sound held back ${(shadowed / secs).toInt()} B/s" else ""
-            val hush = if (phoneQuiet > 0) ", phone silence kept back ${(phoneQuiet / secs).toInt()} B/s" else ""
-            line = "to the car ${(sent / secs).toInt()} of $REAL_TIME B/s, dropped ${(dropped / secs).toInt()}$spoken$mixed$muted$hush | $lanes"
+            val sentBps = (sent / secs).toInt()
+            val droppedBps = (dropped / secs).toInt()
+            val lanes = perLane.entries.joinToString(" ") { "${laneName(it.key)}Bps=${(it.value / secs).toInt()}" }
+            val extra = buildList {
+                add("sentBps=$sentBps")
+                add("targetBps=$REAL_TIME")
+                add("droppedBps=$droppedBps")
+                if (voiceSent > 0) add("voiceBps=${(voiceSent / secs).toInt()}")
+                if (mixedIn > 0) add("mixedBps=${(mixedIn / secs).toInt()}")
+                if (shadowed > 0) add("phoneSuppressedBps=${(shadowed / secs).toInt()}")
+                if (phoneQuiet > 0) add("phoneSilenceGatedBps=${(phoneQuiet / secs).toInt()}")
+                if (lanes.isNotEmpty()) add(lanes)
+            }.joinToString(" ")
+            val droppedNote = if (droppedBps > 0) " ($droppedBps B/s dropped)" else ""
+            line = "Audio bus streaming $sentBps of $REAL_TIME B/s to car$droppedNote | $extra"
             sent = 0
             dropped = 0
             shadowed = 0
@@ -530,6 +603,12 @@ object CarAudioBus {
         DiagLog.i("Audio", line)
     }
 
+    /**
+     * Converts 16-bit little-endian [pcm] from [rate] Hz and [channels] to 48 kHz stereo.
+     *
+     * Uses fast sample duplication for integer divisors of 48 kHz (e.g. 16 kHz, 24 kHz)
+     * and linear interpolation otherwise (e.g. 44.1 kHz).
+     */
     fun toCarFormat(pcm: ByteArray, rate: Int, channels: Int): ByteArray {
         if (rate == RATE && channels == 2) {
             val size = pcm.size - pcm.size % 4

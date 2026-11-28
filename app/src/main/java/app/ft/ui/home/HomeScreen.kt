@@ -115,8 +115,17 @@ import app.ft.carlife.CarState
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/**
+ * Summarized connection status for [StatusCard], where [level] drives the card's color semantics:
+ * `0` = off, `1` = starting/waiting, `2` = connecting, `3` = connected/projecting.
+ */
 private data class Status(val title: String, val detail: String, val level: Int)
 
+/**
+ * Primary home dashboard for managing the active car profile, connection state and transport
+ * (CarLife USB / Wi-Fi Direct / Hotspot, or ICCOA), missing system permissions, and Android Auto
+ * launch/server preferences.
+ */
 @Composable
 fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onOpenAaSetup: () -> Unit, onOpenConnectionSettings: () -> Unit, onOpenCars: () -> Unit = {}, iccoaConnectionActions: IccoaConnectionActions? = null) {
     val modern = LocalModernPhoneUi.current
@@ -149,6 +158,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     }
     var linkMode by remember { mutableIntStateOf(app.prefs.linkMode) }
     var resumed by remember { mutableIntStateOf(0) }
+    // Bump `resumed` on each resume and root-prep update to re-read system permissions and packages.
     LifecycleResumeEffect(Unit) {
         resumed++
         onPauseOrDispose { }
@@ -177,8 +187,10 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     val aaInstalled = remember(resumed) { AaInstaller.installed(context) }
 
     val on = (if (iccoa) iccoaState.running else car.running) || autoConnect
+    // Live USB attachment overrides hotspot/direct selection visually until disconnected.
     val cable = car.usb || linkMode == 2
     val direct = !cable && linkMode == 1
+    // `running` indicates the active CarLife service matches the currently displayed link mode.
     val running = car.running && if (cable) car.usb else !car.usb && car.direct == direct
     val session = car.session
     val connected = if (iccoa) iccoaState.connected else session !is CarLifeSession.State.Idle

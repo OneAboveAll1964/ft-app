@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
+/** Snapshot of the ICCOA foreground service lifecycle, BLE discovery, and pairing state. */
 data class IccoaState(
     val aaPreparation: AaConnectionPreparation.Status? = null,
     val running: Boolean = false,
@@ -55,6 +56,7 @@ data class IccoaState(
 /** Independent ICCOA connection, control and WFD lifecycle. */
 class IccoaService : Service() {
     private val main = Handler(Looper.getMainLooper())
+    // Guards session/media teardown and generation increments across main and network threads.
     private val lifecycle = Any()
     private lateinit var prefs: Prefs
     private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -89,9 +91,10 @@ class IccoaService : Service() {
         if (recoveryScanScheduled) return
         val delayMs = when (number) { 1 -> 0L; 2 -> 3_000L; else -> 6_000L }
         recoveryScanScheduled = true
-        DiagLog.i("ICCOA", "Remembered-car transport recovery attempt $number/${IccoaDropRecovery.MAX_ATTEMPTS}")
+        DiagLog.i("ICCOA", "Scheduling BLE scan to recover connection to remembered car | attempt=$number/${IccoaDropRecovery.MAX_ATTEMPTS} delayMs=$delayMs")
         main.postDelayed(recoveryScan, delayMs)
     }
+    // Monotonic token incremented on every endConnection() to ignore stale callbacks from prior attempts.
     @Volatile private var generation = 0
     private var discovery: IccoaDiscovery? = null
     @Volatile private var session: IccoaSession? = null
@@ -115,9 +118,7 @@ class IccoaService : Service() {
             if (connection.sendControl(IccoaNavigation.CONTROL_METHOD,
                     IccoaNavigation.encode(activation))) {
                 navigationRetries = 0
-                DiagLog.i("ICCOA", "OEM sensor activation request: active=${activation.active} " +
-                    "guided=${latestNavigation.active} aaConnected=$aaSensorAssist " +
-                    "ftProjected=$ftProjectionSensorAssist")
+                DiagLog.i("ICCOA", "Sent OEM GPS activation hint (${if (activation.active) "enable" else "disable"}) to car | active=${activation.active} guided=${latestNavigation.active} aaConnected=$aaSensorAssist ftProjected=$ftProjectionSensorAssist")
             } else if (navigationRetries++ < 8) {
                 main.postDelayed(this, 500)
             }
@@ -139,15 +140,13 @@ class IccoaService : Service() {
     private var gearSpeedFrames = 0L
     private var gearSpeedValid = 0L
     private var lastCarGps: IccoaGpsFix? = null
+    /** Routes incoming OEM sensor frames (GearInfo and GPS fixes) into [VehicleTelemetry]. */
     private fun onSensorMessage(method: Int, body: ByteArray) {
         if (method == IccoaGearWire.SENSOR_METHOD) {
             gearSpeedFrames++
             if (IccoaGearWire.accept(body)) gearSpeedValid++
             if (gearSpeedFrames <= 3 || gearSpeedFrames and (gearSpeedFrames - 1) == 0L) {
-                DiagLog.i("ICCOA", "SENSOR GearInfo count=$gearSpeedFrames valid=$gearSpeedValid " +
-                    "payloadBytes=${body.size} unit=unconfirmed " +
-                    "rawGear=${VehicleTelemetry.current.value?.gearRaw ?: "NA"} " +
-                    "rawSpeed=${VehicleTelemetry.current.value?.gearSpeedRaw ?: "NA"}")
+                DiagLog.i("ICCOA", "Received OEM GearInfo sensor frame | count=$gearSpeedFrames valid=$gearSpeedValid payloadBytes=${body.size} rawGear=${VehicleTelemetry.current.value?.gearRaw ?: "NA"} rawSpeed=${VehicleTelemetry.current.value?.gearSpeedRaw ?: "NA"} unit=unconfirmed")
             }
             return
         }
@@ -173,10 +172,7 @@ class IccoaService : Service() {
             ))
         }
         if (gpsFrameCount <= 3 || gpsFrameCount and (gpsFrameCount - 1) == 0L) {
-            DiagLog.i("ICCOA", "SENSOR GPS received=$gpsFrameCount valid=$gpsFixCount " +
-                "payloadBytes=${body.size} fixPresent=${fix != null} " +
-                "satellitesUsed=${fix?.satellitesUsed ?: -1} " +
-                "satellitesVisible=${fix?.satellitesVisible ?: -1}")
+            DiagLog.i("ICCOA", "Received OEM GPS sensor frame from car | count=$gpsFrameCount valid=$gpsFixCount payloadBytes=${body.size} fixPresent=${fix != null} satUsed=${fix?.satellitesUsed ?: -1} satVisible=${fix?.satellitesVisible ?: -1}")
         }
     }
 
@@ -184,7 +180,7 @@ class IccoaService : Service() {
     private val requestConfig = object : Runnable {
         override fun run() {
             if (session?.sendControl(24, byteArrayOf()) == true) {
-                DiagLog.i("ICCOA", "Car config request queued")
+                DiagLog.i("ICCOA", "Requested car capabilities config over control channel | method=24")
             } else if (session != null) main.postDelayed(this, 500)
         }
     }
@@ -216,7 +212,7 @@ class IccoaService : Service() {
                         aaSensorAssist = connected
                         navigationRetries = 0
                         main.removeCallbacks(navigationSend)
-                        DiagLog.i("ICCOA", "AA projection sensor assist changed: connected=$connected")
+                        DiagLog.i("ICCOA", "Android Auto state changed, updating OEM GPS activation hint | aaConnected=$connected")
                         navigationSend.run()
                     }
                 }
@@ -234,7 +230,7 @@ class IccoaService : Service() {
             val key = IccoaTrustedCarKey(this, prefs.profileId).clear()
             val car = rememberedCar.clear()
             IccoaTrustedPin(this, prefs.profileId).clear()
-            DiagLog.i("ICCOA", "Owner explicit trust reset key=$key car=$car")
+            DiagLog.i("ICCOA", "Cleared remembered car pairing and trust key by owner request | keyCleared=$key carCleared=$car")
             _state.update { it.copy(status = if (key && car) "Pairing removed" else "Could not fully remove pairing; try again") }
             if (!wasRunning) stopSelf()
             return START_NOT_STICKY
@@ -301,6 +297,7 @@ class IccoaService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Evaluates discovery updates for remembered-car auto-connect, drop recovery, or NORMAL fallback. */
     private fun maybeAutoConnect(result: IccoaDiscoveryState) {
         if (!IccoaNormalFallbackAdmission.allows(
                 prefs.autoConnect, normalFallback.active,
@@ -336,7 +333,7 @@ class IccoaService : Service() {
                 if (next != null) scheduleRecoveryScan(next)
                 else {
                     cancelAutomaticConnection()
-                    DiagLog.w("ICCOA", "BLE discovery exhausted transport recovery")
+                    DiagLog.w("ICCOA", "BLE discovery failed and exhausted transport recovery attempts; stopping auto-reconnect")
                 }
             } else if (!dropRecovery.active) {
                 cancelAutomaticConnection()
@@ -353,17 +350,18 @@ class IccoaService : Service() {
                 if (next != null) scheduleRecoveryScan(next)
                 else {
                     cancelAutomaticConnection()
-                    DiagLog.w("ICCOA", "Remembered car not found; retry budget exhausted")
+                    DiagLog.w("ICCOA", "Remembered car was not found during recovery scan; stopping auto-reconnect")
                 }
             }
             return
         }
         autoConnectAttempted = true
         val attempt = dropRecovery.onInitialRememberedCarAutoSelect()
-        DiagLog.i("ICCOA", "Auto-select remembered vehicle attempt $attempt/${IccoaDropRecovery.MAX_ATTEMPTS}")
+        DiagLog.i("ICCOA", "Found remembered car, starting automatic connection | attempt=$attempt/${IccoaDropRecovery.MAX_ATTEMPTS}")
         connectTo(car.address)
     }
 
+    /** Restarts BLE discovery to locate the car's current rotating address for a fresh PIN pairing. */
     private fun beginNormalFallback() {
         val previous = pendingCar
         cancelAutomaticConnection()
@@ -372,7 +370,7 @@ class IccoaService : Service() {
             _state.update { it.copy(status = "Select the receiver again and enter the current PIN") }
             return
         }
-        DiagLog.i("ICCOA", "OEM rejected Quick; discover current receiver address for NORMAL with fresh PIN")
+        DiagLog.i("ICCOA", "Quick Auth was rejected, restarting BLE scan for fresh PIN pairing")
         _state.update { it.copy(status = "Searching for the car to enter its current PIN…") }
         discovery?.start()
     }
@@ -478,8 +476,7 @@ class IccoaService : Service() {
         session = connection
         main.postDelayed({
             if (generation == token && session === connection && gearSpeedFrames > 0L && gpsFrameCount == 0L)
-                DiagLog.w("ICCOA", "Sensor lane alive (GearInfo=$gearSpeedFrames), but zero OEM GPS frames; " +
-                    "real guided navigation may be required to activate the car's GPS producer")
+                DiagLog.w("ICCOA", "Car sensor channel is sending gear/speed data without GPS frames; guided navigation may be needed | gearFrames=$gearSpeedFrames gpsFrames=$gpsFrameCount")
         }, 20_000L)
         // Publish only after the captured session has been initialized: AA callbacks
         // arrive on its reader thread and can run as soon as the hook is visible.
@@ -495,14 +492,14 @@ class IccoaService : Service() {
         val plan = IccoaVideoPlan.from(config)
         val output = media ?: return
         val projection = projection ?: return
-        DiagLog.i("ICCOA", "video profile ${plan.streamWidth}x${plan.streamHeight}@${plan.fps} ${plan.bitrate / 1000} kbps; CBR preferred, VBR fallback allowed; receiver asked ${config.fps} fps")
+        DiagLog.i("ICCOA", "Starting ICCOA video projection (CBR preferred, VBR fallback allowed) | stream=${plan.streamWidth}x${plan.streamHeight} fps=${plan.fps} requestedFps=${config.fps} bitrateKbps=${plan.bitrate / 1000}")
         projection.start(plan, output::configure, output::frame)
         if (media !== output) return // A synchronous projection failure has already ended this connection.
         if (!ftProjectionSensorAssist) {
             ftProjectionSensorAssist = true
             navigationRetries = 0
             main.removeCallbacks(navigationSend)
-            DiagLog.i("ICCOA", "FT projection ready; requesting OEM GPS for coordinate widgets")
+            DiagLog.i("ICCOA", "FT projection ready, requesting OEM GPS updates for coordinate widgets")
             navigationSend.run()
         }
         main.removeCallbacks(connectionTimeout)
@@ -514,7 +511,7 @@ class IccoaService : Service() {
             main.postDelayed(requestConfig, 3_000)
         }
         pendingCar?.let { car ->
-            if (rememberedCar.remember(car)) DiagLog.i("ICCOA", "Authenticated vehicle selection remembered for next connection")
+            if (rememberedCar.remember(car)) DiagLog.i("ICCOA", "Saved authenticated car for automatic reconnect on next launch")
         }
         cancelRecoveryScan()
         dropRecovery.onConnected()
@@ -535,21 +532,23 @@ class IccoaService : Service() {
             .bool(6, thermal >= PowerManager.THERMAL_STATUS_SEVERE).toByteArray()
     }
 
+    /** Handles incoming ICCOA control-channel requests (port negotiation, play/pause, voice, config, keepalive). */
     private fun control(category: Int, method: Int, body: ByteArray) {
         if (category != 1) return
         when (method) {
             IccoaPortNegotiation.REQUEST -> {
                 IccoaPortNegotiation.responseFor(body)?.let { response ->
                     if (session?.sendControl(IccoaPortNegotiation.RESPONSE, response) == true)
-                        DiagLog.i("ICCOA", "OEM SENSOR GetPortRequest answered with bound listener 57239")
+                        DiagLog.i("ICCOA", "Answered car sensor port request with bound listener | requestMethod=${IccoaPortNegotiation.REQUEST} responseMethod=${IccoaPortNegotiation.RESPONSE} port=${IccoaPortNegotiation.SENSOR_PORT}")
                 }
             }
             4 -> lastVideoConfig?.let(::play)
             5, 41 -> pauseProjection()
             16 -> projection?.key(84) // Same AA voice/search key as the CarLife voice button.
             25 -> runCatching { IccoaCarConfig.describe(body) }
-                .onSuccess { DiagLog.i("ICCOA", "Car config: $it") }
-                .onFailure { DiagLog.w("ICCOA", "Car config unreadable: bytes=${body.size} ${it.javaClass.simpleName}") }
+                .onSuccess { DiagLog.i("ICCOA", "Received car capabilities config | $it") }
+                .onFailure { DiagLog.w("ICCOA", "Failed to decode car capabilities config | bytes=${body.size} error=${it.javaClass.simpleName}") }
+            // Method 26/27: HU control-lane keepalive ping/ack.
             26 -> session?.sendControl(27, byteArrayOf())
         }
     }
@@ -565,13 +564,19 @@ class IccoaService : Service() {
     private fun flushAudioState() {
         main.removeCallbacks(audioStateRetry)
         audioPlayerState.flush { session?.sendControl(8, it) == true }?.let {
-            DiagLog.i("ICCOA", "AAC player state $it queued (48 kHz stereo)")
+            val stateLabel = when (it) {
+                0 -> "start"
+                2 -> "pause"
+                3 -> "resume"
+                else -> "unknown"
+            }
+            DiagLog.i("ICCOA", "Queued AAC audio player state ($stateLabel) to car | state=$it ($stateLabel) rateHz=48000 channels=2")
         }
         if (audioPlayerState.pending && session != null) main.postDelayed(audioStateRetry, 500)
     }
 
     private fun connectionFailed(reason: String, retryableTransportFailure: Boolean = false) {
-        DiagLog.w("ICCOA", reason)
+        DiagLog.w("ICCOA", "ICCOA connection failed: $reason | retryable=$retryableTransportFailure wasConnected=${_state.value.connected}")
         val number = dropRecovery.onFailure(
             _state.value.connected, prefs.autoConnect, retryableTransportFailure
         )
@@ -591,6 +596,7 @@ class IccoaService : Service() {
         }
     }
 
+    /** Tears down the active session, media transport, sensors, and projection state cleanly. */
     private fun endConnection() {
         preparation.cancel(reset = false)
         main.removeCallbacks(connectionTimeout)
@@ -679,17 +685,29 @@ class IccoaService : Service() {
         val state: StateFlow<IccoaState> = _state
         @Volatile private var instance: IccoaService? = null
         private val launches = ServiceLaunches()
+        /** True while the service is alive or a foreground start intent is still pending delivery. */
         val isBusy: Boolean get() = instance != null || launches.hasPending
+        /** Starts the ICCOA foreground service and begins BLE discovery if idle. */
         fun start(context: Context) = send(context, START)
+        /** Cancels any active connection and starts a fresh BLE scan. */
         fun scanAgain(context: Context) = send(context, SCAN)
+        /** Queries GATT metadata on the peer at [address] without initiating projection. */
         fun inspect(context: Context, address: String) = send(context, INSPECT, address = address)
+        /** Connects to [address], using Quick Auth if trusted identity exists. */
         fun connect(context: Context, address: String) = send(context, CONNECT, address = address)
+        /** Connects to [address] forcing interactive NORMAL 6-digit PIN pairing. */
         fun connectNormal(context: Context, address: String) = send(context, CONNECT_NORMAL, address = address)
+        /** Submits the user-entered 6-digit [pin] to the active GATT bootstrap session. */
         fun submitPin(context: Context, pin: String) = send(context, PIN, pin = pin)
+        /** Disconnects the current car session while keeping the service running. */
         fun disconnect(context: Context) = send(context, DISCONNECT)
+        /** Clears all persisted Quick Auth keys, remembered car metadata, and stored PINs. */
         fun forget(context: Context) = send(context, FORGET)
+        /** Launches on-screen HU touch calibration if a car session is currently connected. */
         fun calibrateTouch() { if (_state.value.connected) instance?.projection?.startTouchCalibration() }
+        /** Resets stored HU touch calibration offsets while connected. */
         fun resetTouchCalibration() { if (_state.value.connected) instance?.projection?.resetTouchCalibration() }
+        /** Requests service shutdown if currently running or pending launch. */
         fun stop(context: Context) { if (isBusy) send(context, STOP) }
         private fun send(context: Context, action: String, address: String? = null, pin: String? = null) {
             val intent = Intent(context, IccoaService::class.java).setAction(action)
@@ -697,7 +715,7 @@ class IccoaService : Service() {
             launches.dispatch(intent)
             runCatching {
                 if (action == STOP || action == FORGET) context.startService(intent) else context.startForegroundService(intent)
-            }.onFailure { launches.finished(); DiagLog.w("ICCOA", "Android refused $action: ${it.javaClass.simpleName}; open FT and try again") }
+            }.onFailure { launches.finished(); DiagLog.w("ICCOA", "Android refused to start ICCOA service; open FT and try again | action=$action error=${it.javaClass.simpleName}") }
         }
     }
 }

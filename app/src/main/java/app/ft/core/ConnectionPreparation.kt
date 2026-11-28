@@ -14,6 +14,10 @@ internal class ConnectionPreparation(
     private var job: Job? = null
     private var continuation: (() -> Unit)? = null
 
+    /**
+     * Runs [prepare] once (when [enabled] is true) before invoking [connect].
+     * Concurrent or retried calls replace the pending [continuation] so only the latest transport proceeds.
+     */
     fun run(enabled: Boolean, connect: () -> Unit) {
         if (!enabled) {
             cancel(reset = false)
@@ -27,6 +31,7 @@ internal class ConnectionPreparation(
         // A USB attachment can supersede a pending wireless start without a second AA launch.
         continuation = connect
         if (job != null) return
+        // Start lazily so `job` is assigned before the coroutine can execute or clear itself.
         val pending = scope.launch(start = CoroutineStart.LAZY) {
             prepare()
             completed = true
@@ -39,6 +44,7 @@ internal class ConnectionPreparation(
         pending.start()
     }
 
+    /** Cancels any in-flight preparation and drops its continuation, optionally clearing [completed]. */
     fun cancel(reset: Boolean = true) {
         continuation = null
         job?.cancel()

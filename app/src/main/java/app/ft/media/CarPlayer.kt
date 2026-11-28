@@ -25,8 +25,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteBuffer
 
+/**
+ * Singleton Media3 [ExoPlayer] controller for local audio and video playback.
+ * When [toCar] is enabled, phone speaker output is muted while a [TeeAudioProcessor] taps
+ * 48 kHz stereo PCM (resampled via [SonicAudioProcessor]) into [PcmPacer] -> [CarAudioBus.LANE_PLAYER].
+ */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 object CarPlayer {
+    /** Observable snapshot of the current track, playback position, queue flags, and routing state. */
     data class State(
         val track: Track? = null,
         val playing: Boolean = false,
@@ -46,19 +52,23 @@ object CarPlayer {
     private val tag = "Player"
     private val main = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(State())
+    /** Hot state stream published on playback transitions and every 500 ms while playing. */
     val state: StateFlow<State> = _state
     private var player: ExoPlayer? = null
     private val tracks = HashMap<String, Track>()
     @Volatile private var channels = 2
     @Volatile private var rate = CAR_RATE
     @Volatile private var sentToCar = 0L
+    /** Optional callback invoked when the active track changes. */
     var onTrack: ((Track) -> Unit)? = null
+    /** Optional callback invoked when playback pauses or seeks (passed a human-readable reason). */
     var onBreak: ((String) -> Unit)? = null
     private val pacer = PcmPacer(CAR_BYTES_PER_SECOND, 150, 2000, 3840, "player") { pcm ->
         sentToCar += pcm.size
         CarAudioBus.write(CarAudioBus.LANE_PLAYER, pcm)
     }
 
+    /** Routes decoded PCM to [CarAudioBus] (and mutes phone speaker volume) when `true`. */
     @Volatile
     var toCar = false
         set(value) {
@@ -81,12 +91,25 @@ object CarPlayer {
         }
     }
 
+    // Taps decoded PCM right after CarRate resampling and feeds the car audio pacer.
     private val tee = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
         override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-            if (sampleRateHz != rate && sampleRateHz != CAR_RATE) DiagLog.w(tag, "player sound reaches the car path at $sampleRateHz Hz, converting it on the way")
+            if (sampleRateHz != rate && sampleRateHz != CAR_RATE) {
+                DiagLog.w(tag, "Player audio reached car tap at unexpected sample rate, resampling to 48 kHz | sampleRateHz=$sampleRateHz targetHz=$CAR_RATE channels=$channelCount")
+            }
             rate = sampleRateHz
             channels = channelCount
-            if (encoding != C.ENCODING_PCM_16BIT) DiagLog.w(tag, "player sound is not 16-bit pcm ($encoding), the car may not get it")
+            if (encoding != C.ENCODING_PCM_16BIT) {
+                val encodingName = when (encoding) {
+                    C.ENCODING_PCM_8BIT -> "PCM-8bit"
+                    C.ENCODING_PCM_FLOAT -> "PCM-float"
+                    C.ENCODING_PCM_24BIT -> "PCM-24bit"
+                    C.ENCODING_PCM_32BIT -> "PCM-32bit"
+                    C.ENCODING_PCM_16BIT_BIG_ENDIAN -> "PCM-16bit-BE"
+                    else -> "unknown"
+                }
+                DiagLog.w(tag, "Player audio is not 16-bit PCM; car audio playback may fail | encoding=$encoding ($encodingName) sampleRateHz=$sampleRateHz channels=$channelCount")
+            }
         }
 
         override fun handleBuffer(buffer: ByteBuffer) {
@@ -104,17 +127,21 @@ object CarPlayer {
         }
     })
 
+    /** Resamples player audio to [CAR_RATE] (48 kHz) inside ExoPlayer's AudioSink pipeline. */
     private class CarRate(private val sonic: SonicAudioProcessor = SonicAudioProcessor()) : AudioProcessor by sonic {
         override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
             sonic.setOutputSampleRateHz(CAR_RATE)
             val out = sonic.configure(inputAudioFormat)
-            if (inputAudioFormat.sampleRate != CAR_RATE) DiagLog.i(tag, "player sound at ${inputAudioFormat.sampleRate} Hz, resampled to $CAR_RATE Hz for the car")
+            if (inputAudioFormat.sampleRate != CAR_RATE) {
+                DiagLog.i(tag, "Resampling player audio to 48 kHz for car output | inputHz=${inputAudioFormat.sampleRate} outputHz=$CAR_RATE channels=${inputAudioFormat.channelCount}")
+            }
             return out
         }
 
         override fun getDurationAfterProcessorApplied(durationUs: Long): Long = sonic.getDurationAfterProcessorApplied(durationUs)
     }
 
+    // Down-selects multi-channel (>2ch) 16-bit PCM frames to stereo (L/R).
     private fun firstTwo(pcm: ByteArray, count: Int): ByteArray {
         val frames = pcm.size / (2 * count)
         val out = ByteArray(frames * 4)
@@ -165,7 +192,14 @@ object CarPlayer {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 publish()
                 val t = tracks[mediaItem?.mediaId] ?: return
-                DiagLog.i(tag, "playing '${t.title}'${if (t.artist.isNotBlank()) " by ${t.artist}" else ""}${if (toCar) " to the car" else " on the phone"}")
+                val reasonName = when (reason) {
+                    Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "auto"
+                    Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "seek"
+                    Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED -> "playlist-changed"
+                    else -> "unknown"
+                }
+                DiagLog.i(tag, "Playing '${t.title}'${if (t.artist.isNotBlank()) " by ${t.artist}" else ""} ${if (toCar) "to the car" else "on the phone"} | video=${t.video} toCar=$toCar reason=$reason ($reasonName)")
                 onTrack?.invoke(t)
             }
 
@@ -176,8 +210,9 @@ object CarPlayer {
             override fun onRepeatModeChanged(repeatMode: Int) = publish()
 
             override fun onPlayerError(error: PlaybackException) {
-                DiagLog.w(tag, "could not play this one: ${error.errorCodeName}")
-                if (p.hasNextMediaItem()) {
+                val skipping = p.hasNextMediaItem()
+                DiagLog.w(tag, "Player error occurred${if (skipping) ", skipping to next track" else ", stopping playback"} | code=${error.errorCode} (${error.errorCodeName})")
+                if (skipping) {
                     pacer.clear()
                     p.seekToNextMediaItem()
                     p.prepare()
@@ -191,6 +226,7 @@ object CarPlayer {
     }
 
     private fun applyVolume() {
+        // Silence local phone speaker output while still running the AudioSink processor chain for the car.
         player?.volume = if (toCar) 0f else 1f
     }
 
@@ -214,6 +250,7 @@ object CarPlayer {
         )
     }
 
+    /** Replaces the playlist with [list] and starts playback at index [start]. */
     fun play(context: Context, list: List<Track>, start: Int) = onMain {
         if (list.isEmpty()) return@onMain
         val p = ensure(context)
@@ -225,11 +262,13 @@ object CarPlayer {
         p.play()
     }
 
+    /** Toggles between play and pause (restarting from position 0 if the queue has ended). */
     fun toggle() = onMain {
         val p = player ?: return@onMain
         if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else resume(p)
     }
 
+    /** Resumes playback if currently paused or idle. */
     fun resume() = onMain { player?.let { if (!it.isPlaying) resume(it) } }
 
     private fun resume(p: ExoPlayer) {
@@ -242,8 +281,10 @@ object CarPlayer {
         p.play()
     }
 
+    /** Pauses playback. */
     fun pause() = onMain { player?.pause() }
 
+    /** Advances to the next item in the queue, if any. */
     fun next() = onMain {
         val p = player ?: return@onMain
         if (p.hasNextMediaItem()) {
@@ -252,12 +293,14 @@ object CarPlayer {
         }
     }
 
+    /** Restarts the current track if past 3 seconds or at the first item; otherwise seeks to the previous item. */
     fun previous() = onMain {
         val p = player ?: return@onMain
         pacer.clear()
         if (p.currentPosition > 3000 || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem()
     }
 
+    /** Seeks within the current media item to [ms] milliseconds. */
     fun seekTo(ms: Long) = onMain {
         val p = player ?: return@onMain
         pacer.clear()
@@ -265,8 +308,10 @@ object CarPlayer {
         p.seekTo(ms.coerceAtLeast(0))
     }
 
+    /** Enables or disables shuffle mode. */
     fun setShuffle(on: Boolean) = onMain { player?.shuffleModeEnabled = on }
 
+    /** Cycles repeat mode through OFF -> ALL -> ONE -> OFF. */
     fun cycleRepeat() = onMain {
         val p = player ?: return@onMain
         p.repeatMode = when (p.repeatMode) {
@@ -276,8 +321,9 @@ object CarPlayer {
         }
     }
 
+    /** Stops playback, clears the playlist and audio pacer, and resets [state]. */
     fun stop() = onMain {
-        if (player?.mediaItemCount ?: 0 > 0) DiagLog.i(tag, "stopped")
+        if (player?.mediaItemCount ?: 0 > 0) DiagLog.i(tag, "Stopped player and cleared playlist")
         pacer.clear()
         player?.stop()
         player?.clearMediaItems()
@@ -285,17 +331,21 @@ object CarPlayer {
         _state.value = State(toCar = toCar)
     }
 
+    /** Stops playback only if the currently loaded track is a video. */
     fun stopVideo() = onMain {
         if (_state.value.track?.video == true) stop()
     }
 
+    /** Attaches or clears the video output [surface] on the underlying player. */
     fun setVideoSurface(surface: Surface?) = onMain {
         val p = player ?: return@onMain
         if (surface == null) p.clearVideoSurface() else p.setVideoSurface(surface)
     }
 
+    /** Clears [surface] if it is still the player's active video surface. */
     fun clearVideoSurface(surface: Surface) = onMain { player?.clearVideoSurface(surface) }
 
+    /** Atomically reads and resets the count of PCM bytes sent to [CarAudioBus] since the last call. */
     fun takeSent(): Long {
         val n = sentToCar
         sentToCar = 0

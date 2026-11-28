@@ -16,11 +16,17 @@ import app.ft.core.Sizing
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * Owns the virtual display, Compose [CarPresentation], [FrameGate] rate limiter, and [SurfaceEncoder]
+ * pipeline for projecting FT's UI onto the car head unit, and injects incoming [CarTouch] events.
+ */
 class CarDisplay(private val context: Context, private val allowFormatCapabilityProbe: Boolean = false) {
     private val tag = "Display"
     private val main = Handler(Looper.getMainLooper())
     private var encoder: SurfaceEncoder? = null
     private var sessionEpoch = 0L
+    private var retriedSameCandidate = false
+    private var codecRecovering = false
     private var gate: FrameGate? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: CarPresentation? = null
@@ -56,6 +62,10 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
     var streamWidth = 0; private set
     var streamHeight = 0; private set
 
+    /**
+     * Starts virtual-display projection according to [plan], wiring [SurfaceEncoder], an optional
+     * [FrameGate] rate-pacer/letterboxer, [VirtualDisplay], and [CarPresentation] for [content].
+     */
     @Synchronized
     fun start(
         plan: VideoPlan,
@@ -68,6 +78,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         content: @Composable () -> Unit
     ) {
         stop()
+        // Capture current epoch so async codec failure callbacks from a stopped session are ignored.
         val epoch = sessionEpoch
         // An encoder may die only after the first real EGL frame was submitted.
         // Retry a bounded compatible AVC candidate without tearing down RTSP or audio.
@@ -76,22 +87,34 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
                 synchronized(this@CarDisplay) {
                     if (epoch != sessionEpoch) return@synchronized
                     val failed = encoder
-                    val next = (failed?.selectedCandidateIndex ?: -1) + 1
-                    if (error is MediaCodec.CodecException && failed != null &&
-                        next in 1 until failed.candidateCount
-                    ) {
+                    val currentIndex = failed?.selectedCandidateIndex ?: -1
+                    val retrySameCandidate = error is MediaCodec.CodecException && failed != null &&
+                        currentIndex in 0 until failed.candidateCount &&
+                        failed.hasProducedOutput && !retriedSameCandidate
+                    val next = if (retrySameCandidate) currentIndex else currentIndex + 1
+                    val canRetry = error is MediaCodec.CodecException && failed != null &&
+                        (retrySameCandidate || next in 1 until failed.candidateCount)
+                    if (canRetry && failed != null) {
+                        retriedSameCandidate = retrySameCandidate
                         val retryPlan = video ?: plan
-                        DiagLog.w(tag, "H264 ASYNC_RETRY candidate=${next + 1}/${failed.candidateCount} format=${retryPlan.streamWidth}x${retryPlan.streamHeight}@${retryPlan.fps}")
+                        val action = if (retrySameCandidate) "same codec candidate after output flowed" else "next codec candidate"
+                        DiagLog.w(tag, "H.264 encoder failed asynchronously, retrying $action | candidate=${next + 1}/${failed.candidateCount} format=${retryPlan.streamWidth}x${retryPlan.streamHeight}@${retryPlan.fps}")
                         runCatching {
-                            // Preserve a rate reduced by the car or thermal protection.
-                            start(retryPlan.copy(fps = requestedFrameRate), onConfig, onFrame, onTimedFrame, onFailure, next, content = content)
+                            codecRecovering = true
+                            try {
+                                // Preserve a rate reduced by the car or thermal protection.
+                                start(retryPlan.copy(fps = requestedFrameRate), onConfig, onFrame, onTimedFrame, onFailure, next, content = content)
+                            } finally {
+                                codecRecovering = false
+                            }
                         }.onFailure { retryError ->
+                            retriedSameCandidate = false
                             stop()
-                            DiagLog.e(tag, "H264 retry display rebind failed", retryError)
+                            DiagLog.e(tag, "Failed to rebind virtual display on H.264 codec retry", retryError)
                             onFailure?.invoke(retryError)
                         }
                     } else {
-                        DiagLog.e(tag, "H264 FINAL_FAILURE candidate=${(failed?.selectedCandidateIndex ?: -1) + 1} total=${failed?.candidateCount ?: 0}", error)
+                        DiagLog.e(tag, "H.264 encoder failed with no remaining codec candidates | candidate=${currentIndex + 1} total=${failed?.candidateCount ?: 0}", error)
                         onFailure?.invoke(error)
                     }
                 }
@@ -128,7 +151,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
             if (preserveAspect) throw IllegalStateException("Aspect-preserving frame gate required")
             width = streamWidth
             height = streamHeight
-            DiagLog.w(tag, "drawing straight at ${streamWidth}x$streamHeight, the car stretches it to fill its screen")
+            DiagLog.w(tag, "Frame gate unavailable, rendering directly at stream size (car may stretch image) | stream=${streamWidth}x$streamHeight")
             startEncoder(gated = false).surface ?: throw IllegalStateException("no encoder surface")
         }
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -138,7 +161,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         virtualDisplay = vd
         video = plan.copy(streamWidth = streamWidth, streamHeight = streamHeight, fps = fps, preserveAspect = preserveAspect)
         onVideoChanged?.invoke(video)
-        DiagLog.i(tag, "virtual display ${width}x${height} dpi=$density id=${vd.display.displayId}")
+        DiagLog.i(tag, "Created virtual car display | size=${width}x${height} stream=${streamWidth}x${streamHeight} dpi=$density displayId=${vd.display.displayId}")
         main.post {
             synchronized(this@CarDisplay) {
                 if (virtualDisplay !== vd) return@synchronized
@@ -151,30 +174,33 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
                     watch.start()
                     if (gate == null) {
                         main.postDelayed(ticker, frameIntervalMs)
-                        DiagLog.i(tag, "presentation shown, redraw every ${frameIntervalMs}ms")
+                        DiagLog.i(tag, "Car presentation shown with timer redraw | intervalMs=$frameIntervalMs fps=${1000L / frameIntervalMs}")
                     } else {
-                        DiagLog.i(tag, "presentation shown, at most ${1000L / frameIntervalMs} frames a second to the car")
+                        DiagLog.i(tag, "Car presentation shown with frame gate pacing | maxFps=${1000L / frameIntervalMs} intervalMs=$frameIntervalMs")
                     }
                 } catch (t: Throwable) {
                     if (presentation !== p) runCatching { p?.destroy() }
                     stop()
-                    DiagLog.e(tag, "presentation failed", t)
+                    DiagLog.e(tag, "Failed to show car presentation on virtual display", t)
                     onFailure?.invoke(t)
                 }
             }
         }
     }
 
+    /** Requests an immediate IDR keyframe from the video encoder and nudges [FrameGate] to redraw. */
     fun requestKeyframe(): Boolean {
         val asked = encoder?.requestKeyframe() ?: false
         gate?.redraw()
         return asked
     }
 
+    /** Temporarily keeps [FrameGate] awake at full frame rate after user interaction. */
     fun wake() {
         gate?.wake(WAKE_MS)
     }
 
+    /** Sets the target projection frame rate (clamped to `1..60`), subject to any active [setFrameRateCap]. */
     @Synchronized
     fun setFrameRate(fps: Int) {
         requestedFrameRate = fps.coerceIn(1, 60)
@@ -183,6 +209,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
 
     // A temporary projection cap must not overwrite the car/thermal rate to restore.
     // Keep it across encoder restarts; the projection owner clears it on hiding AA.
+    /** Applies (or clears with `0`) a temporary upper cap on the effective frame rate. */
     @Synchronized
     fun setFrameRateCap(fps: Int) {
         frameRateCap = if (fps > 0) fps.coerceIn(1, 60) else 0
@@ -200,12 +227,16 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         val g = gate
         if (g != null) {
             g.setRate(f)
-            DiagLog.i(tag, "frame rate now $f, sending at most $f frames a second")
+            DiagLog.i(tag, "Updated car display frame rate cap | fps=$f intervalMs=$interval mode=frame-gate")
         } else {
-            DiagLog.i(tag, "frame rate now $f, redrawing every ${interval}ms")
+            DiagLog.i(tag, "Updated car display redraw rate | fps=$f intervalMs=$interval mode=timer")
         }
     }
 
+    /**
+     * Converts encoded stream coordinates ([x], [y]) into virtual-display content coordinates,
+     * accounting for either aspect-preserving letterboxing or uniform stretching.
+     */
     fun toContent(x: Int, y: Int): Pair<Int, Int> {
         val sw = streamWidth.coerceAtLeast(1)
         val sh = streamHeight.coerceAtLeast(1)
@@ -222,6 +253,10 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         return (x.toLong() * width / sw).toInt() to (y.toLong() * height / sh).toInt()
     }
 
+    /**
+     * Queues a [CarTouch] event for dispatch on the main thread, coalescing consecutive [CarTouch.MOVE]
+     * events so the UI is not flooded while still flushing any pending move before finger release.
+     */
     fun dispatchTouch(t: CarTouch) {
         if (t.action == CarTouch.MOVE) {
             val first = synchronized(moveLock) {
@@ -281,6 +316,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
             }
             val x = t.x.toFloat()
             val y = t.y.toFloat()
+            // Some head units jump directly to UP at the release point without a trailing MOVE.
             if (action == MotionEvent.ACTION_UP && (x != lastX || y != lastY)) {
                 val move = oneFinger(now, MotionEvent.ACTION_MOVE, firstId, x, y)
                 v.dispatchTouchEvent(move)
@@ -294,11 +330,13 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         ev.recycle()
         when (t.action) {
             CarTouch.POINTER_UP -> {
+                // If pointer 0 lifted first, promote pointer 1's ID for the remaining single-finger stream.
                 if (t.index == 0) firstId = 1
                 fingers = 1
                 second = null
             }
             CarTouch.UP -> if (fingers == 2) {
+                // If the HU sends a single UP while two fingers are tracked, emit final ACTION_UP after POINTER_UP.
                 fingers = 1
                 second = null
                 val up = oneFinger(now, MotionEvent.ACTION_UP, firstId, t.x.toFloat(), t.y.toFloat())
@@ -330,9 +368,11 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
         return MotionEvent.obtain(downTime, now, action, 2, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
     }
 
+    /** Tears down the presentation, virtual display, frame gate, and encoder, invalidating pending callbacks. */
     @Synchronized
     fun stop() {
         sessionEpoch++
+        if (!codecRecovering) retriedSameCandidate = false
         video = null
         onVideoChanged?.invoke(null)
         watch.stop()

@@ -2,6 +2,7 @@ package app.ft.iccoa
 
 /** Bounded diagnostic metadata; exception messages may contain credentials or peer data. */
 internal object IccoaTransportError {
+    /** Summarizes [error] into a fixed category and top stack frames without leaking message text. */
     fun describe(error: Exception): String {
         val detail = when {
             error is java.net.SocketTimeoutException -> "timeout"

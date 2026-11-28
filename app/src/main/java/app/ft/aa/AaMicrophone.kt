@@ -6,6 +6,12 @@ import android.media.MediaRecorder
 import app.ft.core.DiagLog
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Phone-side microphone capture using [AudioRecord] at 16 kHz mono 16-bit PCM.
+ *
+ * Used as the fallback voice input when the connected car head unit is not streaming PCM.
+ * All lifecycle transitions (`start`, `stop`, `stopAsync`) are serialized on `this` monitor.
+ */
 class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
     private val tag = "AA"
     @Volatile private var running = AtomicBoolean(false)
@@ -13,8 +19,10 @@ class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
     private var thread: Thread? = null
     private var cleanupThread: Thread? = null
 
+    /** True while an [AudioRecord] capture loop is actively running. */
     val active: Boolean get() = running.get()
 
+    /** Opens [AudioRecord] and starts delivering 2048-byte PCM chunks to [deliver]. */
     @Synchronized fun start(deliver: (ByteArray) -> Unit = onPcm): Boolean {
         if (running.get()) return true
         return try {
@@ -28,7 +36,7 @@ class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
                 maxOf(min, CHUNK * 4)
             )
             if (r.state != AudioRecord.STATE_INITIALIZED) {
-                DiagLog.w(tag, "the microphone would not open for Android Auto")
+                DiagLog.w(tag, "Phone microphone AudioRecord failed to initialize for Android Auto | rate=$RATE state=${r.state} minBuffer=$min")
                 runCatching { r.release() }
                 return false
             }
@@ -48,16 +56,16 @@ class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
                     deliver(if (n == buf.size) buf.copyOf() else buf.copyOf(n))
                 }
             }.apply { isDaemon = true; start() }
-            DiagLog.i(tag, "microphone open for Android Auto")
+            DiagLog.i(tag, "Phone microphone capture started for Android Auto | rate=$RATE chunkBytes=$CHUNK")
             true
         } catch (t: SecurityException) {
-            DiagLog.e(tag, "microphone permission was denied or revoked", t)
+            DiagLog.e(tag, "Phone microphone permission denied or revoked while starting Android Auto capture", t)
             running.set(false)
             runCatching { record?.release() }
             record = null
             false
         } catch (t: Throwable) {
-            DiagLog.e(tag, "could not open the microphone for Android Auto", t)
+            DiagLog.e(tag, "Failed to start phone microphone capture for Android Auto", t)
             running.set(false)
             runCatching { record?.release() }
             record = null
@@ -65,11 +73,13 @@ class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
         }
     }
 
+    /** Stops capture and waits for the [AudioRecord] instance to release synchronously. */
     @Synchronized fun stop() {
         closeRecord(detachRecord())
         awaitCleanup()
     }
 
+    /** Detaches the active recorder immediately and releases it on a background thread. */
     @Synchronized fun stopAsync() {
         val stoppedRecord = detachRecord() ?: return
         // AudioRecord.stop/release can block. The car PCM reader only detaches this
@@ -90,7 +100,7 @@ class AaMicrophone(private val onPcm: (ByteArray) -> Unit) {
         if (stoppedRecord == null) return
         runCatching { stoppedRecord.stop() }
         runCatching { stoppedRecord.release() }
-        DiagLog.i(tag, "microphone closed")
+        DiagLog.i(tag, "Phone microphone capture stopped and released")
     }
 
     private fun awaitCleanup() {

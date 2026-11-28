@@ -94,6 +94,7 @@ import app.ft.core.Sizing
 import app.ft.ui.theme.Localized
 import app.ft.ui.theme.rememberDark
 
+/** Top-level destinations shown in the bottom navigation bar. */
 enum class Screen(@StringRes val label: Int, val icon: ImageVector) {
     HOME(R.string.nav_home, Icons.Filled.Home),
     CARS(R.string.cars_title, CarIcons.Car),
@@ -101,6 +102,10 @@ enum class Screen(@StringRes val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings)
 }
 
+/**
+ * Main phone UI activity hosting the Jetpack Compose root, handling runtime permissions,
+ * MediaProjection screen-mirroring consent, and shared look-code deep links.
+ */
 open class MainActivity : ComponentActivity() {
     private val app get() = application as FTApp
 
@@ -109,10 +114,10 @@ open class MainActivity : ComponentActivity() {
             app.mirrorResultCode = r.resultCode
             app.mirrorData = r.data
             app.mirrorGranted.value = true
-            DiagLog.i("App", "screen mirror permitted")
+            DiagLog.i("App", "Screen mirroring permission granted, starting car audio")
             CarControls.startAudio(this)
         } else {
-            DiagLog.w("App", "screen mirror declined")
+            DiagLog.w("App", "Screen mirroring permission declined, notifying projection controls")
             CarControls.shareDeclined(this)
         }
     }
@@ -121,6 +126,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
+        // Apply user-configured phone UI scaling before views/Compose inflate.
         applyOverrideConfiguration(Sizing.phone(newBase))
     }
 
@@ -135,6 +141,7 @@ open class MainActivity : ComponentActivity() {
             LaunchedEffect(dark) { applyBars(dark) }
             FTTheme(dark) {
                 val background = MaterialTheme.colorScheme.background
+                // Match the window background to Compose's theme so transitions don't flash white/black.
                 LaunchedEffect(background) { window.setBackgroundDrawable(ColorDrawable(background.toArgb())) }
                 Localized {
                     if (explainPermissions.value) PermissionsDisclosure(
@@ -154,6 +161,7 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Configures transparent edge-to-edge system bars without system contrast scrims. */
     private fun applyBars(dark: Boolean) {
         val clear = android.graphics.Color.TRANSPARENT
         val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
@@ -167,21 +175,24 @@ open class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    /** Imports shared car-look deep links if present and forwards to dev/build-flavor hooks. */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         intent.data?.takeIf { it.scheme == Backup.SCHEME && it.host == Backup.LOOK_HOST }?.let { link ->
             val count = Backup.readLookCode(app.prefs, link.toString())
             if (count > 0) {
                 CarStyles.reload()
-                DiagLog.i("Backup", "car look brought over from a shared code ($count settings)")
+                DiagLog.i("Backup", "Car look imported from shared code, reloaded car styles | settings=$count")
                 Toast.makeText(this, getString(R.string.backup_look_applied), Toast.LENGTH_LONG).show()
             }
         }
         handleDevelopmentIntent(intent)
     }
 
+    /** Hook for debug/development variants to handle custom test intents. */
     protected open fun handleDevelopmentIntent(intent: Intent) = Unit
 
+    /** Launches the system MediaProjection prompt to capture the default display. */
     protected fun requestMirror() {
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val request = if (Build.VERSION.SDK_INT >= 34) mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else mpm.createScreenCaptureIntent()
@@ -223,6 +234,7 @@ fun runtimePermissions(context: Context): Array<String> {
     return wanted.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toTypedArray()
 }
 
+/** Root composable providing phone UI styling locals to the app navigation scaffold. */
 @Composable
 fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
     val modern by app.ft.core.PhoneStyle.modern.collectAsState()
@@ -231,11 +243,16 @@ fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
     }
 }
 
+/**
+ * Main navigation scaffold managing top-level tabs ([Screen]), nested car/settings subpages,
+ * depth-based slide transitions, and per-vehicle state preservation.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    // Tracks when a Settings subpage was opened from a car profile so Back returns to Cars.
     var settingsFromCars by rememberSaveable { mutableStateOf(false) }
     var carPage by rememberSaveable { mutableStateOf<String?>(null) }
     val profiles by FTApp.instance.cars.state.collectAsState()
@@ -311,6 +328,8 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
             targetState = Triple(screen, settingsPage, if (screen == Screen.CARS || settingsFromCars) carPage else null),
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
+                // Assign navigation depth (0 = tab root, 1 = car/settings subpage, 2 = settings from car)
+                // so forward navigation slides left and back navigation slides right.
                 fun depth(state: Triple<Screen, SettingsPage?, String?>) = when {
                     state.first == Screen.SETTINGS && state.second != null -> if (state.third != null) 2 else 1
                     state.first == Screen.CARS && state.third != null -> 1
@@ -328,6 +347,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
             },
             label = "screen"
         ) { (s, page, car) ->
+            // Scope saved UI state and composition keys to activeId on Home/Settings so switching cars reloads per-vehicle state.
             val stateKey = "${s.name}:${page?.name.orEmpty()}:${if (s == Screen.CARS) car.orEmpty() else ""}:" +
                 if (s == Screen.HOME || s == Screen.SETTINGS) profiles.activeId else ""
             screenStates.SaveableStateProvider(stateKey) {

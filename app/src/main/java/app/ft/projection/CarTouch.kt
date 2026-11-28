@@ -1,5 +1,15 @@
 package app.ft.projection
 
+/**
+ * Transport-agnostic touch event received from a car head unit, supporting up to two simultaneous pointers.
+ *
+ * @property action One of [DOWN], [UP], [MOVE], [POINTER_DOWN], or [POINTER_UP].
+ * @property x Primary pointer X coordinate in display pixels.
+ * @property y Primary pointer Y coordinate in display pixels.
+ * @property x2 Secondary pointer X coordinate, or `-1` when absent.
+ * @property y2 Secondary pointer Y coordinate, or `-1` when absent.
+ * @property index Pointer index associated with [POINTER_DOWN] or [POINTER_UP].
+ */
 data class CarTouch(val action: Int, val x: Int, val y: Int, val x2: Int = -1, val y2: Int = -1, val index: Int = 0) {
     companion object {
         const val DOWN = 0

@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.*
 /** Commands and screen state shared by independent projection transports. */
 @OptIn(ExperimentalCoroutinesApi::class)
 object CarControls {
+    /** High-level connection and projection lifecycle phase exposed to the UI. */
     enum class Phase { IDLE, LINKED, NEGOTIATED, PROJECTING }
 
+    /** Snapshot of the active projection session, mirrored app, and media-share prompts. */
     data class ScreenState(
         val phase: Phase = Phase.IDLE,
         val via: String = "",
@@ -32,6 +34,7 @@ object CarControls {
         val notice: Int = 0
     )
 
+    /** Transport-specific implementation (CarLife or ICCOA) that backs [CarControls]. */
     interface Backend {
         val state: Flow<ScreenState>
         val screenKeys: Flow<Int>
@@ -56,6 +59,7 @@ object CarControls {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val iccoa = MutableStateFlow<Backend?>(null)
+    // Observe the selected protocol preference so flows switch live between CarLife and ICCOA.
     private val protocol = callbackFlow {
         val prefs = FTApp.instance.prefs
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -68,13 +72,20 @@ object CarControls {
     private val selected = combine(protocol, iccoa) { mode, backend ->
         if (mode == CarProtocol.ICCOA) backend else CarLifeBackend
     }
+    /** Current projection [ScreenState] for the active protocol backend. */
     val state: StateFlow<ScreenState> = selected.flatMapLatest { it?.state ?: flowOf(ScreenState()) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), ScreenState())
+    /** Stream of key events triggered by head-unit hardware/on-screen buttons. */
     val screenKeys: Flow<Int> = selected.flatMapLatest { it?.screenKeys ?: emptyFlow() }
+    /** Stream of view identifiers requested to be opened on the car UI. */
     val openView: Flow<String> = selected.flatMapLatest { it?.openView ?: emptyFlow() }
 
+    /** Registers the active ICCOA [backend]. */
     fun attach(backend: Backend) { iccoa.value = backend }
+
+    /** Detaches [backend] only if it is still the currently registered ICCOA backend. */
     fun detach(backend: Backend) { iccoa.compareAndSet(backend, null) }
+
     private fun backend(): Backend? =
         if (FTApp.instance.prefs.carProtocol == CarProtocol.ICCOA) iccoa.value else CarLifeBackend
     fun soundSoon() { backend()?.soundSoon() }
