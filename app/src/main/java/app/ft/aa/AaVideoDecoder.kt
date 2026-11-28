@@ -125,7 +125,7 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
     /** Stores H.264 SPS/PPS codec-specific data and starts or feeds the decoder. */
     fun onConfig(csd: ByteArray) {
         val copy = csd.copyOf()
-        synchronized(lock) {
+        val notifyError = synchronized(lock) {
             config = copy
             if (!running.get()) {
                 if (surface != null) startLocked()
@@ -133,12 +133,13 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
             }
             feedLocked(copy, true)
         }
+        runCatching { notifyError?.invoke() }
     }
 
     // Consumes the selected bytes synchronously; the session may reuse data after return.
     fun onFrame(data: ByteArray, ptsUs: Long, offset: Int = 0, length: Int = data.size - offset) {
         require(offset >= 0 && length >= 0 && offset <= data.size && length <= data.size - offset)
-        synchronized(lock) {
+        val notifyError = synchronized(lock) {
             if (!running.get()) {
                 if (surface != null && config != null) startLocked()
                 if (!running.get()) {
@@ -153,6 +154,7 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
             }
             feedLocked(data, false, ptsUs, offset, length)
         }
+        runCatching { notifyError?.invoke() }
     }
 
     private fun startLocked() {
@@ -195,13 +197,13 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
     private fun feedLocked(
         data: ByteArray, isConfig: Boolean, ptsUs: Long = 0L,
         offset: Int = 0, length: Int = data.size - offset
-    ) {
-        val c = codec ?: return
+    ): (() -> Unit)? {
+        val c = codec ?: return null
         var slot = -1
         var given = false
         try {
             slot = c.dequeueInputBuffer(20_000)
-            if (slot < 0) return
+            if (slot < 0) return null
             val buf = c.getInputBuffer(slot)
             // A recycled codec ByteBuffer may retain a nonzero position/limit.
             // Capacity, not pre-clear remaining(), determines whether the
@@ -211,15 +213,19 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
                 if (buf != null) DiagLog.w(tag, "Video access unit exceeded decoder input buffer capacity; skipping frame | bytes=$length capacity=${buf.remaining()} generation=$generation")
                 c.queueInputBuffer(slot, 0, 0, ptsUs, 0)
                 given = true
-                return
+                return null
             }
             buf.put(data, offset, length)
             c.queueInputBuffer(slot, 0, length, ptsUs, if (isConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0)
             given = true
         } catch (t: Throwable) {
             DiagLog.e(tag, "Failed feeding H.264 input buffer to decoder | isConfig=$isConfig bytes=$length generation=$generation", t)
+            if (t is IllegalStateException && !(t is MediaCodec.CodecException && t.isTransient)) {
+                return releaseFailedLocked()
+            }
             if (slot >= 0 && !given) runCatching { c.queueInputBuffer(slot, 0, 0, ptsUs, 0) }
         }
+        return null
     }
 
     // Dedicated output drain loop for a single codec generation [mine].
@@ -256,25 +262,22 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
             } catch (t: Throwable) {
                 if (!running.get() || generation != mine) return
                 DiagLog.e(tag, "Video decoder output loop failed; resetting decoder | generation=$mine", t)
-                gaveUp(c, mine)
+                val notifyError = synchronized(lock) {
+                    if (codec !== c || generation != mine) return
+                    releaseFailedLocked()
+                }
+                runCatching { notifyError?.invoke() }
                 return
             }
         }
     }
 
-    private fun gaveUp(dead: MediaCodec, mine: Long) {
-        val notifyError = synchronized(lock) {
-            if (codec !== dead || generation != mine) return
-            running.set(false)
-            codec = null
-            if (drain === Thread.currentThread()) drain = null
-            missed++
-            runCatching { dead.stop() }
-            runCatching { dead.release() }
-            DiagLog.w(tag, "Released failed video decoder; will recreate on the next incoming frame | generation=$mine missedFrames=$missed")
-            onCodecError
-        }
-        runCatching { notifyError?.invoke() }
+    private fun releaseFailedLocked(): (() -> Unit)? {
+        val failedGeneration = generation
+        missed++
+        stopLocked()
+        DiagLog.w(tag, "Released failed video decoder; will recreate on the next incoming frame | generation=$failedGeneration missedFrames=$missed")
+        return onCodecError
     }
 
     // Computes visible crop size from the codec output format and publishes it to AaVideoSink.

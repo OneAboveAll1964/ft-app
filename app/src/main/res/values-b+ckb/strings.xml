@@ -185,9 +185,9 @@
     <string name="step_car_connected">ئۆتۆمبێل پەیوەستە</string>
     <string name="step_hotspot_joined">%1$s هاتە ناو هۆتسپۆتەکە بەڵام هێشتا پەیوەست نەبووە. CarLife لەسەر ئۆتۆمبێلەکە بکەرەوە</string>
     <string name="step_hotspot_join">لە ئۆتۆمبێلەکەوە پەیوەست ببە بەم هۆتسپۆتە. هەندێک ئۆتۆمبێل تەنها لەناو ڕێکخستنەکانی CarLife دا وایفایان هەیە</string>
-    <string name="step_bluetooth_on">بلوتوس هەڵکراوە</string>
+    <string name="step_bluetooth_on">بلوتوس</string>
     <string name="step_allow_nearby">ڕێگەدان بە ئامێرە نزیکەکان</string>
-    <string name="step_wifi_on">وایفای هەڵکراوە</string>
+    <string name="step_wifi_on">وایفای</string>
     <string name="connection_wifi_off">وایفای کوژاوەتەوە. وایفای لە مۆبایلەکەت هەڵبکە و دووبارە هەوڵی پەیوەستبوون بدە</string>
     <string name="connection_wifi_settings">ڕێکخستنەکانی وایفای</string>
     <string name="step_wifi_needs_location">WiFi Direct پێویستی بە هەڵکردنی Location هەیە</string>

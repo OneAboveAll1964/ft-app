@@ -141,6 +141,22 @@ class CarDisplayTest {
         assertEquals(listOf(0, 0, 1), f.encoderCandidates)
     }
 
+    @Test fun fallbackDuringRestartGetsItsOwnRetryEvenIfItIsTheLastCandidate() =
+        fixture(producedOutput = true, selectedCandidates = listOf(0, 1, 1)) { f ->
+            f.start()
+            repeat(2) {
+                f.encoderFailures.last().invoke(mock(MediaCodec.CodecException::class.java))
+                f.runMain()
+            }
+            assertEquals(listOf(0, 0, 1), f.encoderCandidates)
+            assertNull(f.failure)
+            val exhausted = mock(MediaCodec.CodecException::class.java)
+            `when`(exhausted.stackTrace).thenReturn(emptyArray())
+            f.encoderFailures.last().invoke(exhausted)
+            f.runMain()
+            assertSame(exhausted, f.failure)
+        }
+
     private class Fixture(val car: CarDisplay, val vd: VirtualDisplay,
                           val queue: ArrayDeque<Runnable>, val encoderRates: List<Int>,
                           val encoderHeights: List<Int>,
@@ -160,6 +176,7 @@ class CarDisplayTest {
         onShow: (() -> Unit)? = null,
         alignedHeight: Int? = null,
         producedOutput: Boolean = false,
+        selectedCandidates: List<Int> = emptyList(),
         test: (Fixture) -> Unit
     ) {
         val appField = FTApp::class.java.getDeclaredField("instance").apply { isAccessible = true }
@@ -196,7 +213,9 @@ class CarDisplayTest {
                         @Suppress("UNCHECKED_CAST")
                         val failure = construction.arguments()[11] as (Throwable) -> Unit
                         encoderFailures.add(failure)
-                        `when`(encoder.selectedCandidateIndex).thenReturn(0)
+                        `when`(encoder.selectedCandidateIndex).thenReturn(
+                            selectedCandidates.getOrNull(encoderCandidates.lastIndex) ?: encoderCandidates.last()
+                        )
                         `when`(encoder.candidateCount).thenReturn(2)
                         `when`(encoder.hasProducedOutput).thenReturn(producedOutput)
                         `when`(encoder.surface).thenReturn(surface)

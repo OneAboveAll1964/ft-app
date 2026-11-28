@@ -278,6 +278,54 @@ class AaVideoDecoderTest {
         }
     }
 
+    @Test fun deadInputCodecIsReleasedOnceEvenWhenOldOutputFailsAfterRestart() {
+        val outputEntered = CountDownLatch(1)
+        val failOutput = CountDownLatch(1)
+        lateinit var oldDrain: Thread
+        val old = mock(MediaCodec::class.java)
+        val replacement = mock(MediaCodec::class.java)
+        val format = mock(MediaFormat::class.java)
+        `when`(old.dequeueOutputBuffer(any(MediaCodec.BufferInfo::class.java), anyLong())).thenAnswer {
+            oldDrain = Thread.currentThread()
+            outputEntered.countDown()
+            check(failOutput.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException("dead output")
+        }
+        `when`(old.dequeueInputBuffer(anyLong())).thenThrow(IllegalStateException("dead input"))
+        `when`(replacement.dequeueInputBuffer(anyLong())).thenReturn(-1)
+        `when`(replacement.dequeueOutputBuffer(any(MediaCodec.BufferInfo::class.java), anyLong()))
+            .thenReturn(MediaCodec.INFO_TRY_AGAIN_LATER)
+        mockStatic(MediaFormat::class.java).use { formats ->
+            formats.`when`<MediaFormat> { MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 1280, 720) }
+                .thenReturn(format)
+            mockStatic(MediaCodec::class.java).use { codecs ->
+                codecs.`when`<MediaCodec> { MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC) }
+                    .thenReturn(old, replacement)
+                val decoder = AaVideoDecoder(1280, 720)
+                val notifications = java.util.concurrent.atomic.AtomicInteger()
+                decoder.onCodecError = { notifications.incrementAndGet() }
+                try {
+                    decoder.setSurface(mock(Surface::class.java))
+                    decoder.onConfig(byteArrayOf(1))
+                    assertTrue(outputEntered.await(5, TimeUnit.SECONDS))
+                    decoder.onFrame(byteArrayOf(2), 0)
+                    verify(old).release()
+                    assertEquals(1, notifications.get())
+                    decoder.onFrame(byteArrayOf(3), 1)
+                    verify(replacement).start()
+                    failOutput.countDown()
+                    oldDrain.join(5000)
+                    assertFalse(oldDrain.isAlive)
+                } finally {
+                    failOutput.countDown()
+                    decoder.reset()
+                }
+                verify(old, times(1)).release()
+                assertEquals(1, notifications.get())
+            }
+        }
+    }
+
     @Test fun codecErrorIncrementsMissedAndNotifiesCallback() {
         val errorNotified = CountDownLatch(1)
         val codec = mock(MediaCodec::class.java)

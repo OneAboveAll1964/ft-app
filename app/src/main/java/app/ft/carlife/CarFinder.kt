@@ -496,7 +496,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         val peer = Peer(d.deviceName.orEmpty(), d.deviceAddress.orEmpty(), d.status, d.isGroupOwner)
         val key = "${d.deviceAddress}|$instance"
         if ((match || visible(peer)) && servicesSeen.add(key)) DiagLog.i(tag, "Discovered Wi-Fi Direct service from peer | kind=$kind instance='$instance' type='$type' peer='${d.deviceName}' addr=${d.deviceAddress}")
-        if (!enabled || recovery != null || groupProbe != null || _link.value != null || connecting != null || !match) return
+        if (!armed || !enabled || recovery != null || groupProbe != null || _link.value != null || connecting != null || !match) return
         DiagLog.i(tag, "Peer offers matching CarLife service, connecting now | peer='${d.deviceName}' addr=${d.deviceAddress} service='$base'")
         connect(peer, serviceName = base)
     }

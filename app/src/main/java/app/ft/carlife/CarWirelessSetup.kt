@@ -186,7 +186,12 @@ class CarWirelessSetup(
                 val name = r.string(1).orEmpty().trim()
                 val rawNet = r.string(4).orEmpty()
                 val net = P2pNetworkInfo.parse(rawNet)
-                DiagLog.i(tag, "Car sent Wi-Fi Direct target details | name='$name' info='${r.string(2).orEmpty()}' network=${if (net != null) "<ssidLen=${net.ssid.length}, freq=${net.freqMhz ?: "auto"}>" else "'$rawNet'"}")
+                val networkSummary = when {
+                    net != null -> "<ssidLen=${net.ssid.length}, freq=${net.freqMhz ?: "auto"}>"
+                    rawNet.isEmpty() -> "absent"
+                    else -> "<invalid descriptor, length=${rawNet.length}>"
+                }
+                DiagLog.i(tag, "Car sent Wi-Fi Direct target details | name='$name' info='${r.string(2).orEmpty()}' network=$networkSummary")
                 if (name.isBlank()) {
                     DiagLog.w(tag, "Car sent empty Wi-Fi Direct target name, ignoring")
                     return

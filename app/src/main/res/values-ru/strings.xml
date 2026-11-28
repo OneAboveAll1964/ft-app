@@ -185,9 +185,9 @@
     <string name="step_car_connected">Автомобиль подключён</string>
     <string name="step_hotspot_joined">Устройство «%1$s» подключилось к точке доступа, но соединения с FT ещё нет. Откройте CarLife в автомобиле</string>
     <string name="step_hotspot_join">Подключите автомобиль к этой точке доступа. В некоторых автомобилях Wi-Fi доступен только в настройках CarLife</string>
-    <string name="step_bluetooth_on">Bluetooth включён</string>
+    <string name="step_bluetooth_on">Bluetooth</string>
     <string name="step_allow_nearby">Разрешите доступ к устройствам поблизости</string>
-    <string name="step_wifi_on">WiFi включён</string>
+    <string name="step_wifi_on">Wi-Fi</string>
     <string name="connection_wifi_off">Wi-Fi выключен. Включите Wi-Fi на телефоне и повторите подключение</string>
     <string name="connection_wifi_settings">Настройки Wi-Fi</string>
     <string name="step_wifi_needs_location">Для WiFi Direct нужно включить геолокацию</string>

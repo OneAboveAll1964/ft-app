@@ -1836,6 +1836,26 @@ class CarFinderRecoveryTest {
         verify(h.manager, atLeastOnce()).discoverServices(any(), any())
     }
 
+    @Test
+    fun cachedServiceNameCanDiscoverButOnlyAnnouncedTargetCanStartJoin() = check { h ->
+        h.broadcastEnabled(false)
+        h.visible = emptyList()
+        h.car.status = WifiP2pDevice.AVAILABLE
+        h.broadcastEnabled(true)
+        h.finder.search()
+        advanceTimeBy(20_000)
+        runCurrent()
+        verify(h.manager, atLeastOnce()).discoverServices(any(), any())
+        mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
+            h.serviceListener.onDnsSdServiceAvailable("CarLife", "_tcp", h.car)
+            verify(h.manager, never()).connect(any(), any(), any())
+            h.finder.connectByName("CarLife")
+            verify(h.manager, never()).connect(any(), any(), any())
+            h.serviceListener.onDnsSdServiceAvailable("CarLife", "_tcp", h.car)
+            verify(h.manager).connect(any(), any(), any())
+        }
+    }
+
     private fun startAvailableRoleJoin(h: Harness) {
         h.broadcastEnabled(false)
         h.car.status = WifiP2pDevice.AVAILABLE

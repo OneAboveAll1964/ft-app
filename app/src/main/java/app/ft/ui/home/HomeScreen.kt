@@ -464,7 +464,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
 @Composable
 private fun usbSteps(running: Boolean, connected: Boolean, projecting: Boolean) = listOf(
     StepItem(stringResource(R.string.step_cable), connected, hint = if (running) stringResource(R.string.step_cable_hint) else null),
-    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null)
+    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null, confirmsEarlierSteps = true)
 )
 
 @Composable
@@ -480,13 +480,14 @@ private fun hotspotSteps(
     StepItem(
         stringResource(R.string.step_car_connected),
         connected,
+        confirmsEarlierSteps = true,
         hint = when {
             !running -> null
             !clients.isNullOrEmpty() -> stringResource(R.string.step_hotspot_joined, clients.joinToString())
             else -> stringResource(R.string.step_hotspot_join)
         }
     ),
-    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null)
+    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null, confirmsEarlierSteps = true)
 )
 
 @Composable
@@ -508,7 +509,7 @@ private fun directSteps(
         !radios.location -> StepItem(stringResource(R.string.step_wifi_on), false, hint = stringResource(R.string.step_wifi_needs_location), action = stringResource(R.string.action_turn_on), onAction = { Fixes.open(context, Fixes.location()) })
         else -> StepItem(stringResource(R.string.step_wifi_on), true)
     }
-    val carFound = car.carFound
+    val carFound = car.carFound || car.wifiDirect
     return listOf(
         bluetooth,
         wifi,
@@ -524,6 +525,8 @@ private fun directSteps(
         StepItem(
             stringResource(R.string.step_wifi_direct_connected),
             car.wifiDirect,
+            // A P2P interface can have an IP while CarLife is still waiting for Bluetooth.
+            confirmsEarlierSteps = connected,
             hint = when {
                 !running || car.wifiDirect -> null
                 car.carWifiRecoveryNeeded -> stringResource(R.string.step_car_wifi_recovery)
@@ -533,6 +536,7 @@ private fun directSteps(
         StepItem(
             stringResource(R.string.step_on_car_screen),
             projecting,
+            confirmsEarlierSteps = true,
             hint = when {
                 connected -> stringResource(R.string.step_starting_picture)
                 running && car.wifiDirect -> stringResource(R.string.step_waiting_car_connect)

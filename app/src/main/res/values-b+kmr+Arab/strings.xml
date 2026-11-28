@@ -185,9 +185,9 @@
     <string name="step_car_connected">ترومبێل گرێدایە</string>
     <string name="step_hotspot_joined">%1$s هاتە د ناڤ هۆتسپۆتێ دا بەلێ هێشتا گرێ نەدایە. CarLife ل سەر ترومبێلێ ڤەکە</string>
     <string name="step_hotspot_join">ژ ترومبێلێ ب ڤی هۆتسپۆتی ڤە گرێ بدە. هندەک ترومبێلان وایفای بتنێ د ناڤ رێکخستنێن CarLife دا هەیە</string>
-    <string name="step_bluetooth_on">بلوتوس ڤەکری یە</string>
+    <string name="step_bluetooth_on">بلوتوس</string>
     <string name="step_allow_nearby">رێدان ب ئامیرێن نێزیک</string>
-    <string name="step_wifi_on">وایفای ڤەکری یە</string>
+    <string name="step_wifi_on">وایفای</string>
     <string name="connection_wifi_off">وایفای گرتی یە. وایفایێ ل سەر مۆبایلا خۆ ڤەکە و دیسا هەول بدە گرێ بدەی</string>
     <string name="connection_wifi_settings">رێکخستنێن وایفایێ</string>
     <string name="step_wifi_needs_location">WiFi Direct پێدڤی ب ڤەکرنا Location هەیە</string>

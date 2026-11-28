@@ -185,9 +185,9 @@
     <string name="step_car_connected">السيارة متصلة</string>
     <string name="step_hotspot_joined">انضم %1$s إلى نقطة الاتصال لكنه لم يتصل بعد. افتح CarLife على شاشة السيارة</string>
     <string name="step_hotspot_join">اتصل بنقطة الاتصال هذه من السيارة. في بعض السيارات لا يوجد Wi-Fi إلا داخل إعدادات CarLife</string>
-    <string name="step_bluetooth_on">البلوتوث مفعّل</string>
+    <string name="step_bluetooth_on">البلوتوث</string>
     <string name="step_allow_nearby">السماح بالأجهزة المجاورة</string>
-    <string name="step_wifi_on">Wi-Fi مفعّل</string>
+    <string name="step_wifi_on">Wi-Fi</string>
     <string name="connection_wifi_off">Wi-Fi غير مفعّل. فعّل Wi-Fi على هاتفك ثم حاول الاتصال مرة أخرى</string>
     <string name="connection_wifi_settings">إعدادات Wi-Fi</string>
     <string name="step_wifi_needs_location">يحتاج WiFi Direct إلى تفعيل الموقع</string>

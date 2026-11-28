@@ -197,9 +197,9 @@
     <string name="step_car_connected">Car connected</string>
     <string name="step_hotspot_joined">%1$s joined the hotspot but has not connected yet. Open CarLife on the car</string>
     <string name="step_hotspot_join">Join this hotspot from the car. Some cars only have Wi-Fi inside their CarLife settings</string>
-    <string name="step_bluetooth_on">Bluetooth on</string>
+    <string name="step_bluetooth_on">Bluetooth</string>
     <string name="step_allow_nearby">Allow nearby devices</string>
-    <string name="step_wifi_on">WiFi on</string>
+    <string name="step_wifi_on">Wi-Fi</string>
     <string name="connection_wifi_off">Wi-Fi is off. Turn on Wi-Fi on your phone, then try connecting again</string>
     <string name="connection_wifi_settings">Wi-Fi settings</string>
     <string name="step_wifi_needs_location">WiFi Direct needs location on</string>

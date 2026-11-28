@@ -76,7 +76,7 @@ class AaSession(
     private var sentDrivingStatus: Int? = null
     private var carGpsJob: Job? = null
     @Volatile private var carGpsSubscribed = false
-    private val lifecycle = AaSessionLifecycle(
+    private val lifecycle: AaSessionLifecycle = AaSessionLifecycle(
         interrupt = {
             runCatching { input.close() }
             runCatching { output.close() }
@@ -85,7 +85,7 @@ class AaSession(
         cleanup = { reason ->
             startupWatch?.cancel()
             focusWatch?.cancel()
-            videoStallWatch?.cancel()
+            videoRecovery.reset("session_closed")
             decoder.onCodecError = null
             assembler.clear()
             projectionLog("CLOSED reason=$reason")
@@ -108,10 +108,7 @@ class AaSession(
     private val audioSessions = HashMap<Int, Int>()
     private val audioMeasured = HashSet<Int>()
     private var mediaFrames = 0L
-    private var videoStallWatch: Job? = null
-    private var videoStallRecoveries = 0
-    private var videoStallResumeFrom = -1L
-    private var userRequestedNative = false
+    private var videoStreamGeneration = 0L
     private val _phase = MutableStateFlow(Phase.CONNECTED)
     /** Current AA protocol handshake/streaming phase. */
     val phase: StateFlow<Phase> = _phase
@@ -140,6 +137,18 @@ class AaSession(
     )
     /** Current video projection focus (projected onto the car vs native). */
     val videoFocus: StateFlow<AaVideoFocus> = focusControl.state
+    private val videoRecovery = AaVideoRecovery(
+        scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO),
+        dispatch = lifecycle::dispatch,
+        now = android.os.SystemClock::elapsedRealtime,
+        drawnFrames = { decoder.frames.value },
+        onResult = ::projectionLog,
+        sendFocus = { focus, attempt ->
+            val sent = videoFocus.value == AaVideoFocus.PROJECTED && focusControl.sendIndication(focus, true)
+            if (sent) observeProjection("codec-stall focus=$focus attempt=$attempt frames=$mediaFrames")
+            sent
+        }
+    )
     private val navigation = AaNavigation()
     private val music = AaMusic()
     private val mic = AaMicrophone { }
@@ -332,7 +341,10 @@ class AaSession(
             AaProtocol.CHANNEL_CLOSE_NOTIFICATION -> {
                 openChannels -= channel
                 projectionLog("RX CHANNEL_CLOSE ${AaProtocol.channelName(channel)}")
-                if (channel == AaProtocol.CH_VIDEO && _phase.value == Phase.STREAMING) stopVideo()
+                if (channel == AaProtocol.CH_VIDEO) {
+                    videoRecovery.reset("channel_closed")
+                    if (_phase.value == Phase.STREAMING) stopVideo()
+                }
                 if (audioSessions.containsKey(channel)) stopAudioSink(channel)
                 if (channel == AaProtocol.CH_SENSOR) stopSensors()
                 if (channel == AaProtocol.CH_NAVIGATION) synchronized(navigation) {
@@ -350,9 +362,6 @@ class AaSession(
 
     companion object {
         private val nextDiagnosticId = AtomicLong()
-        private const val VIDEO_STALL_CHECK_MS = 2_000L
-        private const val VIDEO_FOCUS_BOUNCE_MS = 400L
-        private const val MAX_VIDEO_STALL_RECOVERIES = 2
 
         /**
          * Validates that [message] is permitted in [phase] and on [openChannels] (enforcing
@@ -389,7 +398,7 @@ class AaSession(
     /** Asks Android Auto for an unrequested video-focus refresh (keyframe) after surface recovery. */
     fun askForAFreshPicture() {
         lifecycle.dispatch {
-            projectionLog("fresh picture accepted=${focusControl.freshPicture()}")
+            if (!videoRecovery.temporaryNative) projectionLog("fresh picture accepted=${focusControl.freshPicture()}")
         }
     }
 
@@ -398,9 +407,9 @@ class AaSession(
         if (!lifecycle.running || _phase.value < Phase.DISCOVERED || AaProtocol.CH_VIDEO !in openChannels) return false
         scope.launch(Dispatchers.IO) {
             lifecycle.dispatch {
-                userRequestedNative = !projected
                 val focus = if (projected) AaVideoFocus.PROJECTED else AaVideoFocus.NATIVE
                 val accepted = focusControl.request(focus, true)
+                if (accepted) videoRecovery.reset("local_focus_$focus")
                 observeProjection("local source=$source target=$focus accepted=$accepted")
             }
         }
@@ -459,23 +468,19 @@ class AaSession(
             AaProtocol.AV_SETUP_REQUEST -> {
                 DiagLog.i(tag, "Configured Android Auto video channel; awaiting stream start | codecConfigIndex=${AaMessages.setupConfigIndex(body)}")
                 sendEnc(AaProtocol.CH_VIDEO, AaProtocol.AV_SETUP_RESPONSE, AaMessages.avSetupResponse())
-                focusControl.acknowledge()
+                acknowledgeVideoFocus()
             }
             AaProtocol.AV_START_INDICATION -> {
                 hasStreamed = true
                 videoSession = AaMessages.startSession(body)
                 mediaFrames = 0
-                videoStallWatch?.cancel()
-                videoStallWatch = null
-                videoStallRecoveries = 0
-                videoStallResumeFrom = -1L
-                userRequestedNative = false
+                val generation = ++videoStreamGeneration
                 decoder.askForAFreshPicture = { scope.launch { askForAFreshPicture() } }
-                decoder.onCodecError = { onDecoderCodecError() }
+                decoder.onCodecError = { onDecoderCodecError(generation) }
                 _phase.value = Phase.STREAMING
                 DiagLog.i(tag, "Android Auto video stream started | videoSession=$videoSession")
                 projectionLog("RX video AV_START session=$videoSession")
-                focusControl.acknowledge()
+                acknowledgeVideoFocus()
             }
             AaProtocol.AV_STOP_INDICATION -> {
                 DiagLog.i(tag, "Android Auto video stream stopped; returning to discovered state")
@@ -493,12 +498,7 @@ class AaSession(
                     // First 8 bytes carry the presentation timestamp (microseconds) before the H.264 NAL payload.
                     val ts = Bytes.u64(body, 0)
                     mediaFrames++
-                    if (videoStallResumeFrom >= 0L && mediaFrames > videoStallResumeFrom) {
-                        videoStallResumeFrom = -1L
-                        videoStallRecoveries = 0
-                        videoStallWatch?.cancel()
-                        videoStallWatch = null
-                    }
+                    videoRecovery.frameReceived()
                     if (mediaFrames <= 3 || mediaFrames % 300 == 0L) DiagLog.d(tag, "Received H.264 video frame from phone | frame=$mediaFrames bytes=${body.size - 8} drawn=${decoder.frames.value}")
                     decoder.onFrame(body, ts, offset = 8)
                 }
@@ -510,54 +510,30 @@ class AaSession(
                 val request = ProtoReader(body)
                 projectionLog("RX VIDEO_FOCUS_REQUEST mode=$mode($modeName) display=${request.int(1, -1)} reason=${request.int(3, -1)}")
                 val accepted = focusControl.phoneRequest(mode)
-                if (accepted) {
-                    if (mode == AaProtocol.VIDEO_FOCUS_NATIVE) userRequestedNative = true
-                    else if (mode == AaProtocol.VIDEO_FOCUS_PROJECTED) userRequestedNative = false
-                }
+                if (accepted) videoRecovery.reset("phone_focus_${AaVideoFocus.fromMode(mode)}")
                 observeProjection("phone focus mode=$mode($modeName) accepted=$accepted")
             }
             else -> DiagLog.w(tag, "Received unhandled Android Auto video message | msg=${AaProtocol.avName(id)} msgId=0x${Integer.toHexString(id)}")
         }
     }
 
-    private fun onDecoderCodecError() {
+    private fun acknowledgeVideoFocus() {
+        focusControl.acknowledge(if (videoRecovery.temporaryNative) AaVideoFocus.NATIVE else videoFocus.value)
+    }
+
+    private fun onDecoderCodecError(generation: Long) {
         scope.launch(Dispatchers.IO) {
             lifecycle.dispatch {
-                if (!lifecycle.running || _phase.value != Phase.STREAMING || AaProtocol.CH_VIDEO !in openChannels) return@dispatch
-                if (videoFocus.value != AaVideoFocus.PROJECTED) return@dispatch
+                if (videoStreamGeneration != generation || _phase.value != Phase.STREAMING || AaProtocol.CH_VIDEO !in openChannels) return@dispatch
+                if (videoRecovery.temporaryNative || videoFocus.value != AaVideoFocus.PROJECTED) return@dispatch
                 projectionLog("codec error fresh picture accepted=${focusControl.freshPicture()}")
-                if (videoStallRecoveries >= MAX_VIDEO_STALL_RECOVERIES) return@dispatch
-                val baseline = mediaFrames
-                videoStallWatch?.cancel()
-                videoStallWatch = scope.launch(Dispatchers.IO) {
-                    delay(VIDEO_STALL_CHECK_MS)
-                    var bounced = false
-                    lifecycle.dispatch {
-                        if (!lifecycle.running || _phase.value != Phase.STREAMING || AaProtocol.CH_VIDEO !in openChannels) return@dispatch
-                        if (mediaFrames != baseline || userRequestedNative || videoFocus.value != AaVideoFocus.PROJECTED) return@dispatch
-                        if (videoStallRecoveries >= MAX_VIDEO_STALL_RECOVERIES) return@dispatch
-                        videoStallRecoveries++
-                        videoStallResumeFrom = baseline
-                        DiagLog.w(tag, "Android Auto video stalled after decoder error; toggling video focus to wake phone encoder | attempt=$videoStallRecoveries frames=$mediaFrames")
-                        bounced = focusControl.request(AaVideoFocus.NATIVE, unrequested = true)
-                        if (bounced) observeProjection("codec-stall focus=NATIVE attempt=$videoStallRecoveries")
-                    }
-                    if (!bounced) return@launch
-                    delay(VIDEO_FOCUS_BOUNCE_MS)
-                    lifecycle.dispatch {
-                        if (!lifecycle.running || AaProtocol.CH_VIDEO !in openChannels) return@dispatch
-                        if (userRequestedNative || videoFocus.value != AaVideoFocus.NATIVE) return@dispatch
-                        val restored = focusControl.request(AaVideoFocus.PROJECTED, unrequested = true)
-                        if (restored) observeProjection("codec-stall focus=PROJECTED attempt=$videoStallRecoveries")
-                    }
-                }
+                videoRecovery.decoderFailed()
             }
         }
     }
 
     private fun stopVideo() {
-        videoStallWatch?.cancel()
-        videoStallWatch = null
+        videoRecovery.streamStopped()
         decoder.onCodecError = null
         decoder.stop()
         _phase.value = Phase.DISCOVERED

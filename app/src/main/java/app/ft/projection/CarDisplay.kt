@@ -25,7 +25,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
     private val main = Handler(Looper.getMainLooper())
     private var encoder: SurfaceEncoder? = null
     private var sessionEpoch = 0L
-    private var retriedSameCandidate = false
+    private var retriedCandidateIndex: Int? = null
     private var codecRecovering = false
     private var gate: FrameGate? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -90,12 +90,12 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
                     val currentIndex = failed?.selectedCandidateIndex ?: -1
                     val retrySameCandidate = error is MediaCodec.CodecException && failed != null &&
                         currentIndex in 0 until failed.candidateCount &&
-                        failed.hasProducedOutput && !retriedSameCandidate
+                        failed.hasProducedOutput && retriedCandidateIndex != currentIndex
                     val next = if (retrySameCandidate) currentIndex else currentIndex + 1
                     val canRetry = error is MediaCodec.CodecException && failed != null &&
                         (retrySameCandidate || next in 1 until failed.candidateCount)
                     if (canRetry && failed != null) {
-                        retriedSameCandidate = retrySameCandidate
+                        if (retrySameCandidate) retriedCandidateIndex = currentIndex
                         val retryPlan = video ?: plan
                         val action = if (retrySameCandidate) "same codec candidate after output flowed" else "next codec candidate"
                         DiagLog.w(tag, "H.264 encoder failed asynchronously, retrying $action | candidate=${next + 1}/${failed.candidateCount} format=${retryPlan.streamWidth}x${retryPlan.streamHeight}@${retryPlan.fps}")
@@ -108,7 +108,6 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
                                 codecRecovering = false
                             }
                         }.onFailure { retryError ->
-                            retriedSameCandidate = false
                             stop()
                             DiagLog.e(tag, "Failed to rebind virtual display on H.264 codec retry", retryError)
                             onFailure?.invoke(retryError)
@@ -372,7 +371,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
     @Synchronized
     fun stop() {
         sessionEpoch++
-        if (!codecRecovering) retriedSameCandidate = false
+        if (!codecRecovering) retriedCandidateIndex = null
         video = null
         onVideoChanged?.invoke(null)
         watch.stop()

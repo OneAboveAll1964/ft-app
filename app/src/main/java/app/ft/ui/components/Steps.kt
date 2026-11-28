@@ -50,38 +50,39 @@ import app.ft.R
  * @property hint Optional helper text displayed only while this step is active ([StepState.NOW]).
  * @property action Optional button label displayed while this step is active.
  * @property onAction Callback invoked when the optional [action] button is tapped.
+ * @property confirmsEarlierSteps Whether reaching this milestone implies the preceding steps succeeded.
  */
 data class StepItem(
     val title: String,
     val done: Boolean,
     val hint: String? = null,
     val action: String? = null,
-    val onAction: (() -> Unit)? = null
+    val onAction: (() -> Unit)? = null,
+    val confirmsEarlierSteps: Boolean = false
 )
 
 /** Visual progression state for a [StepItem]. */
 enum class StepState { DONE, NOW, LATER }
 
-/**
- * Vertical progress stepper rendering [steps] in order.
- *
- * All steps up to the furthest completed step are treated as [StepState.DONE] so transient
- * state changes in earlier checks do not visually regress the active step, and the first
- * remaining incomplete step is highlighted as [StepState.NOW].
- */
+internal fun stepStates(steps: List<StepItem>): List<StepState> {
+    val reached = steps.indexOfLast { it.done && it.confirmsEarlierSteps }
+    val now = (reached + 1 until steps.size).firstOrNull { !steps[it].done }
+    return steps.mapIndexed { i, step ->
+        when {
+            i <= reached || step.done -> StepState.DONE
+            i == now -> StepState.NOW
+            else -> StepState.LATER
+        }
+    }
+}
+
+/** Vertical checklist highlighting the first remaining step and its action. */
 @Composable
 fun Stepper(steps: List<StepItem>, running: Boolean) {
-    // Infer earlier steps as done once a later milestone has been reached.
-    val reached = steps.indexOfLast { it.done }
-    val done = steps.mapIndexed { i, s -> s.done || i < reached }
-    val now = done.indexOfFirst { !it }
+    val states = stepStates(steps)
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         steps.forEachIndexed { i, step ->
-            val state = when {
-                done[i] -> StepState.DONE
-                i == now -> StepState.NOW
-                else -> StepState.LATER
-            }
+            val state = states[i]
             // Only show a spinner when the active step is waiting automatically (no manual action CTA).
             StepRow(i + 1, step, state, last = i == steps.lastIndex, working = running && state == StepState.NOW && step.action == null)
         }
