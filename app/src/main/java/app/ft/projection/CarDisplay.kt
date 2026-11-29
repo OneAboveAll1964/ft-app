@@ -20,7 +20,11 @@ import kotlinx.coroutines.flow.StateFlow
  * Owns the virtual display, Compose [CarPresentation], [FrameGate] rate limiter, and [SurfaceEncoder]
  * pipeline for projecting FT's UI onto the car head unit, and injects incoming [CarTouch] events.
  */
-class CarDisplay(private val context: Context, private val allowFormatCapabilityProbe: Boolean = false) {
+class CarDisplay(
+    private val context: Context,
+    private val allowFormatCapabilityProbe: Boolean = false,
+    private val framePrefixBytes: Int = 0
+) {
     private val tag = "Display"
     private val main = Handler(Looper.getMainLooper())
     private var encoder: SurfaceEncoder? = null
@@ -132,7 +136,7 @@ class CarDisplay(private val context: Context, private val allowFormatCapability
             gated = gated, onTimedFrame = onTimedFrame, savePower = savePower,
             constantBitrate = plan.constantBitrate, onFailure = codecFailure,
             startCandidateIndex = codecAttempt, allowFormatCapabilityProbe = allowFormatCapabilityProbe,
-            allowVbrFallback = plan.allowVbrFallback, alignedStreamLimit = sizeLimit
+            allowVbrFallback = plan.allowVbrFallback, alignedStreamLimit = sizeLimit, framePrefixBytes = framePrefixBytes
         ).also {
             encoder = it
             it.start()

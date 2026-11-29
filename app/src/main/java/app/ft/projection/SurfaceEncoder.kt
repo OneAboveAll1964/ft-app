@@ -40,7 +40,8 @@ class SurfaceEncoder(
     private val startCandidateIndex: Int = 0,
     private val allowFormatCapabilityProbe: Boolean = false,
     private val allowVbrFallback: Boolean = false,
-    private val alignedStreamLimit: Pair<Int, Int>? = null
+    private val alignedStreamLimit: Pair<Int, Int>? = null,
+    private val framePrefixBytes: Int = 0
 ) {
     private val tag = "Encoder"
     private val requestedSize = width to height
@@ -295,18 +296,20 @@ class SurfaceEncoder(
                     if (info.size <= 0) return
                     buf.position(info.offset)
                     buf.limit(info.offset + info.size)
-                    val frame = ByteArray(info.size)
-                    buf.get(frame)
-                    recordNals(frame)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                    val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                    val offset = if (config) 0 else framePrefixBytes
+                    val frame = ByteArray(offset + info.size)
+                    buf.get(frame, offset, info.size)
+                    recordNals(frame, offset)
+                    if (config) {
                         DiagLog.i(tag, "Encoder emitted codec config buffer | bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
                         if (running.get() && !asyncFailed.get()) onConfig(frame)
                         return
                     }
                     if (firstOutputLogged.compareAndSet(false, true))
-                        DiagLog.i(tag, "Encoder produced first output frame | bytes=${frame.size} sps=${sawSps.get()} pps=${sawPps.get()}")
+                        DiagLog.i(tag, "Encoder produced first output frame | bytes=${info.size} sps=${sawSps.get()} pps=${sawPps.get()}")
                     val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    if (key && frame.size >= BIG_FRAME) DiagLog.w(tag, "Encoder emitted unusually large keyframe | sizeKb=${frame.size / 1024} bytes=${frame.size}")
+                    if (key && info.size >= BIG_FRAME) DiagLog.w(tag, "Encoder emitted unusually large keyframe | sizeKb=${info.size / 1024} bytes=${info.size}")
                     val drawnUs = info.presentationTimeUs
                     val late = (System.nanoTime() / 1000 - drawnUs) / 1000
                     if (drawnUs > 0 && late > 500 && late <= 60_000 && SystemClock.elapsedRealtime() - lateNoted > 5000) {
@@ -317,8 +320,8 @@ class SurfaceEncoder(
                         onTimedFrame?.invoke(frame, key, info.presentationTimeUs) ?: onFrame(frame, key)
                         if (key && firstKeyFrameLogged.compareAndSet(false, true)) {
                             // NAL unit type 5 indicates an IDR slice.
-                            val actualIdr = 5 in AvcNalScan.types(frame)
-                            DiagLog.i(tag, "Encoder produced first keyframe and forwarded to transport | idr=$actualIdr sps=${sawSps.get()} pps=${sawPps.get()} bytes=${frame.size} ptsUs=${info.presentationTimeUs}")
+                            val actualIdr = 5 in AvcNalScan.types(frame, offset)
+                            DiagLog.i(tag, "Encoder produced first keyframe and forwarded to transport | idr=$actualIdr sps=${sawSps.get()} pps=${sawPps.get()} bytes=${info.size} ptsUs=${info.presentationTimeUs}")
                         }
                     }
                 } catch (t: Throwable) {
@@ -357,8 +360,8 @@ class SurfaceEncoder(
             }
         }
 
-    private fun recordNals(data: ByteArray) {
-        val kinds = AvcNalScan.types(data)
+    private fun recordNals(data: ByteArray, offset: Int = 0) {
+        val kinds = AvcNalScan.types(data, offset)
         // NAL type 7 = SPS, NAL type 8 = PPS.
         if (7 in kinds) sawSps.set(true)
         if (8 in kinds) sawPps.set(true)
@@ -424,9 +427,9 @@ class SurfaceEncoder(
 
 /** Small pure decoder for AVC NAL headers; does not copy or retain screen data. */
 internal object AvcNalScan {
-    fun types(data: ByteArray): Set<Int> {
+    fun types(data: ByteArray, offset: Int = 0): Set<Int> {
         val found = mutableSetOf<Int>()
-        var i = 0
+        var i = offset
         var annexB = false
         while (i + 3 < data.size) {
             val a = data[i].toInt() and 255
@@ -442,7 +445,7 @@ internal object AvcNalScan {
         }
         if (annexB) return found
         // Some AVC encoders return length-prefixed access units instead.
-        i = 0
+        i = offset
         while (i + 4 < data.size) {
             val size = ((data[i].toInt() and 255) shl 24) or
                 ((data[i + 1].toInt() and 255) shl 16) or
@@ -451,8 +454,8 @@ internal object AvcNalScan {
             found += data[i + 4].toInt() and 31
             i += 4 + size
         }
-        if (found.isEmpty() && data.isNotEmpty() && (data[0].toInt() and 31) in 1..12)
-            found += data[0].toInt() and 31
+        if (found.isEmpty() && offset < data.size && (data[offset].toInt() and 31) in 1..12)
+            found += data[offset].toInt() and 31
         return found
     }
 }

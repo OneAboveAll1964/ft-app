@@ -122,7 +122,7 @@ class CarLifeSession(
     private var carSpeedPackets = 0L
     private var videoProfile: VideoProfile? = null
     private var videoProfileGeneration = 0
-    private val feed = VideoFeed(::videoPacket, ::videoEmpty)
+    private val feed = VideoFeed(::videoPacket, ::videoEmpty, framePrefixBytes = CarLifeProtocol.HEAD_STREAM)
     private val media = MediaStream(::mediaPacket, ::moduleUpdate)
     private var lastAaArt: ByteArray? = null
     private var lastAaCover: ByteArray? = null
@@ -219,7 +219,14 @@ class CarLifeSession(
     fun videoConfig(config: ByteArray) = feed.config(config)
 
     /** Feeds an encoded video access unit into the outbound video stream. */
-    fun videoFrame(frame: ByteArray, key: Boolean) = feed.frame(frame, key)
+    fun videoFrame(frame: ByteArray, key: Boolean) {
+        val packet = ByteArray(CarLifeProtocol.HEAD_STREAM + frame.size)
+        frame.copyInto(packet, CarLifeProtocol.HEAD_STREAM)
+        videoFrameWithHeaderSpace(packet, key)
+    }
+
+    /** Takes ownership of an encoded frame with HEAD_STREAM bytes reserved before its payload. */
+    internal fun videoFrameWithHeaderSpace(packet: ByteArray, key: Boolean) = feed.frame(packet, key)
 
     /** Current state of the outbound video feed (off, starting, running, paused, resuming). */
     val videoMode: VideoFeed.Mode get() = feed.mode
@@ -228,8 +235,10 @@ class CarLifeSession(
 
     private fun videoPacket(frame: ByteArray) {
         frames++
-        if (frames <= 3 || frames % 300 == 0L) DiagLog.d(tag, "Sent video frame to head unit | frame=$frames bytes=${frame.size} encrypted=${crypto.active}")
-        link.send(CarLifeProtocol.CH_VIDEO, CarLifeFraming.stream(CarLifeProtocol.VIDEO_DATA, crypto.encryptOut(frame), videoClock()))
+        if (frames <= 3 || frames % 300 == 0L) DiagLog.d(tag, "Sent video frame to head unit | frame=$frames bytes=${frame.size - CarLifeProtocol.HEAD_STREAM} encrypted=${crypto.active}")
+        val packet = crypto.encryptOut(frame, CarLifeProtocol.HEAD_STREAM)
+        CarLifeFraming.putStreamHeader(packet, CarLifeProtocol.VIDEO_DATA, videoClock())
+        link.send(CarLifeProtocol.CH_VIDEO, packet)
     }
 
     private fun videoEmpty(heartbeat: Boolean) {

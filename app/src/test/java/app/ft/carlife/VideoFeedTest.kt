@@ -18,6 +18,19 @@ class VideoFeedTest {
 
     private fun f(s: String) = s.toByteArray(Charsets.US_ASCII)
 
+    @Test fun cachedKeyframeGetsConfigAfterTheReservedHeaderAndLiveFramesKeepTheirBuffer() {
+        val prefix = CarLifeProtocol.HEAD_STREAM
+        val feed = VideoFeed(frames::add, {}, framePrefixBytes = prefix)
+        feed.open()
+        feed.config(f("cfg"))
+        feed.frame(ByteArray(prefix) + f("key"), true)
+        feed.start()
+        val next = ByteArray(prefix) + f("next")
+        feed.frame(next, false)
+        assertArrayEquals(ByteArray(prefix) + f("cfgkey"), frames.first())
+        org.junit.Assert.assertSame(next, frames.last())
+    }
+
     @Test
     fun nothingGoesOutBeforeTheCarStarts() {
         feed.open()

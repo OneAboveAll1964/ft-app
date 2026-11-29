@@ -22,6 +22,39 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WifiChannelLinkTest {
+    @Test fun videoSocketWritesInPlaceFramedVideoAndHeartbeatInWireOrder() {
+        val video = CarLifeProtocol.CH_VIDEO
+        val port = ServerSocket(0).use { it.localPort }
+        val bound = CountDownLatch(1)
+        val accepted = CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val link = WifiChannelLink(mapOf(video to port), onBound = { bound.countDown() })
+        try {
+            link.start(scope, { _, _, _ -> }, {
+                if (it.contains("${CarLifeProtocol.channelName(video)} connected from")) accepted.countDown()
+            }, {}, {})
+            assertTrue(bound.await(5, TimeUnit.SECONDS))
+            Socket("127.0.0.1", port).use { car ->
+                car.soTimeout = 5000
+                assertTrue(accepted.await(5, TimeUnit.SECONDS))
+                val payload = ByteArray(40_000) { it.toByte() }
+                val packet = ByteArray(CarLifeProtocol.HEAD_STREAM + payload.size)
+                payload.copyInto(packet, CarLifeProtocol.HEAD_STREAM)
+                CarLifeFraming.putStreamHeader(packet, CarLifeProtocol.VIDEO_DATA, 7)
+                val heartbeat = CarLifeFraming.stream(CarLifeProtocol.VIDEO_HEARTBEAT, byteArrayOf(), 8)
+                assertTrue(link.send(video, packet))
+                assertTrue(link.send(video, heartbeat))
+                val expected = CarLifeFraming.stream(CarLifeProtocol.VIDEO_DATA, payload, 7) + heartbeat
+                val received = ByteArray(expected.size)
+                java.io.DataInputStream(car.getInputStream()).readFully(received)
+                assertArrayEquals(expected, received)
+            }
+        } finally {
+            link.stop()
+            scope.cancel()
+        }
+    }
+
     @Test fun aTimeoutDoesNotInterruptACommandBeingProcessedOrRetireItsCompletedSession() = runBlocking {
         val port = ServerSocket(0).use { it.localPort }
         val bound = LinkedBlockingQueue<Int>()

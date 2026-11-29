@@ -10,7 +10,8 @@ package app.ft.carlife
 class VideoFeed(
     private val sendFrame: (ByteArray) -> Unit,
     private val sendEmpty: (heartbeat: Boolean) -> Unit,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val framePrefixBytes: Int = 0
 ) {
     /** Lifecycle states for the CarLife video stream. */
     enum class Mode { OFF, HELD, STARTING, LIVE, PAUSED, RESUMING }
@@ -152,7 +153,10 @@ class VideoFeed(
     private fun payload(frame: ByteArray, key: Boolean): ByteArray {
         if (!key || configSent || config.isEmpty()) return frame
         configSent = true
-        return config + frame
+        val combined = ByteArray(frame.size + config.size)
+        config.copyInto(combined, framePrefixBytes)
+        frame.copyInto(combined, framePrefixBytes + config.size, startIndex = framePrefixBytes)
+        return combined
     }
 
     /** Buffers the current GOP starting at the latest keyframe, dropping if memory bounds are exceeded. */
@@ -160,7 +164,7 @@ class VideoFeed(
         if (key) clearHeld()
         if (held.isEmpty() && !key) return
         held += frame
-        heldBytes += frame.size
+        heldBytes += frame.size - framePrefixBytes
         if (held.size > MAX_HELD || heldBytes > MAX_HELD_BYTES) clearHeld()
     }
 

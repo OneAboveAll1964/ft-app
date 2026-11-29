@@ -77,13 +77,17 @@ class CarLifeCrypto {
         return true
     }
 
-    /** Encrypts [payload] with AES/ECB/PKCS5Padding when outgoing encryption is active; otherwise returns it unchanged. */
-    fun encryptOut(payload: ByteArray): ByteArray {
-        if (payload.isEmpty()) return payload
+    /** Encrypts the body after [prefixBytes], leaving room for the caller to fill the cleartext header. */
+    fun encryptOut(payload: ByteArray, prefixBytes: Int = 0): ByteArray {
+        val length = payload.size - prefixBytes
+        if (length == 0) return payload
         val k = synchronized(this) { if (outgoing) key else null } ?: return payload
         val c = Cipher.getInstance("AES/ECB/PKCS5Padding")
         c.init(Cipher.ENCRYPT_MODE, k)
-        return c.doFinal(payload)
+        if (prefixBytes == 0) return c.doFinal(payload)
+        return ByteArray(prefixBytes + c.getOutputSize(length)).also {
+            c.doFinal(payload, prefixBytes, length, it, prefixBytes)
+        }
     }
 
     /**

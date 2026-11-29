@@ -694,7 +694,7 @@ class CarLifeService : Service() {
         progressJob = scope.launch {
             CarPlayer.state.collect { st -> songPosition(st) }
         }
-        carDisplay = CarDisplay(this)
+        carDisplay = CarDisplay(this, framePrefixBytes = CarLifeProtocol.HEAD_STREAM)
         carDisplay.onVideoChanged = { plan -> _state.update { it.copy(video = plan) } }
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, Lang.str(R.string.channel_projection), NotificationManager.IMPORTANCE_LOW))
@@ -1808,7 +1808,7 @@ class CarLifeService : Service() {
         carDisplay.start(
             plan,
             onConfig = { cfg -> s.videoConfig(cfg) },
-            onFrame = { frame, key -> s.videoFrame(frame, key) }
+            onFrame = s::videoFrameWithHeaderSpace
         ) {
             CarTheme { CarScreen() }
         }

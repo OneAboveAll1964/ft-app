@@ -42,11 +42,15 @@ object CarLifeFraming {
     /** Encodes a stream frame with a 12-byte header carrying [timestamp] and [serviceId]. */
     fun stream(serviceId: Int, payload: ByteArray, timestamp: Int = System.currentTimeMillis().toInt()): ByteArray {
         val out = ByteArray(CarLifeProtocol.HEAD_STREAM + payload.size)
-        Bytes.putU32(payload.size, out, 0)
-        Bytes.putU32(timestamp, out, 4)
-        Bytes.putU32(serviceId, out, 8)
+        putStreamHeader(out, serviceId, timestamp)
         System.arraycopy(payload, 0, out, CarLifeProtocol.HEAD_STREAM, payload.size)
         return out
+    }
+
+    internal fun putStreamHeader(out: ByteArray, serviceId: Int, timestamp: Int) {
+        Bytes.putU32(out.size - CarLifeProtocol.HEAD_STREAM, out, 0)
+        Bytes.putU32(timestamp, out, 4)
+        Bytes.putU32(serviceId, out, 8)
     }
 
     /** Parses an 8-byte command/control [head] and [body] into a [Cmd]. */
