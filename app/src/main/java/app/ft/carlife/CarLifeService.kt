@@ -23,6 +23,8 @@ import android.os.PowerManager
 import android.view.WindowManager
 import app.ft.R
 import app.ft.FTApp
+import app.ft.core.MusicBufferHistory
+import app.ft.core.MusicBufferPeak
 import app.ft.core.Prefs
 import app.ft.core.CarConnection
 import app.ft.core.ServiceLaunches
@@ -381,6 +383,7 @@ class CarLifeService : Service() {
     private val launchTicket = java.util.concurrent.atomic.AtomicInteger(0)
     private val outbound = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
     @Volatile private var maxQueuedSound = SOUND_BYTES_PER_SECOND * Prefs.DEFAULT_AUDIO_BUFFER_SECONDS
+    private val musicBufferPeak = MusicBufferPeak()
     private val queuedBytes = java.util.concurrent.atomic.AtomicInteger(0)
     private val skippedBytes = java.util.concurrent.atomic.AtomicLong(0)
     private val caughtUpBytes = java.util.concurrent.atomic.AtomicLong(0)
@@ -392,10 +395,16 @@ class CarLifeService : Service() {
         } else {
             outbound.offer(pcm)
             var queued = queuedBytes.addAndGet(pcm.size)
+            val beforeTrim = queued
+            var dropped = 0
             while (queued > maxQueuedSound) {
                 val old = outbound.poll() ?: break
                 queued = queuedBytes.addAndGet(-old.size)
                 skippedBytes.addAndGet(old.size.toLong())
+                dropped += old.size
+            }
+            if (session?.musicOpen == true || session?.projecting == true) {
+                musicBufferPeak.observe(beforeTrim, dropped, pcm.size)
             }
         }
     }
@@ -442,7 +451,17 @@ class CarLifeService : Service() {
         else -> "unknown"
     }
 
+    @Synchronized
+    private fun finishMusicBufferHistory() {
+        val peak = musicBufferPeak.finish()
+        if (peak > 0) {
+            val peakMs = peak * 1000 / SOUND_BYTES_PER_SECOND
+            prefs.musicBufferHistory = MusicBufferHistory.record(prefs.musicBufferHistory, peakMs, System.currentTimeMillis())
+        }
+    }
+
     private fun catchUp(reason: String) {
+        musicBufferPeak.discontinuity()
         var dropped = 0L
         while (true) {
             val old = outbound.poll() ?: break
@@ -1381,6 +1400,7 @@ class CarLifeService : Service() {
         p2pIface = null
         carP2pIp = null
         session?.stop()
+        finishMusicBufferHistory()
         session = null
         sessionLink = null
         wifiCommandGroup = null
@@ -1617,6 +1637,7 @@ class CarLifeService : Service() {
     /** Binds a [CarLifeSession] to the given transport [l] and wires video, audio, touch, gear, and AA callbacks. */
     private fun attachSession(l: CarLifeLink) {
         session?.stop()
+        finishMusicBufferHistory()
         val s = CarLifeSession(this, l, prefs, scope)
         s.fullRateStart = mode != 1
         synchronized(gearSound) {
@@ -1647,6 +1668,7 @@ class CarLifeService : Service() {
         s.onMusicControl = { play -> carMusic(play) }
         s.onSongInfo = { songInfoAt = android.os.SystemClock.elapsedRealtime() }
         s.onClosed = { reason ->
+            if (session === s) finishMusicBufferHistory()
             if (l === wifiLink) {
                 wifiCommandGroup = null
                 if (mode == 1) _state.update { it.withWirelessAttemptEnded() }

@@ -497,6 +497,9 @@
     <string name="car_join_timeout">کاتی چاوەڕوانی پەیوەندی WiFi Direct</string>
     <string name="car_join_timeout_about">ماوەی چاوەڕوانی پێش ئەوەی FT دووبارە هەوڵی پەیوەندییەک بداتەوە کە وەڵامی نەدراوەتەوە. ئەگەر ئۆتۆمبێلەکە درەنگتر پەیوەست دەبێت، زیادی بکە. لە هەوڵی داهاتووەوە کار دەکات.</string>
     <string name="car_audio_buffer">بەفەری میوزیکی CarLife</string>
+    <string name="car_audio_buffer_no_history">لە گەشتێکدا میوزیک لێ بدە بۆ وەرگرتنی پێشنیار.</string>
+    <string name="car_audio_buffer_advice">بەپێی گەشتەکانی ٧ ڕۆژی ڕابردوو، %1$d چرکە پێشنیار دەکرێت.</string>
+    <string name="car_audio_buffer_max">بەپێی ٧ ڕۆژی ڕابردوو %1$d چرکە هەڵبژێرە. لە کاتی دواکەوتنی درێژدا ئەمەش ڕەنگە بەس نەبێت.</string>
     <string name="car_audio_buffer_about">زۆرترین ماوەی میوزیک کە مۆبایل هەڵیدەگرێت کاتێک ئۆتۆمبێل دەنگ بە هێواشی وەردەگرێت. هەر کات پەیوەندی ڕێگە بدات دەنگ دەنێردرێت.</string>
     <string name="car_join_timeout_seconds">%1$d چرکە</string>
     <string name="car_join_timeout_custom">بەهای تایبەت…</string>

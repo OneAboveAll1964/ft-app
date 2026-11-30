@@ -103,6 +103,9 @@
     <string name="car_join_timeout">WiFi Direct connection timeout</string>
     <string name="car_join_timeout_about">How long to wait before retrying an unanswered connection attempt. Increase this if the car takes longer to connect. Applies to the next attempt.</string>
     <string name="car_audio_buffer">CarLife music buffer</string>
+    <string name="car_audio_buffer_no_history">Play music during a trip to get a recommendation.</string>
+    <string name="car_audio_buffer_advice">Recommended for this car based on the last 7 days: %1$d s.</string>
+    <string name="car_audio_buffer_max">Based on the last 7 days, choose %1$d s. Longer interruptions may still exceed this buffer.</string>
     <string name="car_audio_buffer_about">Maximum music the phone can keep while the car is slow to receive it. Audio is sent as soon as the connection allows.</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Custom value…</string>

@@ -85,6 +85,7 @@ import app.ft.aa.AaSwitch
 import app.ft.aa.AaStarterAccessibilityService
 import app.ft.core.CarAudioBus
 import app.ft.core.CarVoiceAssistant
+import app.ft.core.MusicBufferHistory
 import app.ft.core.Prefs
 import app.ft.core.VoiceAssistant
 import app.ft.core.CarProtocol
@@ -275,12 +276,26 @@ private fun PageContent(page: SettingsPage) {
             BoolSetting(stringResource(R.string.sound_silence_phone), p.muteWhileProjecting) { p.muteWhileProjecting = it }
             Text(stringResource(R.string.sound_music_section), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
             if (rememberCarProtocol() == CarProtocol.CARLIFE) {
+                var history by remember(p) { mutableStateOf(p.musicBufferHistory) }
+                DisposableEffect(p) {
+                    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                        if (key == "musicBufferHistory" || key == null) history = p.musicBufferHistory
+                    }
+                    p.registerListener(listener)
+                    onDispose { p.unregisterListener(listener) }
+                }
+                val recommended = MusicBufferHistory.recommendation(history, System.currentTimeMillis())
+                val advice = when (recommended) {
+                    null -> stringResource(R.string.car_audio_buffer_no_history)
+                    MusicBufferHistory.aboveMaximum -> stringResource(R.string.car_audio_buffer_max, Prefs.AUDIO_BUFFER_SECONDS.last())
+                    else -> stringResource(R.string.car_audio_buffer_advice, recommended)
+                }
                 var seconds by remember(p) { mutableIntStateOf(p.carAudioBufferSeconds) }
                 PickSetting(
                     stringResource(R.string.car_audio_buffer),
                     Prefs.AUDIO_BUFFER_SECONDS.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) },
                     Prefs.AUDIO_BUFFER_SECONDS.indexOf(seconds),
-                    about = stringResource(R.string.car_audio_buffer_about)
+                    about = stringResource(R.string.car_audio_buffer_about) + "\n" + advice
                 ) { index ->
                     seconds = Prefs.AUDIO_BUFFER_SECONDS[index]
                     p.carAudioBufferSeconds = seconds

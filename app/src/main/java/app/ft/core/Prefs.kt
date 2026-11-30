@@ -184,6 +184,10 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var carTiles: String get() = str("carTiles", "music,videos,youtube,maps,browser,apps"); set(v) = set("carTiles", v)
     var carClock24: Boolean get() = bool("carClock24", true); set(v) = set("carClock24", v)
     var carShowLink: Boolean get() = bool("carShowLink", false); set(v) = set("carShowLink", v)
+    internal var musicBufferHistory: String
+        get() = str("musicBufferHistory", "")
+        set(value) = set("musicBufferHistory", value)
+
     var carAudioBufferSeconds: Int
         get() = int("carAudioBufferSeconds", DEFAULT_AUDIO_BUFFER_SECONDS).takeIf { it in AUDIO_BUFFER_SECONDS } ?: DEFAULT_AUDIO_BUFFER_SECONDS
         set(value) = set("carAudioBufferSeconds", value.takeIf { it in AUDIO_BUFFER_SECONDS } ?: DEFAULT_AUDIO_BUFFER_SECONDS)
@@ -323,7 +327,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
             "aaPhoneScreenOff", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "aaCorner",
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps", "pictureBitrate", "videoQpFloor",
             "carDensity", "encoderSavePower", "savedVideoProfile", "videoProfileGeneration", "carSizedApps",
-            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds",
+            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
             "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
             "carWpsPin", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",

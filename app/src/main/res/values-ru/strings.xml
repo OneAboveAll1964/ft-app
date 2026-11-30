@@ -499,6 +499,9 @@
     <string name="car_join_timeout">Время ожидания подключения Wi-Fi Direct</string>
     <string name="car_join_timeout_about">Сколько ждать ответа перед повторной попыткой подключения. Увеличьте время, если магнитола не успевает подключиться. Применяется со следующей попытки.</string>
     <string name="car_audio_buffer">Буфер музыки CarLife</string>
+    <string name="car_audio_buffer_no_history">После поездки с музыкой здесь появится рекомендация.</string>
+    <string name="car_audio_buffer_advice">По поездкам за последние 7 дней для этой машины рекомендуется %1$d с.</string>
+    <string name="car_audio_buffer_max">По поездкам за последние 7 дней стоит выбрать максимум — %1$d с. При долгих задержках даже этого запаса может не хватить.</string>
     <string name="car_audio_buffer_about">Сколько музыки телефон может сохранить, пока магнитола медленно принимает звук. При свободном канале звук отправляется сразу.</string>
     <string name="car_join_timeout_seconds">%1$d с</string>
     <string name="car_join_timeout_custom">Своё значение…</string>

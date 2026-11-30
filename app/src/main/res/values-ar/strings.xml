@@ -497,6 +497,9 @@
     <string name="car_join_timeout">مهلة الاتصال عبر WiFi Direct</string>
     <string name="car_join_timeout_about">المدة التي ينتظرها FT قبل إعادة محاولة اتصال لم يرد عليها. زدها إذا كانت السيارة تتأخر في الاتصال. تسري على المحاولة التالية.</string>
     <string name="car_audio_buffer">مخزن موسيقى CarLife المؤقت</string>
+    <string name="car_audio_buffer_no_history">شغّل الموسيقى أثناء رحلة للحصول على توصية.</string>
+    <string name="car_audio_buffer_advice">المدة الموصى بها لهذه السيارة بناءً على آخر 7 أيام هي %1$d ث.</string>
+    <string name="car_audio_buffer_max">اختر %1$d ث بناءً على آخر 7 أيام. قد تتجاوز فترات الانقطاع الطويلة هذه السعة.</string>
     <string name="car_audio_buffer_about">أقصى مدة للموسيقى التي يحتفظ بها الهاتف عندما تتباطأ السيارة في استقبال الصوت. يُرسل الصوت فور سماح الاتصال بذلك.</string>
     <string name="car_join_timeout_seconds">%1$d ث</string>
     <string name="car_join_timeout_custom">قيمة مخصصة…</string>
