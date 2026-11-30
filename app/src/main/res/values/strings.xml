@@ -15,7 +15,7 @@
     <string name="settings_sound_title">Sound</string>
     <string name="settings_sound_about">Directions over music, bluetooth sound and sharing the phone\'s sound</string>
     <string name="settings_car_title">Car and connection</string>
-    <string name="settings_car_about">Names, WiFi Direct, bluetooth and steering wheel keys</string>
+    <string name="settings_car_about">Names, Wi-Fi Direct and Bluetooth</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">How Android Auto is drawn on the car</string>
     <string name="settings_advanced_title">Advanced</string>
@@ -573,4 +573,11 @@
     <string name="backup_saf_folder_none">App storage only</string>
     <string name="backup_saf_folder_about">Backups will automatically sync to the chosen folder on Google Drive, cloud storage, or device.</string>
     <string name="backup_saf_folder_clear">Reset folder (save locally only)</string>
+    <string name="settings_controls">Vehicle controls</string>
+    <string name="controls_about">Steering wheel buttons, reverse and park actions</string>
+    <string name="connect_picker">What to open when the car connects</string>
+    <string name="picker_search">Search by name</string>
+    <string name="picker_no_matches">No matches</string>
+    <string name="log_clear_question">Clear the displayed log?</string>
+    <string name="log_latest">Go to latest</string>
 </resources>

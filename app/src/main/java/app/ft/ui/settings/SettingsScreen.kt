@@ -88,6 +88,7 @@ import app.ft.core.CarVoiceAssistant
 import app.ft.core.Prefs
 import app.ft.core.VoiceAssistant
 import app.ft.core.CarProtocol
+import app.ft.ui.components.rememberCarProtocol
 import app.ft.ui.components.CarProtocolSetting
 import app.ft.ui.components.BluetoothCallsSetting
 import app.ft.projection.VideoPlans
@@ -107,11 +108,15 @@ enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int) {
     PICTURE(R.string.settings_picture_title, R.string.settings_picture_about),
     SOUND(R.string.settings_sound_title, R.string.settings_sound_about),
     CAR(R.string.settings_car_title, R.string.settings_car_about),
+    CONTROLS(R.string.settings_controls, R.string.controls_about),
     ANDROID_AUTO(R.string.settings_aa_title, R.string.settings_aa_about),
     SUPERCAST(R.string.settings_supercast_title, R.string.settings_supercast_about),
     ADVANCED(R.string.settings_advanced_title, R.string.settings_advanced_about),
     BACKUP(R.string.settings_backup_title, R.string.settings_backup_about),
-    ABOUT(R.string.settings_about_title, R.string.settings_about_about)
+    ABOUT(R.string.settings_about_title, R.string.settings_about_about);
+
+    val showsProfile: Boolean
+        get() = this != LOOK && this != BACKUP && this != ABOUT
 }
 
 private fun SettingsPage.icon(): ImageVector = when (this) {
@@ -119,6 +124,7 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
     SettingsPage.CAR_SCREEN -> CarIcons.Apps
     SettingsPage.PICTURE -> CarIcons.Tune
     SettingsPage.SOUND -> CarIcons.Music
+    SettingsPage.CONTROLS -> CarIcons.Car
     SettingsPage.CAR -> Icons.Filled.Share
     SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
     SettingsPage.SUPERCAST -> CarIcons.Apps
@@ -135,6 +141,7 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
 fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPage) -> Unit) {
     val modern = LocalModernPhoneUi.current
     val root = rememberRootGranted()
+    val carLife = rememberCarProtocol() == CarProtocol.CARLIFE
     val carPage = page == SettingsPage.CAR_SCREEN
     val preview = rememberCarPreviewState()
     val list = remember(page) { LazyListState() }
@@ -155,7 +162,7 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
             page == null -> {
                 items(listOf(
                     listOf(SettingsPage.LOOK, SettingsPage.CAR_SCREEN, SettingsPage.PICTURE, SettingsPage.SOUND),
-                    listOf(SettingsPage.CAR, SettingsPage.ANDROID_AUTO, SettingsPage.SUPERCAST),
+                    listOfNotNull(SettingsPage.CAR, SettingsPage.CONTROLS.takeIf { carLife }, SettingsPage.ANDROID_AUTO, SettingsPage.SUPERCAST),
                     listOf(SettingsPage.ADVANCED, SettingsPage.BACKUP) + if (app.ft.BuildConfig.PLAY) listOf(SettingsPage.ABOUT) else emptyList()
                 )) { pages ->
                     Card(
@@ -292,26 +299,28 @@ private fun PageContent(page: SettingsPage) {
                     detail = stringResource(R.string.car_p2p_auto_role_about)) { p.carP2pAutoRole = it }
                 BoolSetting(stringResource(R.string.car_p2p_phone_group), p.carP2pPhoneGroup,
                     detail = stringResource(R.string.car_p2p_phone_group_about)) { p.carP2pPhoneGroup = it }
-                BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
-                Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                Text(
-                    stringResource(R.string.wheel_about),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                WheelSetting(stringResource(R.string.wheel_next_again), p.wheelLongNext) { p.wheelLongNext = it }
-                WheelSetting(stringResource(R.string.wheel_prev_again), p.wheelLongPrev) { p.wheelLongPrev = it }
-                Text(stringResource(R.string.gear_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                Text(
-                    stringResource(R.string.gear_about),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                GearSetting(stringResource(R.string.gear_reverse), p.gearReverse) { p.gearReverse = it }
-                GearSoundSetting(stringResource(R.string.gear_reverse_sound), p.gearReverseSound, p.gearReverseLevel, { p.gearReverseSound = it }) { p.gearReverseLevel = it }
-                GearSetting(stringResource(R.string.gear_park), p.gearPark) { p.gearPark = it }
-                GearSoundSetting(stringResource(R.string.gear_park_sound), p.gearParkSound, p.gearParkLevel, { p.gearParkSound = it }) { p.gearParkLevel = it }
             }
+        }
+        SettingsPage.CONTROLS -> {
+            BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
+            Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                stringResource(R.string.wheel_about),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            WheelSetting(stringResource(R.string.wheel_next_again), p.wheelLongNext) { p.wheelLongNext = it }
+            WheelSetting(stringResource(R.string.wheel_prev_again), p.wheelLongPrev) { p.wheelLongPrev = it }
+            Text(stringResource(R.string.gear_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                stringResource(R.string.gear_about),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            GearSetting(stringResource(R.string.gear_reverse), p.gearReverse) { p.gearReverse = it }
+            GearSoundSetting(stringResource(R.string.gear_reverse_sound), p.gearReverseSound, p.gearReverseLevel, { p.gearReverseSound = it }) { p.gearReverseLevel = it }
+            GearSetting(stringResource(R.string.gear_park), p.gearPark) { p.gearPark = it }
+            GearSoundSetting(stringResource(R.string.gear_park_sound), p.gearParkSound, p.gearParkLevel, { p.gearParkSound = it }) { p.gearParkLevel = it }
         }
         SettingsPage.ANDROID_AUTO -> {
             AaPhoneScreenSetting(p)

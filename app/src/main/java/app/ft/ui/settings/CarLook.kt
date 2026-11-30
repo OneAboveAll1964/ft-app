@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -432,18 +434,24 @@ fun CarCornerSettings(preview: CarPreviewState) {
 /** Picker for the tile or app to automatically open as soon as the car connects. */
 @Composable
 fun CarConnectSettings() {
+    Section(stringResource(R.string.connect_section))
+    OpenOnConnectSetting()
+}
+
+@Composable
+internal fun OpenOnConnectSetting() {
     val p = FTApp.instance.prefs
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     val chosen = remember(tick) { p.openOnConnect }
-    Section(stringResource(R.string.connect_section))
     OptionRow(
         stringResource(R.string.connect_open),
         chosen.ifEmpty { null }?.let { tileLabel(context, it) } ?: stringResource(R.string.connect_open_none)
     ) { picking = true }
     if (picking) {
         TilePicker(
+            pickerTitle = stringResource(R.string.connect_picker),
             current = chosen.ifEmpty { null },
             canRemove = chosen.isNotEmpty(),
             removeLabel = stringResource(R.string.connect_open_none),
@@ -586,19 +594,23 @@ private fun installedApps(): List<AppCatalog.App> {
 
 /** Bottom sheet listing built-in car tiles and installed apps for assigning or removing a launcher button. */
 @Composable
-private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Unit, removeLabel: String? = null, onPick: (String?) -> Unit) {
+private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Unit, removeLabel: String? = null, pickerTitle: String? = null, onPick: (String?) -> Unit) {
     val context = LocalContext.current
     val apps = installedApps()
-    val title = if (current == null) stringResource(R.string.look_add_button) else stringResource(R.string.look_change_button, tileLabel(context, current))
+    val title = pickerTitle ?: if (current == null) stringResource(R.string.look_add_button) else stringResource(R.string.look_change_button, tileLabel(context, current))
     val remove = removeLabel ?: stringResource(R.string.action_remove)
+    var query by rememberSaveable { mutableStateOf("") }
+    val tiles = CarStyle.BUILT_IN_TILES.filter { tileLabel(context, it).contains(query.trim(), ignoreCase = true) }
+    val matches = apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     ListSheet(
         title = title,
         onDismiss = onDismiss,
+        header = { PickerSearch(query) { query = it } },
         footer = if (canRemove) {
             { TextButton(onClick = { onPick(null); onDismiss() }) { Text(remove) } }
         } else null
     ) { close ->
-        items(CarStyle.BUILT_IN_TILES) { key ->
+        items(tiles) { key ->
             ListItem(
                 headlineContent = { Text(tileLabel(context, key)) },
                 leadingContent = { Icon(tileIcon(key), contentDescription = null) },
@@ -607,8 +619,9 @@ private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Un
                 modifier = Modifier.clickable { close { onPick(key) } }.padding(horizontal = 8.dp)
             )
         }
-        item { HorizontalDivider(Modifier.padding(vertical = 6.dp, horizontal = 24.dp)) }
-        items(apps, key = { it.pkg }) { a ->
+        if (tiles.isNotEmpty() && matches.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 6.dp, horizontal = 24.dp)) }
+        if (tiles.isEmpty() && matches.isEmpty() && query.isNotBlank()) item { EmptySearch() }
+        items(matches, key = { it.pkg }) { a ->
             AppRow(a, chosen = current == "app:${a.pkg}") { close { onPick("app:${a.pkg}") } }
         }
     }
@@ -617,9 +630,26 @@ private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Un
 @Composable
 private fun AppPicker(title: String, chosen: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val apps = installedApps()
-    ListSheet(title = title, onDismiss = onDismiss) { close ->
-        items(apps, key = { it.pkg }) { a -> AppRow(a, chosen = a.pkg == chosen) { close { onPick(a.pkg) } } }
+    var query by rememberSaveable { mutableStateOf("") }
+    val matches = apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
+    ListSheet(title = title, onDismiss = onDismiss, header = { PickerSearch(query) { query = it } }) { close ->
+        if (matches.isEmpty() && query.isNotBlank()) item { EmptySearch() }
+        items(matches, key = { it.pkg }) { a -> AppRow(a, chosen = a.pkg == chosen) { close { onPick(a.pkg) } } }
     }
+}
+
+@Composable
+private fun PickerSearch(query: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query, onValueChange = onChange, singleLine = true,
+        label = { Text(stringResource(R.string.picker_search)) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun EmptySearch() {
+    Text(stringResource(R.string.picker_no_matches), modifier = Modifier.padding(24.dp))
 }
 
 @Composable

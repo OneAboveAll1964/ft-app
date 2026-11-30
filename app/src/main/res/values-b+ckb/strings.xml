@@ -14,7 +14,7 @@
     <string name="settings_sound_title">دەنگ</string>
     <string name="settings_sound_about">ڕێنمایی ڕێگا لەگەڵ مۆسیقا، دەنگی بلوتوس و هاوبەشکردنی دەنگی مۆبایل</string>
     <string name="settings_car_title">ئۆتۆمبێل و پەیوەندی</string>
-    <string name="settings_car_about">ناوەکان، WiFi Direct، بلوتوس و دوگمەکانی سوکان</string>
+    <string name="settings_car_about">ناوەکان، Wi-Fi Direct و بلوتوس</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Android Auto چۆن لەسەر شاشەی ئۆتۆمبێل دەردەکەوێت</string>
     <string name="settings_advanced_title">پێشکەوتوو</string>
@@ -572,4 +572,11 @@
     <string name="backup_saf_folder_none">تەنها بیرگەی ئەپ</string>
     <string name="backup_saf_folder_about">پاڵپشتییەکان بە شێوەیەکی ئۆتۆماتیکی لە بوخچەی هەڵبژێردراو لە Google Drive یان بیرگەی هەوریدا پاشەکەوت دەکرێن.</string>
     <string name="backup_saf_folder_clear">ڕیسێتکردنی بوخچە (تەنها بە شێوەی ناوخۆیی)</string>
+    <string name="settings_controls">کۆنترۆڵەکانی ئۆتۆمبێل</string>
+    <string name="controls_about">دوگمەکانی سوکان و کردارەکانی دواوە و پارک</string>
+    <string name="connect_picker">لە کاتی پەیوەستبوونی ئۆتۆمبێلدا چی بکرێتەوە؟</string>
+    <string name="picker_search">گەڕان بە ناو</string>
+    <string name="picker_no_matches">هیچ ئەنجامێک نەدۆزرایەوە</string>
+    <string name="log_clear_question">تۆمارە پیشاندراوەکان بسڕدرێنەوە؟</string>
+    <string name="log_latest">بڕۆ بۆ نوێترین</string>
 </resources>

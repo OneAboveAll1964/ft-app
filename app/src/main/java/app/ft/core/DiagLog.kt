@@ -8,16 +8,18 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.LinkedBlockingQueue
 
 /** Single diagnostic log record kept in memory and persisted to rotating log files. */
-data class DiagEntry(val time: Long, val tag: String, val text: String, val level: Int)
+data class DiagEntry(val time: Long, val tag: String, val text: String, val level: Int, val id: Long)
 
 /**
  * In-app diagnostic logger mirroring entries to Android's logcat, a bounded in-memory [StateFlow]
  * for the UI, and an asynchronous rotating file writer when [attach] has been called.
  */
 object DiagLog {
+    private val nextEntryId = AtomicLong()
     private const val MAX = 800
     private const val FILE_LIMIT = 4L * 1024 * 1024
     private const val FILES_KEPT = 4
@@ -148,7 +150,7 @@ object DiagLog {
 
     private fun add(tag: String, text: String, level: Int) {
         Log.println(level, "FT/$tag", text)
-        val entry = DiagEntry(System.currentTimeMillis(), tag, text, level)
+        val entry = DiagEntry(System.currentTimeMillis(), tag, text, level, nextEntryId.incrementAndGet())
         _entries.update { (it + entry).takeLast(MAX) }
         if (dir != null) pending.offer(entry)
     }

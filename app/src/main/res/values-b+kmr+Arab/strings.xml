@@ -14,7 +14,7 @@
     <string name="settings_sound_title">دەنگ</string>
     <string name="settings_sound_about">رێنیشاندان دگەل مۆزیکێ، دەنگێ بلوتوسێ و پارڤەکرنا دەنگێ مۆبایلی</string>
     <string name="settings_car_title">ترومبێل و گرێدان</string>
-    <string name="settings_car_about">ناڤ، WiFi Direct، بلوتوس و دوگمێن سوکانێ</string>
+    <string name="settings_car_about">ناڤ، Wi-Fi Direct و بلوتوس</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Android Auto چاوا ل سەر شاشەیا ترومبێلێ دیار دبیت</string>
     <string name="settings_advanced_title">پێشکەفتی</string>
@@ -572,4 +572,11 @@
     <string name="backup_saf_folder_none">تنێ بیرگەها ئەپێ</string>
     <string name="backup_saf_folder_about">پشتەڤانی دێ ب ئۆتۆماتیکی د ناڤا پلگێرا دەستنیشانکری دا ل سەر Google Drive یان عەورێ دا هێنە پاراستن.</string>
     <string name="backup_saf_folder_clear">زڤڕاندنا پلگێرێ (تنێ ب شێوێ ناڤخۆیی)</string>
+    <string name="settings_controls">کۆنترۆلێن ترۆمبێلێ</string>
+    <string name="controls_about">دوگمێن سوکانێ و کریارێن پاشڤەچوون و پارکێ</string>
+    <string name="connect_picker">دەمێ ترۆمبێل دگەهیت چ ڤەببیت؟</string>
+    <string name="picker_search">لێگەریان ب ناڤی</string>
+    <string name="picker_no_matches">چ ئەنجام نەهاتن دیتن</string>
+    <string name="log_clear_question">تۆمارێن دیار بهێنە ژێبرن؟</string>
+    <string name="log_latest">بچۆ بۆ نویترین</string>
 </resources>

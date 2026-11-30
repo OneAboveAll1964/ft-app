@@ -14,7 +14,7 @@
     <string name="settings_sound_title">الصوت</string>
     <string name="settings_sound_about">إرشادات الطريق مع الموسيقى، وصوت البلوتوث، ومشاركة صوت الهاتف</string>
     <string name="settings_car_title">السيارة والاتصال</string>
-    <string name="settings_car_about">الأسماء وWiFi Direct والبلوتوث وأزرار المقود</string>
+    <string name="settings_car_about">الأسماء وWi-Fi Direct والبلوتوث</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">كيف يظهر Android Auto على شاشة السيارة</string>
     <string name="settings_advanced_title">متقدم</string>
@@ -572,4 +572,11 @@
     <string name="backup_saf_folder_none">ذاكرة التطبيق فقط</string>
     <string name="backup_saf_folder_about">سيتم نسخ النسخ الاحتياطية تلقائيًا إلى المجلد المحدد على Google Drive أو التخزين السحابي.</string>
     <string name="backup_saf_folder_clear">إعادة تعيين المجلد (حفظ محلي فقط)</string>
+    <string name="settings_controls">عناصر التحكم في السيارة</string>
+    <string name="controls_about">أزرار المقود وإجراءات الرجوع والركن</string>
+    <string name="connect_picker">ما الذي يفتح عند اتصال السيارة؟</string>
+    <string name="picker_search">البحث بالاسم</string>
+    <string name="picker_no_matches">لا توجد نتائج</string>
+    <string name="log_clear_question">هل تريد مسح السجل المعروض؟</string>
+    <string name="log_latest">الانتقال إلى الأحدث</string>
 </resources>

@@ -30,6 +30,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -252,8 +255,8 @@ fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
 private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-    // Tracks when a Settings subpage was opened from a car profile so Back returns to Cars.
-    var settingsFromCars by rememberSaveable { mutableStateOf(false) }
+    var settingsOrigin by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     var carPage by rememberSaveable { mutableStateOf<String?>(null) }
     val profiles by FTApp.instance.cars.state.collectAsState()
     val screenStates = rememberSaveableStateHolder()
@@ -263,12 +266,21 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
     val inCar = screen == Screen.CARS && carPage != null
     val inSub = inPage || inCar
     fun back() {
-        if (inPage && settingsFromCars) { screen = Screen.CARS; settingsPage = null }
-        else if (inPage) settingsPage = null
+        if (inPage) {
+            screen = settingsOrigin
+            settingsPage = null
+            settingsOrigin = Screen.SETTINGS
+        }
         else if (inCar) carPage = null
         else screen = Screen.HOME
     }
     BackHandler(enabled = screen != Screen.HOME) { back() }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(stringResource(R.string.log_clear_question)) },
+        confirmButton = { TextButton(onClick = { DiagLog.clear(); confirmClear = false }) { Text(stringResource(R.string.cd_clear_log)) } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.action_cancel)) } }
+    )
     val barState = rememberTopAppBarState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior(barState)
     LaunchedEffect(screen, settingsPage) { barState.contentOffset = 0f }
@@ -289,7 +301,14 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                             contentDescription = "FT",
                             modifier = Modifier.height(40.dp)
                         )
-                        else FitText(text, style = MaterialTheme.typography.titleLarge, smallest = 16.sp)
+                        else Column {
+                            FitText(text, style = MaterialTheme.typography.titleLarge, smallest = 16.sp)
+                            if (s == Screen.SETTINGS && settingsPage?.showsProfile == true) {
+                                profiles.profiles.firstOrNull { it.id == profiles.activeId }?.let {
+                                    FitText(it.displayName(), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 },
                 navigationIcon = {
@@ -298,7 +317,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                 actions = {
                     if (screen == Screen.LOG) {
                         ReportButton()
-                        IconButton(onClick = { DiagLog.clear() }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
+                        IconButton(onClick = { confirmClear = true }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
                     }
                     if (!LocalModernPhoneUi.current || screen == Screen.SETTINGS) RootChip()
                 },
@@ -312,7 +331,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                         NavigationBarItem(
                             selected = screen == s,
                             onClick = {
-                                if (s == Screen.SETTINGS) { settingsPage = null; settingsFromCars = false }
+                                if (s == Screen.SETTINGS) { settingsPage = null; settingsOrigin = Screen.SETTINGS }
                                 if (s == Screen.CARS) carPage = null
                                 screen = s
                             },
@@ -325,7 +344,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
         }
     ) { pad ->
         AnimatedContent(
-            targetState = Triple(screen, settingsPage, if (screen == Screen.CARS || settingsFromCars) carPage else null),
+            targetState = Triple(screen, settingsPage, if (screen == Screen.CARS || settingsOrigin == Screen.CARS) carPage else null),
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
                 // Assign navigation depth (0 = tab root, 1 = car/settings subpage, 2 = settings from car)
@@ -358,12 +377,12 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                     onOpenAccessibility = onOpenAccessibility,
                     onOpenOverlay = onOpenOverlay,
                     onOpenConnectionSettings = {
-                        settingsFromCars = false
+                        settingsOrigin = Screen.HOME
                         settingsPage = SettingsPage.CAR
                         screen = Screen.SETTINGS
                     },
                     onOpenAaSetup = {
-                        settingsFromCars = false
+                        settingsOrigin = Screen.HOME
                         settingsPage = SettingsPage.ANDROID_AUTO
                         screen = Screen.SETTINGS
                     },
@@ -373,7 +392,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                 Screen.CARS -> CarsScreen(pad,
                     page = car,
                     onOpen = { carPage = it },
-                    onOpenSettings = { settingsPage = it; settingsFromCars = true; screen = Screen.SETTINGS },
+                    onOpenSettings = { settingsPage = it; settingsOrigin = Screen.CARS; screen = Screen.SETTINGS },
                     onConnect = {
                         if (FTApp.instance.prefs.carProtocol == CarProtocol.ICCOA) iccoaActions.start(false)
                         else CarConnection.switchOn(context)

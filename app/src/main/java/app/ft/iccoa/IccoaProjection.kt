@@ -45,6 +45,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,8 +81,8 @@ class IccoaProjection(
     override val state: StateFlow<CarControls.ScreenState> = mutableState
     private val keys = MutableSharedFlow<Int>(extraBufferCapacity = 16)
     override val screenKeys = keys.asSharedFlow()
-    private val views = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    override val openView = views.asSharedFlow()
+    private val views = Channel<String>(Channel.CONFLATED)
+    override val openView = views.receiveAsFlow()
     private var projection: MediaProjection? = null
     private var mirrorJob: Job? = null
     private var aaJob: Job? = null
@@ -149,9 +151,21 @@ class IccoaProjection(
                 width = display.streamWidth, height = display.streamHeight, fps = plan.fps
             ) }
             startCapturedAudio()
-            if (firstStart && prefs.shouldAutoStartAa) startAa()
+            if (firstStart) openOnConnect()
         } catch (t: Throwable) {
             projectionFailed(t)
+        }
+    }
+
+    private fun openOnConnect() {
+        val target = prefs.openOnConnect.trim()
+        when {
+            prefs.aaOnly || target == "aa" -> startAa()
+            target.isEmpty() -> if (prefs.aaAutoStart) startAa()
+            target == "maps" -> launchApp(prefs.mapsPackage)
+            target == "phone" -> showPhone()
+            target.startsWith("app:") -> launchApp(target.removePrefix("app:"))
+            else -> views.trySend(target)
         }
     }
 
@@ -529,6 +543,7 @@ class IccoaProjection(
     /** Stops projection, AA, audio capture, and display listeners while leaving the backend attached. */
     fun stop() = onMain { stopInternal() }
     private fun stopInternal() {
+        views.tryReceive()
         CarAssistantPanel.close(this)
         CarTouchCalibration.cancel()
         MirrorTouchCalibration.cancel()

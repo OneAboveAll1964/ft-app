@@ -179,7 +179,7 @@ fun OptionSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListSheet(title: String, onDismiss: () -> Unit, footer: (@Composable () -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.(close: (() -> Unit) -> Unit) -> Unit) {
+fun ListSheet(title: String, onDismiss: () -> Unit, header: (@Composable () -> Unit)? = null, footer: (@Composable () -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.(close: (() -> Unit) -> Unit) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val close: (() -> Unit) -> Unit = { after ->
@@ -193,6 +193,7 @@ fun ListSheet(title: String, onDismiss: () -> Unit, footer: (@Composable () -> U
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.size(8.dp))
+                header?.invoke()
                 Box(Modifier.weight(1f, fill = false)) {
                     LazyColumn(Modifier.fillMaxWidth()) { content(close) }
                 }

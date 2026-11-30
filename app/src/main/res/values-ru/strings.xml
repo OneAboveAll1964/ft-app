@@ -14,7 +14,7 @@
     <string name="settings_sound_title">Звук</string>
     <string name="settings_sound_about">Подсказки навигации поверх музыки, звук по Bluetooth и передача звука телефона</string>
     <string name="settings_car_title">Автомобиль и подключение</string>
-    <string name="settings_car_about">Имена, WiFi Direct, Bluetooth и кнопки на руле</string>
+    <string name="settings_car_about">Имена устройств, Wi-Fi Direct и Bluetooth</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Как Android Auto отображается на экране автомобиля</string>
     <string name="settings_advanced_title">Дополнительно</string>
@@ -572,4 +572,11 @@
     <string name="backup_saf_folder_none">Локальное хранилище приложения</string>
     <string name="backup_saf_folder_about">Копии будут автоматически дублироваться в выбранную папку на Google Диске, Яндекс Диске или телефоне.</string>
     <string name="backup_saf_folder_clear">Сбросить папку (сохранять только локально)</string>
+    <string name="settings_controls">Управление в автомобиле</string>
+    <string name="controls_about">Кнопки руля, действия при заднем ходе и парковке</string>
+    <string name="connect_picker">Что открывать при подключении</string>
+    <string name="picker_search">Поиск по названию</string>
+    <string name="picker_no_matches">Ничего не найдено</string>
+    <string name="log_clear_question">Очистить записи на экране журнала?</string>
+    <string name="log_latest">К последним</string>
 </resources>

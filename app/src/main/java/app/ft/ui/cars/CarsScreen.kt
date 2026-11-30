@@ -47,6 +47,7 @@ import app.ft.core.CarProtocol
 import app.ft.ui.car.CarIcons
 import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
+import app.ft.ui.settings.OpenOnConnectSetting
 import app.ft.ui.settings.SettingsPage
 
 /**
@@ -209,6 +210,7 @@ fun CarsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
+                        if (selected) OpenOnConnectSetting()
                         CarsSwitch(stringResource(R.string.cars_autoconnect), profile.autoConnect, selected) { enabled ->
                             if (cars.state.value.activeId == profile.id) cars.prefsFor(profile.id)?.autoConnect = enabled
                         }
@@ -216,7 +218,8 @@ fun CarsScreen(
                 }
                 item {
                     CarsSection(stringResource(R.string.cars_settings)) {
-                        carSettingsPages.forEachIndexed { index, page ->
+                        val pages = carSettingsPages.filter { it != SettingsPage.CONTROLS || profile.protocol == CarProtocol.CARLIFE }
+                        pages.forEachIndexed { index, page ->
                             OptionRow(
                                 stringResource(page.title),
                                 stringResource(page.about),
@@ -224,7 +227,7 @@ fun CarsScreen(
                             ) {
                                 if (cars.state.value.activeId == profile.id) onOpenSettings(page)
                             }
-                            if (index != carSettingsPages.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            if (index != pages.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
                     }
                 }
@@ -402,4 +405,4 @@ const val NEW_CAR = "+new"
 @Composable
 internal fun CarProfile.displayName(): String = if (id == CarProfiles.LEGACY_ID && name == CarProfiles.DEFAULT_NAME) stringResource(R.string.cars_my_car) else name
 
-private val carSettingsPages = listOf(SettingsPage.CAR, SettingsPage.PICTURE, SettingsPage.SOUND, SettingsPage.CAR_SCREEN, SettingsPage.ANDROID_AUTO)
+private val carSettingsPages = listOf(SettingsPage.CAR, SettingsPage.CONTROLS, SettingsPage.PICTURE, SettingsPage.SOUND, SettingsPage.CAR_SCREEN, SettingsPage.ANDROID_AUTO)
