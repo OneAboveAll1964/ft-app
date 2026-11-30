@@ -17,6 +17,9 @@
     <string name="settings_car_about">ناڤ، Wi-Fi Direct و بلوتوس</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Android Auto چاوا ل سەر شاشەیا ترومبێلێ دیار دبیت</string>
+    <string name="settings_general">گشتی</string>
+    <string name="settings_ports_title">پۆرتێن CarLife</string>
+    <string name="settings_diagnostics_about">تۆمارێن پشکنینێ و دەستوورێن تەلەفۆنێ</string>
     <string name="settings_advanced_title">پێشکەفتی</string>
     <string name="settings_advanced_about">ئەو پۆرتێن CarLife یێن شاشەیا ترومبێلێ پێڤە گرێ ددەت</string>
     <string name="look_language">زمان</string>

@@ -51,17 +51,14 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
 /**
  * Backup and restore settings screen. Supports:
- * - Exporting/importing single-profile or all-car JSON backups via Storage Access Framework.
+ * - Exporting and restoring all-car JSON backups via Storage Access Framework.
  * - Scheduling automatic backups and choosing a persistent SAF backup directory.
- * - Sharing or importing CarLook style configurations via QR code or text link.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BackupSettings() {
     val context = LocalContext.current
     val prefs = FTApp.instance.prefs
-    var showCode by remember { mutableStateOf(false) }
-    var pasting by remember { mutableStateOf(false) }
     var autoBackupInterval by remember { mutableStateOf(prefs.autoBackupInterval) }
     var autoBackupInfo by remember { mutableStateOf(AutoBackup.info(context)) }
     var confirmRestoreAuto by remember { mutableStateOf(false) }
@@ -87,24 +84,6 @@ fun BackupSettings() {
         }
     }
 
-    // Re-apply runtime singletons after restoring settings so UI, theme, and car styles update immediately.
-    fun reloadEverything() {
-        Lang.init(prefs)
-        Lang.set(Language.of(prefs.language))
-        Looks.set(prefs.themeMode)
-        app.ft.core.PhoneStyle.init(prefs)
-        CarStyles.reload()
-    }
-
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val ok = runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { it.write(Backup.everything(prefs).toByteArray()) }
-            true
-        }.getOrDefault(false)
-        Toast.makeText(context, context.getString(if (ok) R.string.backup_saved else R.string.backup_failed), Toast.LENGTH_LONG).show()
-    }
-
     val saveAll = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val ok = runCatching {
@@ -128,7 +107,7 @@ fun BackupSettings() {
         }.getOrNull()
         val count = if (text == null) 0 else Backup.restore(prefs, text, profiles = FTApp.instance.cars)
         if (count > 0) {
-            reloadEverything()
+            reloadBackupSettings(prefs)
             refreshAutoBackup()
         }
         if (count > 0) {
@@ -144,9 +123,7 @@ fun BackupSettings() {
     }
 
     Text(stringResource(R.string.backup_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(stringResource(R.string.cars_backup_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { save.launch("FT-settings.json") }) { Text(stringResource(R.string.backup_save)) }
         TextButton(onClick = { saveAll.launch("FT-all-cars-backup.json") }) { Text(stringResource(R.string.backup_save_all)) }
         TextButton(onClick = {
             if (CarConnection.isBusy) Toast.makeText(context, R.string.cars_backup_idle, Toast.LENGTH_LONG).show()
@@ -231,6 +208,59 @@ fun BackupSettings() {
         }
     }
 
+    if (confirmRestoreAuto) {
+        AlertDialog(
+            onDismissRequest = { confirmRestoreAuto = false },
+            title = { Localized { Text(stringResource(R.string.backup_restore_auto)) } },
+            text = { Localized { Text(stringResource(R.string.backup_restore_confirm)) } },
+            confirmButton = {
+                Localized {
+                    TextButton(onClick = {
+                        confirmRestoreAuto = false
+                        val count = AutoBackup.restoreLatest(context, FTApp.instance.cars, prefs)
+                        if (count > 0) reloadBackupSettings(prefs)
+                        Toast.makeText(
+                            context,
+                            if (count > 0) context.getString(R.string.backup_restored, count) else context.getString(R.string.backup_failed),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }) {
+                        Text(stringResource(R.string.backup_load))
+                    }
+                }
+            },
+            dismissButton = {
+                Localized {
+                    TextButton(onClick = { confirmRestoreAuto = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        )
+    }
+}
+
+/** Export the selected car and share or import its appearance. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VehicleBackupSettings() {
+    val context = LocalContext.current
+    val prefs = FTApp.instance.prefs
+    var showCode by remember { mutableStateOf(false) }
+    var pasting by remember { mutableStateOf(false) }
+
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(Backup.everything(prefs).toByteArray()) }
+            true
+        }.getOrDefault(false)
+        Toast.makeText(context, context.getString(if (ok) R.string.backup_saved else R.string.backup_failed), Toast.LENGTH_LONG).show()
+    }
+
+    Text(stringResource(R.string.cars_backup_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onClick = { save.launch("FT-settings.json") }) { Text(stringResource(R.string.backup_save)) }
+
     Text(stringResource(R.string.backup_look_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { showCode = true }) { Text(stringResource(R.string.backup_show_code)) }
@@ -283,7 +313,7 @@ fun BackupSettings() {
                 Localized {
                     TextButton(onClick = {
                         val count = Backup.readLookCode(prefs, typed)
-                        if (count > 0) reloadEverything()
+                        if (count > 0) reloadBackupSettings(prefs)
                         pasting = false
                         Toast.makeText(
                             context,
@@ -297,36 +327,15 @@ fun BackupSettings() {
         )
     }
 
-    if (confirmRestoreAuto) {
-        AlertDialog(
-            onDismissRequest = { confirmRestoreAuto = false },
-            title = { Localized { Text(stringResource(R.string.backup_restore_auto)) } },
-            text = { Localized { Text(stringResource(R.string.backup_restore_confirm)) } },
-            confirmButton = {
-                Localized {
-                    TextButton(onClick = {
-                        confirmRestoreAuto = false
-                        val count = AutoBackup.restoreLatest(context, FTApp.instance.cars, prefs)
-                        if (count > 0) reloadEverything()
-                        Toast.makeText(
-                            context,
-                            if (count > 0) context.getString(R.string.backup_restored, count) else context.getString(R.string.backup_failed),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }) {
-                        Text(stringResource(R.string.backup_load))
-                    }
-                }
-            },
-            dismissButton = {
-                Localized {
-                    TextButton(onClick = { confirmRestoreAuto = false }) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                }
-            }
-        )
-    }
+}
+
+// Re-apply runtime singletons after restore so UI, theme, and car styles update immediately.
+private fun reloadBackupSettings(prefs: Prefs) {
+    Lang.init(prefs)
+    Lang.set(Language.of(prefs.language))
+    Looks.set(prefs.themeMode)
+    app.ft.core.PhoneStyle.init(prefs)
+    CarStyles.reload()
 }
 
 /** Encodes [text] into a 512x512 monochrome QR code bitmap, or returns null on failure. */

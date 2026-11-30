@@ -17,6 +17,9 @@
     <string name="settings_car_about">الأسماء وWi-Fi Direct والبلوتوث</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">كيف يظهر Android Auto على شاشة السيارة</string>
+    <string name="settings_general">عام</string>
+    <string name="settings_ports_title">منافذ CarLife</string>
+    <string name="settings_diagnostics_about">سجلات التشخيص وأذونات الهاتف</string>
     <string name="settings_advanced_title">متقدم</string>
     <string name="settings_advanced_about">منافذ CarLife التي تتصل بها شاشة السيارة</string>
     <string name="look_language">اللغة</string>

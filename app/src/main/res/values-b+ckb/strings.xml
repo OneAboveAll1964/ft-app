@@ -17,6 +17,9 @@
     <string name="settings_car_about">ناوەکان، Wi-Fi Direct و بلوتوس</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Android Auto چۆن لەسەر شاشەی ئۆتۆمبێل دەردەکەوێت</string>
+    <string name="settings_general">گشتی</string>
+    <string name="settings_ports_title">پۆرتەکانی CarLife</string>
+    <string name="settings_diagnostics_about">تۆمارەکانی پشکنین و مۆڵەتەکانی مۆبایل</string>
     <string name="settings_advanced_title">پێشکەوتوو</string>
     <string name="settings_advanced_about">ئەو پۆرتانەی CarLife کە شاشەی ئۆتۆمبێل پێیانەوە پەیوەست دەبێت</string>
     <string name="look_language">زمان</string>

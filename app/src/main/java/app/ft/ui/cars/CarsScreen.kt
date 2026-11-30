@@ -218,7 +218,7 @@ fun CarsScreen(
                 }
                 item {
                     CarsSection(stringResource(R.string.cars_settings)) {
-                        val pages = carSettingsPages.filter { it != SettingsPage.CONTROLS || profile.protocol == CarProtocol.CARLIFE }
+                        val pages = SettingsPage.forVehicle(profile.protocol)
                         pages.forEachIndexed { index, page ->
                             OptionRow(
                                 stringResource(page.title),
@@ -404,5 +404,3 @@ const val NEW_CAR = "+new"
 /** Resolves the legacy default profile name to a localized "My Car" label for display. */
 @Composable
 internal fun CarProfile.displayName(): String = if (id == CarProfiles.LEGACY_ID && name == CarProfiles.DEFAULT_NAME) stringResource(R.string.cars_my_car) else name
-
-private val carSettingsPages = listOf(SettingsPage.CAR, SettingsPage.CONTROLS, SettingsPage.PICTURE, SettingsPage.SOUND, SettingsPage.CAR_SCREEN, SettingsPage.ANDROID_AUTO)

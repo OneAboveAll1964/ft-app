@@ -17,6 +17,9 @@
     <string name="settings_car_about">Имена устройств, Wi-Fi Direct и Bluetooth</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">Как Android Auto отображается на экране автомобиля</string>
+    <string name="settings_general">Общие</string>
+    <string name="settings_ports_title">Порты CarLife</string>
+    <string name="settings_diagnostics_about">Журналы диагностики и разрешения телефона</string>
     <string name="settings_advanced_title">Дополнительно</string>
     <string name="settings_advanced_about">Порты CarLife, к которым подключается магнитола</string>
     <string name="look_language">Язык</string>

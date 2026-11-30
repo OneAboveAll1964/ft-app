@@ -18,6 +18,9 @@
     <string name="settings_car_about">Names, Wi-Fi Direct and Bluetooth</string>
     <string name="settings_aa_title">Android Auto</string>
     <string name="settings_aa_about">How Android Auto is drawn on the car</string>
+    <string name="settings_general">General</string>
+    <string name="settings_ports_title">CarLife ports</string>
+    <string name="settings_diagnostics_about">Diagnostic logs and phone permissions</string>
     <string name="settings_advanced_title">Advanced</string>
     <string name="settings_advanced_about">CarLife ports the head unit connects to</string>
     <string name="look_language">Language</string>

@@ -255,6 +255,7 @@ fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
 private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var vehicleSettings by rememberSaveable { mutableStateOf(false) }
     var settingsOrigin by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var carPage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -303,7 +304,9 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                         )
                         else Column {
                             FitText(text, style = MaterialTheme.typography.titleLarge, smallest = 16.sp)
-                            if (s == Screen.SETTINGS && settingsPage?.showsProfile == true) {
+                            if (s == Screen.SETTINGS && inPage && settingsPage?.showsProfile == false) {
+                                FitText(stringResource(R.string.settings_general), style = MaterialTheme.typography.labelMedium)
+                            } else if (s == Screen.SETTINGS && settingsPage?.showsProfile == true) {
                                 profiles.profiles.firstOrNull { it.id == profiles.activeId }?.let {
                                     FitText(it.displayName(), style = MaterialTheme.typography.labelMedium)
                                 }
@@ -383,7 +386,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                     },
                     onOpenAaSetup = {
                         settingsOrigin = Screen.HOME
-                        settingsPage = SettingsPage.ANDROID_AUTO
+                        settingsPage = SettingsPage.AA_SETUP
                         screen = Screen.SETTINGS
                     },
                     onOpenCars = { carPage = null; screen = Screen.CARS },
@@ -400,7 +403,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                         screen = Screen.HOME
                     })
                 Screen.LOG -> DiagnosticsScreen(pad)
-                Screen.SETTINGS -> SettingsScreen(pad, page) { settingsPage = it }
+                Screen.SETTINGS -> SettingsScreen(pad, page, vehicleSettings, { vehicleSettings = it }) { settingsPage = it }
             }
             }
             }

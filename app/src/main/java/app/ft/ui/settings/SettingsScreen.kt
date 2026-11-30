@@ -38,7 +38,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
+import app.ft.ui.cars.displayName
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -103,21 +104,27 @@ import androidx.compose.ui.res.stringResource
 import app.ft.R
 
 /** Top-level destinations in the Settings navigation hierarchy. */
-enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int) {
+enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int, val showsProfile: Boolean = false, private val carLifeOnly: Boolean = false) {
     LOOK(R.string.settings_look_title, R.string.settings_look_about),
-    CAR_SCREEN(R.string.settings_car_screen_title, R.string.settings_car_screen_about),
-    PICTURE(R.string.settings_picture_title, R.string.settings_picture_about),
-    SOUND(R.string.settings_sound_title, R.string.settings_sound_about),
-    CAR(R.string.settings_car_title, R.string.settings_car_about),
-    CONTROLS(R.string.settings_controls, R.string.controls_about),
-    ANDROID_AUTO(R.string.settings_aa_title, R.string.settings_aa_about),
-    SUPERCAST(R.string.settings_supercast_title, R.string.settings_supercast_about),
-    ADVANCED(R.string.settings_advanced_title, R.string.settings_advanced_about),
-    BACKUP(R.string.settings_backup_title, R.string.settings_backup_about),
-    ABOUT(R.string.settings_about_title, R.string.settings_about_about);
+    AA_SETUP(R.string.settings_aa_title, R.string.aa_server_option),
+    ADVANCED(R.string.settings_advanced_title, R.string.settings_diagnostics_about),
+    BACKUP(R.string.settings_backup_title, R.string.backup_about),
+    ABOUT(R.string.settings_about_title, R.string.settings_about_about),
+    CAR(R.string.settings_car_title, R.string.settings_car_about, true),
+    CONTROLS(R.string.settings_controls, R.string.controls_about, true, true),
+    PICTURE(R.string.settings_picture_title, R.string.settings_picture_about, true),
+    SOUND(R.string.settings_sound_title, R.string.settings_sound_about, true),
+    CAR_SCREEN(R.string.settings_car_screen_title, R.string.settings_car_screen_about, true),
+    ANDROID_AUTO(R.string.settings_aa_title, R.string.settings_aa_about, true),
+    SUPERCAST(R.string.settings_supercast_title, R.string.settings_supercast_about, true),
+    PORTS(R.string.settings_ports_title, R.string.settings_advanced_about, true, true),
+    CAR_BACKUP(R.string.settings_backup_title, R.string.settings_backup_about, true);
 
-    val showsProfile: Boolean
-        get() = this != LOOK && this != BACKUP && this != ABOUT
+    companion object {
+        fun forVehicle(protocol: CarProtocol) = entries.filter {
+            it.showsProfile && (!it.carLifeOnly || protocol == CarProtocol.CARLIFE)
+        }
+    }
 }
 
 private fun SettingsPage.icon(): ImageVector = when (this) {
@@ -127,10 +134,10 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
     SettingsPage.SOUND -> CarIcons.Music
     SettingsPage.CONTROLS -> CarIcons.Car
     SettingsPage.CAR -> Icons.Filled.Share
-    SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
+    SettingsPage.AA_SETUP, SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
     SettingsPage.SUPERCAST -> CarIcons.Apps
-    SettingsPage.ADVANCED -> Icons.Filled.Build
-    SettingsPage.BACKUP -> Icons.Filled.Share
+    SettingsPage.PORTS, SettingsPage.ADVANCED -> Icons.Filled.Build
+    SettingsPage.CAR_BACKUP, SettingsPage.BACKUP -> Icons.Filled.Share
     SettingsPage.ABOUT -> Icons.Filled.Info
 }
 
@@ -139,10 +146,12 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
  * the Car Screen customizer with a sticky live preview header, or the selected sub-page.
  */
 @Composable
-fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPage) -> Unit) {
+fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolean, onScope: (Boolean) -> Unit, onOpen: (SettingsPage) -> Unit) {
     val modern = LocalModernPhoneUi.current
     val root = rememberRootGranted()
-    val carLife = rememberCarProtocol() == CarProtocol.CARLIFE
+    val protocol = rememberCarProtocol()
+    val profiles by FTApp.instance.cars.state.collectAsStateWithLifecycle()
+    val vehicle = profiles.profiles.firstOrNull { it.id == profiles.activeId }
     val carPage = page == SettingsPage.CAR_SCREEN
     val preview = rememberCarPreviewState()
     val list = remember(page) { LazyListState() }
@@ -161,11 +170,19 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
     ) {
         when {
             page == null -> {
-                items(listOf(
-                    listOf(SettingsPage.LOOK, SettingsPage.CAR_SCREEN, SettingsPage.PICTURE, SettingsPage.SOUND),
-                    listOfNotNull(SettingsPage.CAR, SettingsPage.CONTROLS.takeIf { carLife }, SettingsPage.ANDROID_AUTO, SettingsPage.SUPERCAST),
-                    listOf(SettingsPage.ADVANCED, SettingsPage.BACKUP) + if (app.ft.BuildConfig.PLAY) listOf(SettingsPage.ABOUT) else emptyList()
-                )) { pages ->
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !vehicleScope, onClick = { onScope(false) },
+                            label = { Text(stringResource(R.string.settings_general)) })
+                        if (vehicle != null) FilterChip(selected = vehicleScope, onClick = { onScope(true) },
+                            label = { Text(vehicle.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+                item {
+                    val pages = if (vehicleScope) SettingsPage.forVehicle(protocol) else SettingsPage.entries.filter {
+                        !it.showsProfile && (it != SettingsPage.ABOUT || app.ft.BuildConfig.PLAY) &&
+                            (it != SettingsPage.AA_SETUP || !root)
+                    }
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(
@@ -193,7 +210,6 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
                 item(key = "connect") { Group { CarConnectSettings() } }
             }
             else -> {
-                if (page == SettingsPage.ANDROID_AUTO && !root) item { Group { AaSetup() } }
                 item { Group { PageContent(page) } }
             }
         }
@@ -303,7 +319,6 @@ private fun PageContent(page: SettingsPage) {
             }
             BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
             BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
-            QuietShareSetting()
         }
         SettingsPage.CAR -> {
             val protocol = CarProtocolSetting()
@@ -385,6 +400,9 @@ private fun PageContent(page: SettingsPage) {
                 p.vehicleCoordinateLogging,
                 detail = stringResource(R.string.vehicle_coordinate_log_about)
             ) { p.vehicleCoordinateLogging = it }
+            QuietShareSetting()
+        }
+        SettingsPage.PORTS -> {
             Text(stringResource(R.string.adv_ports), style = MaterialTheme.typography.labelLarge)
             IntSetting(stringResource(R.string.adv_command), p.cmdPort) { p.cmdPort = it }
             IntSetting(stringResource(R.string.adv_video), p.videoPort) { p.videoPort = it }
@@ -394,6 +412,8 @@ private fun PageContent(page: SettingsPage) {
             IntSetting(stringResource(R.string.adv_touch), p.touchPort) { p.touchPort = it }
         }
         SettingsPage.SUPERCAST -> SuperCastSettings()
+        SettingsPage.AA_SETUP -> AaSetup()
+        SettingsPage.CAR_BACKUP -> VehicleBackupSettings()
         SettingsPage.BACKUP -> BackupSettings()
         SettingsPage.ABOUT -> app.ft.ui.play.AboutSettings()
     }
