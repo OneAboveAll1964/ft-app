@@ -587,4 +587,11 @@
     <string name="picker_no_matches">چ ئەنجام نەهاتن دیتن</string>
     <string name="log_clear_question">تۆمارێن دیار بهێنە ژێبرن؟</string>
     <string name="log_latest">بچۆ بۆ نویترین</string>
+    <string name="cars_default_setting">%1$s · %2$s</string>
+    <string name="cars_default_picture_size">%1$d × %2$d</string>
+    <string name="settings_car_defaults">رێکخستنێن بنەڕەتی</string>
+    <string name="settings_car_defaults_about">ئەڤ رێکخستنە بۆ هەر پرۆفایلەکا نوو یا ترومبێلێ دهێنە بکارئینان.</string>
+    <string name="cars_edit_defaults">رێکخستنێن بنەڕەتی بگوهۆڕە</string>
+    <string name="cars_default_picture">وێنە · %1$s، فرەیم د چرکەیەکێ دا %2$s</string>
+    <string name="cars_default_buffer">بەفەرا موزیکا CarLife · %1$d چرکە</string>
 </resources>

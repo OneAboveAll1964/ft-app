@@ -587,4 +587,11 @@
     <string name="picker_no_matches">لا توجد نتائج</string>
     <string name="log_clear_question">هل تريد مسح السجل المعروض؟</string>
     <string name="log_latest">الانتقال إلى الأحدث</string>
+    <string name="settings_car_defaults">الإعدادات الافتراضية</string>
+    <string name="settings_car_defaults_about">تُطبّق هذه الإعدادات على ملفات تعريف السيارات الجديدة.</string>
+    <string name="cars_edit_defaults">تعديل الإعدادات الافتراضية</string>
+    <string name="cars_default_picture">الصورة · %1$s، معدل الإطارات %2$s</string>
+    <string name="cars_default_buffer">ذاكرة موسيقى CarLife المؤقتة · %1$d ث</string>
+    <string name="cars_default_setting">%1$s · %2$s</string>
+    <string name="cars_default_picture_size">%1$d × %2$d</string>
 </resources>

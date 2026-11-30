@@ -35,6 +35,7 @@ class CarProfiles(
     private val onSelected: (Prefs) -> Unit,
     private val onDeleted: (String) -> Unit = {}
 ) {
+    val newCarDefaults = Prefs.forNewCars(context)
     private val metadata = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     private val lock = Any()
     private val boundPrefs = linkedMapOf<String, Prefs>()
@@ -64,14 +65,13 @@ class CarProfiles(
     /** Returns the [Prefs] handle bound to profile [id], or `null` if no such profile exists. */
     fun prefsFor(id: String): Prefs? = synchronized(lock) { boundPrefs[id] }
 
-    /** Starts with defaults and no saved vehicle, trust or cached video negotiation. */
+    /** Starts with the current new-car template and the connection choices from the creation form. */
     fun create(name: String, model: CarModel, protocol: CarProtocol, linkMode: Int): String? = synchronized(lock) {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || switching || !canSwitch()) return@synchronized null
         val id = UUID.randomUUID().toString()
         val prefs = Prefs(context, id)
-        prefs.carProtocol = protocol
-        prefs.linkMode = linkMode
+        prefs.restoreBackup(newCarDefaults.newCarValues() + mapOf("carProtocol" to protocol.id, "linkMode" to linkMode))
         metadata.edit().putString(nameKey(id), trimmed).putString(modelKey(id), model.name).apply()
         ids.add(id)
         boundPrefs[id] = prefs

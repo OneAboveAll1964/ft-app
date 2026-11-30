@@ -71,6 +71,9 @@ object Backup {
         val globalObj = JSONObject()
         globalValues.toSortedMap().forEach { (k, v) -> putJson(globalObj, k, v) }
         root.put("global", globalObj)
+        val defaultsObj = JSONObject()
+        profiles.newCarDefaults.newCarValues().toSortedMap().forEach { (key, value) -> putJson(defaultsObj, key, value) }
+        root.put("newCarDefaults", defaultsObj)
 
         val profilesArray = org.json.JSONArray()
         profiles.state.value.profiles.forEach { profile ->
@@ -159,6 +162,13 @@ object Backup {
             val portable = portableValues(globalValues, only)
             prefs.restoreBackup(portable)
             totalRestored += portable.size
+        }
+
+        if (profiles != null && only == null) {
+            root.optJSONObject("newCarDefaults")?.let { defaults ->
+                val values = defaults.keys().asSequence().associateWith { defaults.get(it) }
+                totalRestored += profiles.newCarDefaults.restoreNewCarValues(values)
+            }
         }
 
         val profilesArray = root.optJSONArray("profiles")

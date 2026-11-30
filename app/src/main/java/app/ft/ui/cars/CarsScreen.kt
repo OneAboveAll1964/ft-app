@@ -48,6 +48,9 @@ import app.ft.ui.car.CarIcons
 import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
 import app.ft.ui.settings.OpenOnConnectSetting
+import app.ft.core.Prefs
+import app.ft.ui.car.tileLabel
+import app.ft.ui.settings.defaultPictureSummary
 import app.ft.ui.settings.SettingsPage
 
 /**
@@ -94,10 +97,13 @@ fun CarsScreen(
             busy = busy,
             failed = failed,
             onDisconnect = { CarConnection.switchOff(context) },
+            defaults = cars.newCarDefaults,
+            onOpenDefaults = { onOpenSettings(SettingsPage.NEW_CAR_DEFAULTS) },
             onCreate = { name, model, protocol, mode ->
                 val id = if (CarConnection.isBusy) null else cars.create(name, model, protocol, mode)
                 failed = id == null
                 if (id != null) onOpen(id)
+                id != null
             }
         )
     } else {
@@ -299,12 +305,17 @@ private fun CreateCarScreen(
     busy: Boolean,
     failed: Boolean,
     onDisconnect: () -> Unit,
-    onCreate: (String, CarModel, CarProtocol, Int) -> Unit
+    defaults: Prefs,
+    onOpenDefaults: () -> Unit,
+    onCreate: (String, CarModel, CarProtocol, Int) -> Boolean
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf(CarModel.OTHER) }
-    var protocol by rememberSaveable { mutableStateOf(CarProtocol.CARLIFE) }
-    var mode by rememberSaveable { mutableStateOf(0) }
+    var chosenProtocol by rememberSaveable { mutableStateOf<CarProtocol?>(null) }
+    var chosenMode by rememberSaveable { mutableStateOf<Int?>(null) }
+    val protocol = chosenProtocol ?: defaults.carProtocol
+    val mode = chosenMode ?: defaults.linkMode.coerceIn(0, 2)
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -337,9 +348,9 @@ private fun CreateCarScreen(
                     title = stringResource(R.string.cars_protocol),
                     options = CarProtocol.entries.map { Option(stringResource(it.title)) },
                     chosen = CarProtocol.entries.indexOf(protocol)
-                ) { protocol = CarProtocol.entries[it] }
+                ) { chosenProtocol = CarProtocol.entries[it] }
                 if (protocol == CarProtocol.CARLIFE) {
-                    CarsChoice(stringResource(R.string.cars_transport), transportOptions(), mode) { mode = it }
+                    CarsChoice(stringResource(R.string.cars_transport), transportOptions(), mode) { chosenMode = it }
                 } else Text(
                     stringResource(R.string.cars_iccoa_transport),
                     style = MaterialTheme.typography.bodySmall,
@@ -348,7 +359,37 @@ private fun CreateCarScreen(
             }
         }
         item {
-            Button(onClick = { onCreate(name.trim(), model, protocol, mode) }, enabled = name.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
+            CarsSection(stringResource(R.string.settings_car_defaults)) {
+                val launch = defaults.openOnConnect.takeIf { it.isNotEmpty() }?.let { tileLabel(context, it) }
+                    ?: stringResource(R.string.connect_open_none)
+                Text(stringResource(R.string.cars_default_setting, stringResource(R.string.connect_open), launch),
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(defaultPictureSummary(defaults), style = MaterialTheme.typography.bodyMedium)
+                val auto = stringResource(if (defaults.autoConnect) R.string.state_on else R.string.state_off)
+                Text(stringResource(R.string.cars_default_setting, stringResource(R.string.cars_autoconnect), auto),
+                    style = MaterialTheme.typography.bodyMedium)
+                if (protocol == CarProtocol.CARLIFE) {
+                    Text(stringResource(R.string.cars_default_buffer, defaults.carAudioBufferSeconds),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                OutlinedButton(onClick = onOpenDefaults, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.cars_edit_defaults))
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = {
+                    if (onCreate(name.trim(), model, protocol, mode)) {
+                        name = ""
+                        model = CarModel.OTHER
+                        chosenProtocol = null
+                        chosenMode = null
+                    }
+                },
+                enabled = name.isNotBlank() && !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(stringResource(R.string.cars_create))
             }
         }

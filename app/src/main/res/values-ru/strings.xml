@@ -587,4 +587,11 @@
     <string name="picker_no_matches">Ничего не найдено</string>
     <string name="log_clear_question">Очистить записи на экране журнала?</string>
     <string name="log_latest">К последним</string>
+    <string name="settings_car_defaults">Настройки по умолчанию</string>
+    <string name="settings_car_defaults_about">Эти параметры получит каждый новый профиль автомобиля.</string>
+    <string name="cars_edit_defaults">Изменить настройки по умолчанию</string>
+    <string name="cars_default_picture">Изображение · %1$s, частота кадров %2$s</string>
+    <string name="cars_default_buffer">Буфер музыки CarLife · %1$d с</string>
+    <string name="cars_default_setting">%1$s · %2$s</string>
+    <string name="cars_default_picture_size">%1$d × %2$d</string>
 </resources>

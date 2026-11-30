@@ -10,6 +10,54 @@ import org.mockito.ArgumentMatchers.*
 import org.mockito.Mockito.*
 
 class CarProfilesTest {
+    @Test fun newCarInheritsTemplateOnceAndUsesExplicitConnectionChoices() {
+        val i = Installation()
+        val first = i.selected
+        val defaults = i.profiles.newCarDefaults
+        defaults.carAudioBufferSeconds = 17
+        defaults.openOnConnect = "music"
+        defaults.autoConnect = true
+        defaults.videoFps = 24
+        defaults.aaDensity = 160
+        defaults.carProtocol = CarProtocol.CARLIFE
+        defaults.linkMode = 1
+        defaults.carBtName = "Paired car"
+        defaults.musicBufferHistory = "Earlier session"
+
+        i.create(protocol = CarProtocol.ICCOA, linkMode = 2)
+        val created = i.selected
+        assertEquals(17, created.carAudioBufferSeconds)
+        assertEquals("music", created.openOnConnect)
+        assertTrue(created.autoConnect)
+        assertEquals(24, created.videoFps)
+        assertEquals(160, created.aaDensity)
+        assertEquals(CarProtocol.ICCOA, created.carProtocol)
+        assertEquals(2, created.linkMode)
+        assertEquals("", created.carBtName)
+        assertEquals("", created.musicBufferHistory)
+        assertFalse(first.autoConnect)
+        assertEquals(Prefs.DEFAULT_AUDIO_BUFFER_SECONDS, first.carAudioBufferSeconds)
+
+        defaults.carAudioBufferSeconds = 25
+        assertEquals(17, created.carAudioBufferSeconds)
+        i.create()
+        assertEquals(25, i.selected.carAudioBufferSeconds)
+    }
+
+    @Test fun fullBackupRestoresTemplateWithoutApplyingItToImportedCars() {
+        val source = Installation()
+        source.profiles.newCarDefaults.carAudioBufferSeconds = 17
+        val backup = Backup.everythingAllCars(source.profiles, source.selected)
+
+        val target = Installation()
+        target.profiles.newCarDefaults.openOnConnect = "music"
+        Backup.restore(target.selected, backup, profiles = target.profiles)
+        assertEquals(Prefs.DEFAULT_AUDIO_BUFFER_SECONDS, target.selected.carAudioBufferSeconds)
+        assertEquals("", target.profiles.newCarDefaults.openOnConnect)
+        target.create()
+        assertEquals(17, target.selected.carAudioBufferSeconds)
+    }
+
     @Test fun customMusicBufferIsSavedPerCarAndRestoredFromBackup() {
         val installation = Installation()
         val first = installation.selected

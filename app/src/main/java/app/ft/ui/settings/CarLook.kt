@@ -439,8 +439,7 @@ fun CarConnectSettings() {
 }
 
 @Composable
-internal fun OpenOnConnectSetting() {
-    val p = FTApp.instance.prefs
+internal fun OpenOnConnectSetting(p: app.ft.core.Prefs = FTApp.instance.prefs) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }

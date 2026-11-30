@@ -12,11 +12,30 @@ import app.ft.projection.VideoProfile
  * Settings listed in [PROFILE_KEYS] are stored per vehicle in `"ft-car-<id>"` (or `"ft"` for
  * [LEGACY_ID]); all other keys live in the shared `"ft"` store.
  */
-class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(context)) {
-    val profileId: String = vehicleProfileId.also { require(CarProfiles.isProfileId(it)) }
+class Prefs private constructor(context: Context, val profileId: String, private val newCarTemplate: Boolean) {
+    constructor(context: Context, vehicleProfileId: String = CarProfiles.selectedId(context)) :
+        this(context, vehicleProfileId.also { require(CarProfiles.isProfileId(it)) }, false)
+
     internal val global: SharedPreferences = context.getSharedPreferences("ft", Context.MODE_PRIVATE)
-    private val sp: SharedPreferences = if (profileId == LEGACY_ID) global else
-        context.getSharedPreferences(profileStoreName(profileId), Context.MODE_PRIVATE)
+    private val sp: SharedPreferences = when {
+        newCarTemplate -> context.getSharedPreferences("ft-new-car-defaults", Context.MODE_PRIVATE)
+        profileId == LEGACY_ID -> global
+        else -> context.getSharedPreferences(profileStoreName(profileId), Context.MODE_PRIVATE)
+    }
+
+    internal fun newCarValues(): Map<String, Any> {
+        check(newCarTemplate)
+        return Backup.portableValues(sp.all, NEW_CAR_KEYS)
+    }
+
+    internal fun restoreNewCarValues(values: Map<String, Any>): Int {
+        check(newCarTemplate)
+        val portable = Backup.portableValues(values, NEW_CAR_KEYS)
+        val editor = sp.edit().clear()
+        portable.forEach { (key, value) -> editor.putValue(key, value) }
+        editor.apply()
+        return portable.size
+    }
 
     private fun storeFor(key: String) = if (key in PROFILE_KEYS) sp else global
 
@@ -339,6 +358,19 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
             "carWidgets", "weatherFahrenheit", "speedMph", "carDayNight", "carNightBackground", "carNightAccent",
             "supercastOn", "supercastScreenOff", "supercastApps", "supercastWay", "supercastDockHidden", "supercastSplit"
         )
+        internal fun forNewCars(context: Context) = Prefs(context, "+defaults", true)
+
+        // Settings offered in the new-car template. Pairing details and session data stay with the car.
+        private val NEW_CAR_KEYS = VIDEO_PROFILE_INPUTS + setOf(
+            "carProtocol", "linkMode", "autoConnect", "carBtReconnect", "openOnConnect", "aaPrepareBeforeConnect",
+            "carDensity", "directions", "soundOverBluetooth", "muteWhileProjecting", "carAudioBufferSeconds",
+            "carSongInfo", "hideChatAudio", "iccoaMicGain",
+            "aaPhoneScreenOff", "aaClusterNavigation", AA_DRIVING_RESTRICTIONS, "aaShowReturnButton",
+            "aaMatchCar", "aaControlsLeft", "aaPort", "aaWidth", "aaHeight", "aaFps", "aaDensity", "aaDensityBoost167",
+            "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "gearReverse", "gearPark",
+            "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel"
+        )
+
         // Hardware-bound addresses excluded from backup exports in [all].
         private val LOCAL_IDENTITY_KEYS = setOf(
             "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision"
