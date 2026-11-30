@@ -17,10 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -85,6 +87,7 @@ import app.ft.aa.AaSwitch
 import app.ft.aa.AaStarterAccessibilityService
 import app.ft.core.CarAudioBus
 import app.ft.core.CarVoiceAssistant
+import app.ft.core.Links
 import app.ft.core.Prefs
 import app.ft.core.VoiceAssistant
 import app.ft.core.CarProtocol
@@ -179,7 +182,7 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
                 item(key = "connect") { Group { CarConnectSettings() } }
             }
             else -> {
-                if (page == SettingsPage.ANDROID_AUTO && !root) item { Group { AaSetup() } }
+                if (page == SettingsPage.ANDROID_AUTO) item { Group { AaSetup(FTApp.instance.prefs, root) } }
                 item { Group { PageContent(page) } }
             }
         }
@@ -236,7 +239,7 @@ private fun MadeBy() {
 
 
 @Composable
-private fun AaSetup() {
+private fun AaSetup(p: Prefs, root: Boolean) {
     val context = LocalContext.current
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -246,7 +249,70 @@ private fun AaSetup() {
     val installed = remember(resumed) { AaInstaller.installed(context) }
     val ownCopy = remember(resumed) { AaInstaller.weInstalledIt(context) }
     val serverOn = rememberAaServerOn()
-    if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    if (!root) {
+        if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    }
+
+    var stopOnDisconnect by remember { mutableStateOf(p.aaStopServerOnDisconnect) }
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = stopOnDisconnect,
+            role = Role.Checkbox,
+            onValueChange = {
+                stopOnDisconnect = it
+                p.aaStopServerOnDisconnect = it
+            }
+        ).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Checkbox(checked = stopOnDisconnect, onCheckedChange = null)
+        Column {
+            Text(stringResource(R.string.aa_stop_server_on_disconnect), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.aa_stop_server_on_disconnect_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    if (installed) AaCommandSettings(p)
+}
+
+@Composable
+private fun AaCommandSettings(p: Prefs) {
+    val context = LocalContext.current
+    var start by remember { mutableStateOf(p.aaServerStartLabel) }
+    var stop by remember { mutableStateOf(p.aaServerStopLabel) }
+    Text(stringResource(R.string.aa_command_names), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.aa_command_names_body), style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = { AaInstaller.openSettings(context) }) {
+        Text(stringResource(R.string.aa_open_aa))
+    }
+    TextSetting(stringResource(R.string.aa_start_command_name), start) {
+        start = it
+        p.aaServerStartLabel = it
+    }
+    TextSetting(stringResource(R.string.aa_stop_command_name), stop) {
+        stop = it
+        p.aaServerStopLabel = it
+    }
+    val title = stringResource(R.string.aa_command_report_title)
+    OutlinedButton(enabled = start.isNotBlank() || stop.isNotBlank(), onClick = {
+        val body = buildString {
+            appendLine("Android Auto: ${AaInstaller.version(context)}")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE}")
+            if (start.isNotBlank()) appendLine("Start: ${start.trim()}")
+            if (stop.isNotBlank()) appendLine("Stop: ${stop.trim()}")
+        }
+        val url = Uri.parse(Links.NEW_ISSUE).buildUpon()
+            .appendQueryParameter("title", title)
+            .appendQueryParameter("body", body)
+            .build()
+        Links.openOnPhone(context, url.toString())
+    }) {
+        Text(stringResource(R.string.aa_command_report))
+    }
 }
 
 @Composable

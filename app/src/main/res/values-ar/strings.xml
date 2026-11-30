@@ -572,4 +572,20 @@
     <string name="backup_saf_folder_none">ذاكرة التطبيق فقط</string>
     <string name="backup_saf_folder_about">سيتم نسخ النسخ الاحتياطية تلقائيًا إلى المجلد المحدد على Google Drive أو التخزين السحابي.</string>
     <string name="backup_saf_folder_clear">إعادة تعيين المجلد (حفظ محلي فقط)</string>
+    <string name="aa_stop_server_on_disconnect">إيقاف خادم Android Auto عند قطع الاتصال</string>
+    <string name="aa_stop_server_on_disconnect_body">عند إيقاف تشغيل مفتاح الاتصال، يوقف FT خادم Android Auto الذي شغّله على هذا الهاتف.</string>
+    <string name="aa_command_names">أسماء أوامر الخادم</string>
+    <string name="aa_command_names_body">في إعدادات Android Auto، افتح قائمة النقاط الثلاث في وضع المطوّر وأدخل اسم الأمر كما يظهر تمامًا. يظهر أمر التشغيل عندما يكون الخادم متوقفًا، وأمر الإيقاف عندما يكون قيد التشغيل. يتعرّف FT تلقائيًا على الأسماء المعروفة.</string>
+    <string name="aa_start_command_name">اسم أمر التشغيل</string>
+    <string name="aa_stop_command_name">اسم أمر الإيقاف</string>
+    <string name="aa_start_command_missing">لم يُعثر على أمر التشغيل</string>
+    <string name="aa_stop_command_missing">لم يُعثر على أمر الإيقاف</string>
+    <string name="aa_command_missing_body">قد يظهر الأمر باسم مختلف في إصدار Android Auto لديك. افتح إعدادات الخادم في FT لمعرفة كيفية العثور على الاسم وإضافته.</string>
+    <string name="aa_command_add">إضافة اسم الأمر</string>
+    <string name="aa_command_report">الإبلاغ عن أسماء الأوامر على GitHub</string>
+    <string name="aa_command_report_title">أسماء أوامر خادم Android Auto</string>
+    <string name="aa_server_stop_failed">تعذّر التأكد من إيقاف خادم Android Auto.</string>
+    <string name="home_more_actions">المزيد من الإجراءات</string>
+    <string name="app_exit">الخروج من التطبيق</string>
+    <string name="app_exiting">جارٍ إغلاق FT…</string>
 </resources>

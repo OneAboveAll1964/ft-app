@@ -27,8 +27,25 @@ class AaStarterAttemptTest {
     @Test fun startClickNeedsConfirmation() {
         val attempt = AaStarterAttempt(8000)
         assertEquals(Action.START, attempt.next(0, false, true, start = true))
+        assertEquals(Action.WAIT, attempt.next(1, false, true, stop = true))
         assertEquals(Action.WAIT, attempt.next(7999, false, true))
         assertEquals(Action.FAILED, attempt.next(8000, false, true))
+    }
+
+    @Test fun stopClicksOnlyStopAndWaitsForPortToClose() {
+        val attempt = AaStarterAttempt(8000, stopping = true)
+        assertEquals(Action.OPEN_MENU, attempt.next(0, false, true, serverOn = true, overflow = true))
+        assertEquals(Action.WAIT, attempt.next(1, false, true, start = true))
+        assertEquals(AaSwitch.Result.STOP_UNAVAILABLE, attempt.timeoutResult())
+        assertEquals(Action.STOP, attempt.next(2, false, true, stop = true))
+        assertEquals(Action.WAIT, attempt.next(3, false, true, stop = true))
+        assertEquals(Action.WAIT, attempt.next(4, false, false, serverOn = true))
+        assertEquals(Action.OFF, attempt.next(5, false, false, serverOn = false))
+    }
+
+    @Test fun observingAlreadyClosedPortStopsWithoutClicking() {
+        val attempt = AaStarterAttempt(8000, stopping = true)
+        assertEquals(Action.OFF, attempt.next(0, false, true, serverOn = false, stop = true))
     }
 
     @Test fun stopItemIsNeverToggledEvenIfStartAlsoExists() {

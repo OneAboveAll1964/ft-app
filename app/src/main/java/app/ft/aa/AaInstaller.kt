@@ -20,6 +20,7 @@ object AaInstaller {
 
     fun installed(context: Context) = info(context) != null
 
+    @Synchronized
     fun serverRunning(port: Int): Boolean {
         val probe = java.net.ServerSocket()
         return try {

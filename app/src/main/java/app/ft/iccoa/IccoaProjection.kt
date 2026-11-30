@@ -52,7 +52,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** FT's presentation and phone controls, independent of the ICCOA wire session. */
 class IccoaProjection(
@@ -428,7 +427,7 @@ class IccoaProjection(
         aaStartJob?.cancel()
         val reused = AaHeadUnitService.requestVideoFocus(true, "ICCOA start")
         aaStartJob = if (reused) null else scope.launch {
-            kotlinx.coroutines.runInterruptible(Dispatchers.IO) { AaKeep.switchOn(context) }
+            AaKeep.switchOn(context, requireAutoConnect = true)
             delay(1500)
             requestAaConnection()
         }

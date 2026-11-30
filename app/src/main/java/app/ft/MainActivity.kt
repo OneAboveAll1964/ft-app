@@ -30,16 +30,24 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -65,6 +73,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import app.ft.aa.AaInstaller
+import app.ft.aa.AaStarterAccessibilityService
+import app.ft.aa.AaSwitch
 import app.ft.projection.CarControls
 import app.ft.core.CarConnection
 import app.ft.core.DiagLog
@@ -86,6 +96,10 @@ import android.graphics.drawable.ColorDrawable
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ft.core.Looks
 import android.widget.Toast
 import app.ft.core.Backup
@@ -93,6 +107,7 @@ import app.ft.core.Lang
 import app.ft.core.Sizing
 import app.ft.ui.theme.Localized
 import app.ft.ui.theme.rememberDark
+import kotlinx.coroutines.Deferred
 
 enum class Screen(@StringRes val label: Int, val icon: ImageVector) {
     HOME(R.string.nav_home, Icons.Filled.Home),
@@ -103,6 +118,7 @@ enum class Screen(@StringRes val label: Int, val icon: ImageVector) {
 
 open class MainActivity : ComponentActivity() {
     private val app get() = application as FTApp
+    private val exitState by lazy { ViewModelProvider(this)[FtExitState::class.java] }
 
     private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK && r.data != null) {
@@ -131,6 +147,15 @@ open class MainActivity : ComponentActivity() {
         handleIntent(intent)
         if (app.prefs.autoConnect) CarConnection.startAuto(this)
         setContent {
+            val exitRequest = exitState.request
+            LaunchedEffect(exitRequest) {
+                if (exitRequest != null) {
+                    if (!exitRequest.await()) {
+                        Toast.makeText(this@MainActivity, Lang.str(R.string.aa_server_stop_failed), Toast.LENGTH_LONG).show()
+                    }
+                    finishAndRemoveTask()
+                }
+            }
             val dark = rememberDark()
             LaunchedEffect(dark) { applyBars(dark) }
             FTTheme(dark) {
@@ -146,9 +171,22 @@ open class MainActivity : ComponentActivity() {
                         onLater = { explainPermissions.value = false }
                     )
                     FTRoot(
+                        showAaHelp = exitRequest == null,
                         onOpenAccessibility = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                        onOpenOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                        onOpenOverlay = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
+                        onExit = {
+                            if (exitState.request == null) exitState.request = CarConnection.shutDownForExit(this)
+                        }
                     )
+                    if (exitRequest != null) {
+                        AlertDialog(
+                            onDismissRequest = {},
+                            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+                            title = { Text(stringResource(R.string.app_exiting)) },
+                            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                            confirmButton = {}
+                        )
+                    }
                 }
             }
         }
@@ -202,6 +240,10 @@ open class MainActivity : ComponentActivity() {
     }
 }
 
+internal class FtExitState : ViewModel() {
+    var request by mutableStateOf<Deferred<Boolean>?>(null)
+}
+
 /** The runtime permissions FT asks for at start, minus those already granted. */
 fun runtimePermissions(context: Context): Array<String> {
     val wanted = ArrayList<String>()
@@ -224,19 +266,20 @@ fun runtimePermissions(context: Context): Array<String> {
 }
 
 @Composable
-fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
+fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: () -> Unit, showAaHelp: Boolean = true) {
     val modern by app.ft.core.PhoneStyle.modern.collectAsState()
     androidx.compose.runtime.CompositionLocalProvider(LocalModernPhoneUi provides modern) {
-        FTRootContent(onOpenAccessibility, onOpenOverlay)
+        FTRootContent(onOpenAccessibility, onOpenOverlay, onExit, showAaHelp)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit) {
+private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: () -> Unit, showAaHelp: Boolean) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var settingsFromCars by rememberSaveable { mutableStateOf(false) }
+    var homeMenu by rememberSaveable { mutableStateOf(false) }
     var carPage by rememberSaveable { mutableStateOf<String?>(null) }
     val profiles by FTApp.instance.cars.state.collectAsState()
     val screenStates = rememberSaveableStateHolder()
@@ -252,6 +295,30 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
         else screen = Screen.HOME
     }
     BackHandler(enabled = screen != Screen.HOME) { back() }
+    val missingAaCommand by AaStarterAccessibilityService.missingCommand.collectAsStateWithLifecycle()
+    if (showAaHelp && missingAaCommand != null) {
+        AlertDialog(
+            onDismissRequest = AaStarterAccessibilityService::dismissMissingCommand,
+            title = {
+                Text(stringResource(if (missingAaCommand == AaSwitch.Result.STOP_UNAVAILABLE)
+                    R.string.aa_stop_command_missing else R.string.aa_start_command_missing))
+            },
+            text = { Text(stringResource(R.string.aa_command_missing_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    AaStarterAccessibilityService.dismissMissingCommand()
+                    if (screen != Screen.SETTINGS || settingsPage == null) settingsFromCars = screen == Screen.CARS
+                    settingsPage = SettingsPage.ANDROID_AUTO
+                    screen = Screen.SETTINGS
+                }) { Text(stringResource(R.string.aa_command_add)) }
+            },
+            dismissButton = {
+                TextButton(onClick = AaStarterAccessibilityService::dismissMissingCommand) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
+    }
     val barState = rememberTopAppBarState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior(barState)
     LaunchedEffect(screen, settingsPage) { barState.contentOffset = 0f }
@@ -284,6 +351,22 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                         IconButton(onClick = { DiagLog.clear() }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
                     }
                     if (!LocalModernPhoneUi.current || screen == Screen.SETTINGS) RootChip()
+                    if (screen == Screen.HOME) {
+                        Box {
+                            IconButton(onClick = { homeMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.home_more_actions))
+                            }
+                            DropdownMenu(expanded = homeMenu, onDismissRequest = { homeMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.app_exit)) },
+                                    onClick = {
+                                        homeMenu = false
+                                        onExit()
+                                    }
+                                )
+                            }
+                        }
+                    }
                 },
                 scrollBehavior = scroll
             )

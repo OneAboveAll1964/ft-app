@@ -240,7 +240,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
         }
         item {
             StatusCard(status, on) { want ->
-                if (!want) CarConnection.switchOff(context)
+                if (!want) CarConnection.switchOffFromHome(context)
                 else if (iccoaActions != null) iccoaActions.start(false)
                 else CarConnection.switchOn(context)
             }

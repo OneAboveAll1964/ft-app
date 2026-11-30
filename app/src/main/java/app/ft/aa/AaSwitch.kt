@@ -14,7 +14,6 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.ft.FTApp
 import app.ft.core.DiagLog
-import app.ft.core.Root
 import app.ft.carlife.CarLifeService
 import app.ft.carlife.CarLifeSession
 import java.util.concurrent.CompletableFuture
@@ -23,13 +22,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 object AaSwitch {
+    /** Outcome of a UI-assisted head unit server start or stop attempt. */
     enum class Result {
-        ON, LOCKED, NO_HELPER, NOT_INSTALLED, FAILED,
-        NO_AA_WINDOW, MENU_UNAVAILABLE, START_UNAVAILABLE, ACTION_REJECTED, NOT_CONFIRMED, FOCUS_LOST;
+        ON, OFF, LOCKED, NO_HELPER, NOT_INSTALLED, FAILED,
+        NO_AA_WINDOW, MENU_UNAVAILABLE, START_UNAVAILABLE, STOP_UNAVAILABLE, ACTION_REJECTED, NOT_CONFIRMED, FOCUS_LOST;
 
-        val failedAttempt: Boolean get() = this !in setOf(ON, LOCKED, NO_HELPER, NOT_INSTALLED)
+        /** True when a UI attempt actually ran and failed, warranting per-profile suppression. */
+        val failedAttempt: Boolean get() = this !in setOf(ON, OFF, LOCKED, NO_HELPER, NOT_INSTALLED)
     }
 
     fun isStarterServiceEnabled(context: Context): Boolean {
@@ -37,8 +41,6 @@ object AaSwitch {
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         return enabled.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == expected }
     }
-
-    fun canTap(): Boolean = AaStarterAccessibilityService.instance != null && isStarterServiceEnabled(FTApp.instance)
 
     fun openAccessibilitySettings(context: Context) {
         val component = ComponentName(context, AaStarterAccessibilityService::class.java)
@@ -50,40 +52,57 @@ object AaSwitch {
         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    /** Blocking entry point for existing IO callers. The service owns every UI action on main. */
-    fun start(context: Context): Result {
+    /** Calls [onStarted] after an accepted start click followed by a probe finding the port open. */
+    internal fun start(context: Context, port: Int, onStarted: (Int) -> Unit): Result =
+        switch(context, stopping = false, requestedPort = port, onStarted = onStarted)
+
+    /** Stops the Google Android Auto head unit server and checks that its port became free. Call from IO. */
+    internal fun stop(context: Context, port: Int): Result =
+        switch(context, stopping = true, requestedPort = port)
+
+    private fun switch(
+        context: Context,
+        stopping: Boolean,
+        requestedPort: Int,
+        onStarted: (Int) -> Unit = {}
+    ): Result {
         if (Thread.currentThread().isInterrupted) return Result.FAILED
         if (Looper.myLooper() == Looper.getMainLooper()) return Result.FAILED
-        val port = FTApp.instance.prefs.aaSelfPort
-        if (AaInstaller.serverRunning(port)) return Result.ON
-        DiagLog.i("AA", "Android Auto starter requested; enabled=${isStarterServiceEnabled(context)} connected=${AaStarterAccessibilityService.connected.value}")
+        val port = requestedPort
+        if (AaInstaller.serverRunning(port) == !stopping) return if (stopping) Result.OFF else Result.ON
+        DiagLog.i("AA", "Switching Android Auto head-unit server via accessibility helper | stopping=$stopping enabled=${isStarterServiceEnabled(context)} connected=${AaStarterAccessibilityService.connected.value}")
         val service = AaStarterAccessibilityService.instance ?: return Result.NO_HELPER
         if (!isStarterServiceEnabled(context)) return Result.NO_HELPER
-        if (AaInstaller.settingsPackage(context) != AaInstaller.GEARHEAD || AaInstaller.stub(context)) return Result.NOT_INSTALLED
+        val installed = if (stopping) AaInstaller.installed(context) else AaInstaller.settingsPackage(context) == AaInstaller.GEARHEAD
+        if (!installed || AaInstaller.stub(context)) return Result.NOT_INSTALLED
         if (locked(context)) return Result.LOCKED
-        val answer = CompletableFuture<Result>()
+        val answer = CompletableFuture<Pair<Result, Boolean>>()
         val token = Any()
         val handler = Handler(Looper.getMainLooper())
         handler.post {
             if (answer.isDone) return@post
             try {
                 if (AaStarterAccessibilityService.instance !== service || !isStarterServiceEnabled(context)) {
-                    answer.complete(Result.NO_HELPER)
+                    answer.complete(Result.NO_HELPER to false)
                 } else if (locked(context)) {
-                    answer.complete(Result.LOCKED)
-                } else if (!service.armForLaunch(token, port) { answer.complete(it) }) {
-                    answer.complete(Result.FAILED)
+                    answer.complete(Result.LOCKED to false)
+                } else if (!service.armForLaunch(token, port, stopping) { result, started ->
+                        answer.complete(result to started)
+                    }) {
+                    answer.complete(Result.FAILED to false)
                 } else if (!AaInstaller.openStarterSettings(context)) {
                     service.cancel(token)
                 }
             } catch (e: Exception) {
                 DiagLog.w("AA", "opening Android Auto starter failed (${e.javaClass.simpleName})")
                 service.cancel(token)
-                answer.complete(Result.FAILED)
+                answer.complete(Result.FAILED to false)
             }
         }
         return try {
-            answer.get(AaStarterAccessibilityService.TIMEOUT_MS + 2_000, TimeUnit.MILLISECONDS)
+            val (result, started) = answer.get(AaStarterAccessibilityService.TIMEOUT_MS + 2_000, TimeUnit.MILLISECONDS)
+            if (started) onStarted(port)
+            result
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             Result.FAILED
@@ -111,14 +130,16 @@ object AaKeep {
     @Volatile private var stubSaid = false
 
     fun poke(context: Context) {
+        if (!FTApp.instance.prefs.autoConnect) return
         if (CarLifeService.state.value.session !is CarLifeSession.State.Projecting) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastTry < GAP_MS || now < restUntil) return
         lastTry = now
-        scope.launch { switchOn(context) }
+        scope.launch { switchOn(context, requireAutoConnect = true) }
     }
 
-    private val one = Any()
+    // Serializes switchOnNow() calls so root/accessibility toggles never overlap.
+    private val one = Mutex()
 
     @Volatile private var failedPreparationProfile: String? = null
 
@@ -137,12 +158,15 @@ object AaKeep {
     internal fun preparationFailed(profileId: String, enabled: Boolean): Boolean =
         enabled && failedPreparationProfile == profileId
 
-    fun switchOn(context: Context): Boolean = synchronized(one) {
-        // Cancellation can happen while a caller is waiting to enter this monitor.
-        if (Thread.currentThread().isInterrupted) false else switchOnNow(context)
+    /** Synchronously ensures AA's head unit server is up via root or accessibility, returning true if active. */
+    suspend fun switchOn(context: Context, requireAutoConnect: Boolean = false): Boolean {
+        if (Thread.currentThread().isInterrupted) return false
+        return withContext(Dispatchers.IO) {
+            one.withLock { switchOnNow(context, requireAutoConnect) }
+        }
     }
 
-    private fun switchOnNow(context: Context): Boolean {
+    private suspend fun switchOnNow(context: Context, requireAutoConnect: Boolean): Boolean {
         val app = context.applicationContext
         if (AaInstaller.serverRunning(FTApp.instance.prefs.aaSelfPort)) return true
         val prefs = FTApp.instance.prefs
@@ -155,17 +179,14 @@ object AaKeep {
             return false
         }
         if (SystemClock.elapsedRealtime() < restUntil) return false
-        val on = when {
-            Root.granted -> Root.startAaServer(app)
-            !AaSwitch.canTap() -> return false
-            else -> when (AaSwitch.start(app)) {
-                AaSwitch.Result.ON -> true
-                AaSwitch.Result.LOCKED -> {
-                    whenUnlocked(app)
-                    return false
-                }
-                else -> false
+        val on = when (AaServerLifecycle.start(app, prefs.aaSelfPort, requireAutoConnect, prefs.profileId)) {
+            AaSwitch.Result.ON -> true
+            AaSwitch.Result.LOCKED -> {
+                whenUnlocked(app)
+                return false
             }
+            AaSwitch.Result.NO_HELPER -> return false
+            else -> false
         }
         restUntil = if (on) 0L else SystemClock.elapsedRealtime() + REST_MS
         return on
@@ -178,7 +199,9 @@ object AaKeep {
             override fun onReceive(c: Context, intent: Intent) {
                 runCatching { context.unregisterReceiver(this) }
                 waiting = null
-                if (FTApp.instance.prefs.autoConnect && AaHeadUnitService.isBusy) scope.launch { switchOn(context) }
+                if (FTApp.instance.prefs.autoConnect && AaHeadUnitService.isBusy) scope.launch {
+                    switchOn(context, requireAutoConnect = true)
+                }
             }
         }
         waiting = receiver

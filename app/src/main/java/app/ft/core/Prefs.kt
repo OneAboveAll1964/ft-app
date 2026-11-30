@@ -144,6 +144,9 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var aaBluetooth: Boolean get() = bool("aaBluetooth", false); set(v) = set("aaBluetooth", v)
     var aaPackage: String get() = str("aaPackage", "com.google.android.projection.gearhead"); set(v) = set("aaPackage", v)
     var aaServerPackage: String get() = str("aaServerPackage", ""); set(v) = set("aaServerPackage", v)
+    var aaStopServerOnDisconnect: Boolean get() = bool("aaStopServerOnDisconnect", false); set(v) = set("aaStopServerOnDisconnect", v)
+    var aaServerStartLabel: String get() = str("aaServerStartLabel", ""); set(v) = set("aaServerStartLabel", v)
+    var aaServerStopLabel: String get() = str("aaServerStopLabel", ""); set(v) = set("aaServerStopLabel", v)
     var aaAutoStart: Boolean get() = bool("aaAutoStart", false); set(v) = set("aaAutoStart", v)
     var aaOnly: Boolean get() = bool("aaOnly", false); set(v) = set("aaOnly", v)
     val shouldAutoStartAa: Boolean get() = aaOnly || aaAutoStart

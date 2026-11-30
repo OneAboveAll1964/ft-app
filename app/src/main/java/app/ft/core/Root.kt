@@ -130,22 +130,6 @@ object Root {
 
     fun stopHotspot() = ok("cmd wifi stop-softap")
 
-    fun aaServerUp(): Boolean {
-        return app.ft.aa.AaInstaller.serverRunning(app.ft.FTApp.instance.prefs.aaSelfPort)
-    }
-
-    fun startAaServer(context: android.content.Context? = null): Boolean {
-        if (aaServerUp()) return true
-        if (context == null) return false
-        app.ft.aa.AaInstaller.settingsPackage(context)?.let { if (app.ft.aa.AaInstaller.stub(context, it)) return false }
-        if (app.ft.aa.AaServer.start(context)) return true
-        return app.ft.aa.AaSwitch.canTap() && app.ft.aa.AaSwitch.start(context) == app.ft.aa.AaSwitch.Result.ON
-    }
-
-    fun stopAaServer(context: android.content.Context? = null): Boolean {
-        if (!aaServerUp()) return true
-        return context != null && app.ft.aa.AaServer.stop(context)
-    }
     private fun probe(): Out? {
         findBinary() ?: return null
         return run("id")

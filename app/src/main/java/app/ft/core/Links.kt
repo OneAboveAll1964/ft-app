@@ -9,6 +9,7 @@ import android.view.Display
 object Links {
     const val GITHUB = "https://github.com/OneAboveAll1964"
     const val RELEASES = "https://github.com/mykolaq/ft-app/releases"
+    const val NEW_ISSUE = "https://github.com/OneAboveAll1964/ft-app/issues/new"
 
     fun openOnPhone(context: Context, url: String) {
         val app = context.applicationContext

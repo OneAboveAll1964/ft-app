@@ -1,6 +1,7 @@
 package app.ft.aa
 
 import android.content.Context
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +14,8 @@ class AaStarterCancellationTest {
         val context = mock(Context::class.java)
         Thread.currentThread().interrupt()
         try {
-            assertEquals(AaSwitch.Result.FAILED, AaSwitch.start(context))
+            assertEquals(AaSwitch.Result.FAILED, AaSwitch.start(context, 5277) {})
+            assertEquals(AaSwitch.Result.FAILED, AaSwitch.stop(context, 5277))
             assertTrue(Thread.currentThread().isInterrupted)
             verifyNoInteractions(context)
         } finally {
@@ -21,7 +23,7 @@ class AaStarterCancellationTest {
         }
     }
 
-    @Test fun interruptedCallerCannotStartAutomaticAttempt() {
+    @Test fun interruptedCallerCannotStartAutomaticAttempt() = runBlocking {
         val context = mock(Context::class.java)
         Thread.currentThread().interrupt()
         try {

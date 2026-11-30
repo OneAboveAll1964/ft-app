@@ -66,7 +66,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ft.FTApp
 import app.ft.R
-import app.ft.core.Root
+import app.ft.aa.AaServerLifecycle
 import app.ft.aa.AaInstaller
 import app.ft.aa.AaSwitch
 import app.ft.aa.AaStarterAccessibilityService
@@ -74,7 +74,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 
@@ -173,13 +172,7 @@ fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
                     switching = true
                     scope.launch {
                         try {
-                            val result = runInterruptible(Dispatchers.IO) {
-                                if (root) {
-                                    if (Root.startAaServer(context)) AaSwitch.Result.ON else AaSwitch.Result.FAILED
-                                } else {
-                                    AaSwitch.start(context)
-                                }
-                            }
+                            val result = AaServerLifecycle.start(context, FTApp.instance.prefs.aaSelfPort)
                             failure = result.takeUnless { it == AaSwitch.Result.ON }
                         } finally {
                             switching = false

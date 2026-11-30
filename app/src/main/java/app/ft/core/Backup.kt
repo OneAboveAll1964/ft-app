@@ -22,6 +22,7 @@ object Backup {
         "aaDensityBoost167", "aaPhoneScreenOff", "aaControlsLeft", "aaClusterNavigation", Prefs.AA_DRIVING_RESTRICTIONS, "aaMatchCar",
         "encoderSavePower", "carSizedApps", "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio",
         "aaBluetooth", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "carClock24",
+        "aaStopServerOnDisconnect",
         "carShowLink", "carSongInfo", "modernPhoneUi", "autoConnect", "carBtReconnect",
         "showOtherDevicesInLogs", "vehicleCoordinateLogging", "swapTrackKeys", "carP2pAutoRole", "carP2pPhoneGroup",
         "carInfoRight", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
@@ -29,6 +30,7 @@ object Backup {
     )
     private val stringKeys = setOf(
         "aaPackage", "aaServerPackage", "carBackground", "carTiles", "language", "carName", "carProtocol",
+        "aaServerStartLabel", "aaServerStopLabel",
         "carP2pName", "carBtName", "pkgMaps", "pkgMusic", "pkgVideo", "pkgPhone", "carWidgets",
         "carNightBackground", "openOnConnect", "openOnConnectSecond", "supercastApps"
     )
