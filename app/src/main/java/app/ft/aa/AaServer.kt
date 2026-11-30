@@ -18,24 +18,23 @@ object AaServer {
 
     private data class Part(val kind: Kind, val name: String)
 
-    /** Returns true if Android Auto's head unit server socket/process is currently up. */
-    fun up(): Boolean = Root.aaServerUp()
-
     /**
      * Attempts to start the known head unit service directly via `am` under root,
      * trying foreground-service start first and falling back to `startservice`.
      */
-    fun start(context: Context): Boolean {
-        if (up()) return true
+    internal fun start(context: Context, port: Int, onStarted: () -> Unit): Boolean {
+        if (AaInstaller.serverRunning(port)) return true
         if (!Root.granted) return false
         // A different AA version must fail closed, rather than launch vaguely named activities or receivers.
         for (part in look(context).filter { it.kind == Kind.SERVICE && it.name == KNOWN }) {
             val component = "$PACKAGE/${part.name}"
             val tried = listOf("am start-foreground-service -n $component", "am startservice -n $component")
+            var commandAccepted = false
             for (command in tried) {
-                Root.runAaCommand(command)
-                if (settles()) {
-                    DiagLog.i(TAG, "Started Android Auto head-unit server directly via root without UI interaction | service=${part.name.substringAfterLast('.')} cmd=${command.substringBefore(" -n")}")
+                if (Root.runAaCommand(command)) commandAccepted = true
+                if (settles(port)) {
+                    if (commandAccepted) onStarted()
+                    DiagLog.i(TAG, "Android Auto head-unit server is listening after root start attempt | port=$port commandAccepted=$commandAccepted")
                     return true
                 }
             }
@@ -45,11 +44,11 @@ object AaServer {
     }
 
     /** Stops the known head unit service under root and waits briefly for it to exit. */
-    fun stop(context: Context): Boolean {
-        if (!up()) return true
+    internal fun stop(port: Int): Boolean {
+        if (!AaInstaller.serverRunning(port)) return true
         if (!Root.granted) return false
         Root.runAaCommand("am stopservice -n $PACKAGE/$KNOWN")
-        if (gone()) {
+        if (gone(port)) {
             DiagLog.i(TAG, "Stopped Android Auto head-unit server via root | service=${KNOWN.substringAfterLast('.')}")
             return true
         }
@@ -57,19 +56,19 @@ object AaServer {
     }
 
     // Poll up to ~2.4 s for the head unit server to go down after stopservice.
-    private fun gone(): Boolean {
+    private fun gone(port: Int): Boolean {
         repeat(24) {
             Thread.sleep(100)
-            if (!up()) return true
+            if (!AaInstaller.serverRunning(port)) return true
         }
         return false
     }
 
     // Poll up to ~2.0 s for the head unit server socket/process to come up.
-    private fun settles(): Boolean {
+    private fun settles(port: Int): Boolean {
         repeat(20) {
             Thread.sleep(100)
-            if (up()) return true
+            if (AaInstaller.serverRunning(port)) return true
         }
         return false
     }

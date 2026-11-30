@@ -596,4 +596,20 @@
     <string name="cars_default_buffer">بەفەرا موزیکا CarLife · %1$d چرکە</string>
     <string name="car_audio_buffer_input">مەزناهیا بافەری، چرکە</string>
     <string name="settings_aa_setup_title">سێرڤەرێ Android Auto</string>
+    <string name="aa_stop_server_on_disconnect">راوەستاندنا سێرڤەرێ Android Auto د دەمێ پچڕاندنا گرێدانێ دا</string>
+    <string name="aa_stop_server_on_disconnect_body">دەمێ تو دوگمەیا گرێدانێ ڤەدکوژی، FT وێ سێرڤەرێ Android Auto راوەستینیت کو ل سەر ڤی تەلەفۆنی پێخستییە.</string>
+    <string name="aa_command_names">ناڤێن فەرمانێن سێرڤەری</string>
+    <string name="aa_command_names_body">د ڕێکخستنێن Android Auto دا، د دۆخێ گەشەپێدەری دا لیستا سێ خالان ڤەکە و ناڤێ فەرمانێ هەروەک د لیستێ دا دیار دبیت بنڤیسە. فەرمانا پێخستنێ دەمێ سێرڤەر ڤەکوژاندی بیت دیار دبیت و فەرمانا راوەستاندنێ دەمێ سێرڤەر کار دکەت. FT ناڤێن ناسکری ب شێوەیەکێ خۆکار دناسیت.</string>
+    <string name="aa_start_command_name">ناڤێ فەرمانا پێخستنێ</string>
+    <string name="aa_stop_command_name">ناڤێ فەرمانا راوەستاندنێ</string>
+    <string name="aa_start_command_missing">فەرمانا پێخستنێ نەهاتە دیتن</string>
+    <string name="aa_stop_command_missing">فەرمانا راوەستاندنێ نەهاتە دیتن</string>
+    <string name="aa_command_missing_body">دبیت فەرمان د ڤەشانا تە یا Android Auto دا ناڤەکێ دی هەبیت. ڕێکخستنێن سێرڤەری د FT دا ڤەکە بۆ فێربوونا دیتن و زێدەکرنا ناڤی.</string>
+    <string name="aa_command_add">زێدەکرنا ناڤێ فەرمانێ</string>
+    <string name="aa_command_report">راگەهاندنا ناڤێن فەرمانان ل GitHub</string>
+    <string name="aa_command_report_title">ناڤێن فەرمانێن سێرڤەرێ Android Auto</string>
+    <string name="aa_server_stop_failed">نەهاتە پشتڕاستکرن کو سێرڤەرێ Android Auto راوەستیا.</string>
+    <string name="home_more_actions">کریارێن دی</string>
+    <string name="app_exit">دەرکەفتن ژ بەرنامەیێ</string>
+    <string name="app_exiting">FT دهێتە گرتن…</string>
 </resources>

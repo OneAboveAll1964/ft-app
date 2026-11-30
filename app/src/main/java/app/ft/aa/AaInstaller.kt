@@ -26,6 +26,7 @@ object AaInstaller {
      * Probes whether something is already listening on loopback [port] by attempting an exclusive
      * bind; a [java.net.BindException] indicates the AA head-unit server port is occupied.
      */
+    @Synchronized
     fun serverRunning(port: Int): Boolean {
         val probe = java.net.ServerSocket()
         return try {

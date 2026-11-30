@@ -596,4 +596,20 @@
     <string name="cars_default_picture_size">%1$d × %2$d</string>
     <string name="car_audio_buffer_input">قەبارەی بافەر، چرکە</string>
     <string name="settings_aa_setup_title">سێرڤەری Android Auto</string>
+    <string name="aa_stop_server_on_disconnect">وەستاندنی سێرڤەری Android Auto لە کاتی پچڕاندنی پەیوەندی</string>
+    <string name="aa_stop_server_on_disconnect_body">کاتێک دوگمەی پەیوەندی دەکوژێنیتەوە، FT ئەو سێرڤەرەی Android Auto دەوەستێنێت کە لەم تەلەفۆنە چالاکی کردووە.</string>
+    <string name="aa_command_names">ناوی فرمانەکانی سێرڤەر</string>
+    <string name="aa_command_names_body">لە ڕێکخستنەکانی Android Auto، لە دۆخی گەشەپێدەر لیستی سێ خاڵ بکەرەوە و ناوی فرمانەکە وەک خۆی بنووسە. فرمانی دەستپێکردن کاتێک دەردەکەوێت کە سێرڤەرەکە وەستاوە و فرمانی وەستاندن کاتێک کە کار دەکات. FT خۆکارانە ناوە ناسراوەکان دەناسێتەوە.</string>
+    <string name="aa_start_command_name">ناوی فرمانی دەستپێکردن</string>
+    <string name="aa_stop_command_name">ناوی فرمانی وەستاندن</string>
+    <string name="aa_start_command_missing">فرمانی دەستپێکردن نەدۆزرایەوە</string>
+    <string name="aa_stop_command_missing">فرمانی وەستاندن نەدۆزرایەوە</string>
+    <string name="aa_command_missing_body">لەوانەیە لە وەشانی Android Auto ـەکەتدا فرمانەکە ناوێکی دیکەی هەبێت. ڕێکخستنەکانی سێرڤەر لە FT بکەرەوە بۆ زانینی چۆنیەتی دۆزینەوە و زیادکردنی ناوەکە.</string>
+    <string name="aa_command_add">زیادکردنی ناوی فرمان</string>
+    <string name="aa_command_report">ڕاگەیاندنی ناوی فرمانەکان لە GitHub</string>
+    <string name="aa_command_report_title">ناوی فرمانەکانی سێرڤەری Android Auto</string>
+    <string name="aa_server_stop_failed">نەتوانرا پشتڕاست بکرێتەوە کە سێرڤەری Android Auto وەستاوە.</string>
+    <string name="home_more_actions">کردارەکانی دیکە</string>
+    <string name="app_exit">دەرچوون لە بەرنامە</string>
+    <string name="app_exiting">FT دادەخرێت…</string>
 </resources>

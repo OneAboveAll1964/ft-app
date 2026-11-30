@@ -77,7 +77,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.runInterruptible
 import app.ft.aa.AaConnectionPreparation
 import app.ft.core.ConnectionPreparation
 import app.ft.core.Lang
@@ -1980,7 +1979,7 @@ class CarLifeService : Service() {
         aaStartJob = if (reused) null else scope.launch {
             if (!AaInstaller.serverRunning(prefs.aaSelfPort)) {
                 DiagLog.i(tag, if (Root.granted) "Starting Android Auto head unit server via root" else "Starting Android Auto head unit server via accessibility")
-                runInterruptible(Dispatchers.IO) { AaKeep.switchOn(this@CarLifeService) }
+                AaKeep.switchOn(this@CarLifeService)
             }
             delay(1500)
             askAndroidAutoToConnect()

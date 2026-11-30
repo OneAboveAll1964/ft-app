@@ -10,6 +10,7 @@ import android.view.Display
 object Links {
     const val GITHUB = "https://github.com/OneAboveAll1964"
     const val RELEASES = "https://github.com/mykolaq/ft-app/releases"
+    const val NEW_ISSUE = "https://github.com/mykolaq/ft-app/issues/new"
 
     /**
      * Opens [url] in a browser on [Display.DEFAULT_DISPLAY].

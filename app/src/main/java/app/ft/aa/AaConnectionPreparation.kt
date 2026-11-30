@@ -5,10 +5,7 @@ import app.ft.FTApp
 import app.ft.R
 import app.ft.core.DiagLog
 import app.ft.core.Prefs
-import app.ft.core.Root
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 
 /**
  * Pre-connection helper that ensures Android Auto's local server/bridge is ready before
@@ -38,16 +35,7 @@ object AaConnectionPreparation {
         AaKeep.preparing()
         report(Status.CHECKING)
         val result = try {
-            runInterruptible(Dispatchers.IO) {
-                // Prefer reusing an already-running server; otherwise start via root or AaSwitch.
-                when {
-                    AaInstaller.serverRunning(prefs.aaSelfPort) -> AaSwitch.Result.ON
-                    !AaInstaller.installed(context) || AaInstaller.stub(context) -> AaSwitch.Result.NOT_INSTALLED
-                    Root.granted && AaServer.start(context) -> AaSwitch.Result.ON
-                    AaSwitch.locked(context) -> AaSwitch.Result.LOCKED
-                    else -> AaSwitch.start(context)
-                }
-            }
+            AaServerLifecycle.start(context, prefs.aaSelfPort, profileId = prefs.profileId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -79,5 +67,6 @@ object AaConnectionPreparation {
         AaSwitch.Result.NOT_CONFIRMED -> "Android Auto head-unit server did not start within timeout"
         AaSwitch.Result.FOCUS_LOST -> "Android Auto window lost focus during preparation"
         AaSwitch.Result.FAILED -> "Android Auto head-unit server preparation failed"
+        AaSwitch.Result.OFF, AaSwitch.Result.STOP_UNAVAILABLE -> "Unexpected shutdown result during Android Auto preparation"
     }
 }
