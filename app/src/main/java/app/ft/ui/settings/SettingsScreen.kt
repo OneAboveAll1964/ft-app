@@ -17,10 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -85,6 +87,7 @@ import app.ft.aa.AaSwitch
 import app.ft.aa.AaStarterAccessibilityService
 import app.ft.core.CarAudioBus
 import app.ft.core.CarVoiceAssistant
+import app.ft.core.Links
 import app.ft.core.Prefs
 import app.ft.core.VoiceAssistant
 import app.ft.core.CarProtocol
@@ -179,7 +182,7 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
                 item(key = "connect") { Group { CarConnectSettings() } }
             }
             else -> {
-                if (page == SettingsPage.ANDROID_AUTO && !root) item { Group { AaSetup() } }
+                if (page == SettingsPage.ANDROID_AUTO) item { Group { AaSetup(FTApp.instance.prefs, root) } }
                 item { Group { PageContent(page) } }
             }
         }
@@ -218,6 +221,11 @@ private fun MadeBy() {
         }) {
             Text(stringResource(R.string.made_by, "OneAboveAll1964"), style = MaterialTheme.typography.titleSmall)
         }
+        Text(
+            stringResource(R.string.about_development_help),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         if (version.isNotBlank() && app.ft.BuildConfig.PLAY) {
             // Google Play builds update only through Play, so the version does not link to other downloads.
             Text("FT $version", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(8.dp))
@@ -231,7 +239,7 @@ private fun MadeBy() {
 
 
 @Composable
-private fun AaSetup() {
+private fun AaSetup(p: Prefs, root: Boolean) {
     val context = LocalContext.current
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -241,7 +249,70 @@ private fun AaSetup() {
     val installed = remember(resumed) { AaInstaller.installed(context) }
     val ownCopy = remember(resumed) { AaInstaller.weInstalledIt(context) }
     val serverOn = rememberAaServerOn()
-    if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    if (!root) {
+        if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    }
+
+    var stopOnDisconnect by remember { mutableStateOf(p.aaStopServerOnDisconnect) }
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = stopOnDisconnect,
+            role = Role.Checkbox,
+            onValueChange = {
+                stopOnDisconnect = it
+                p.aaStopServerOnDisconnect = it
+            }
+        ).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Checkbox(checked = stopOnDisconnect, onCheckedChange = null)
+        Column {
+            Text(stringResource(R.string.aa_stop_server_on_disconnect), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.aa_stop_server_on_disconnect_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    if (installed) AaCommandSettings(p)
+}
+
+@Composable
+private fun AaCommandSettings(p: Prefs) {
+    val context = LocalContext.current
+    var start by remember { mutableStateOf(p.aaServerStartLabel) }
+    var stop by remember { mutableStateOf(p.aaServerStopLabel) }
+    Text(stringResource(R.string.aa_command_names), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.aa_command_names_body), style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = { AaInstaller.openSettings(context) }) {
+        Text(stringResource(R.string.aa_open_aa))
+    }
+    TextSetting(stringResource(R.string.aa_start_command_name), start) {
+        start = it
+        p.aaServerStartLabel = it
+    }
+    TextSetting(stringResource(R.string.aa_stop_command_name), stop) {
+        stop = it
+        p.aaServerStopLabel = it
+    }
+    val title = stringResource(R.string.aa_command_report_title)
+    OutlinedButton(enabled = start.isNotBlank() || stop.isNotBlank(), onClick = {
+        val body = buildString {
+            appendLine("Android Auto: ${AaInstaller.version(context)}")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE}")
+            if (start.isNotBlank()) appendLine("Start: ${start.trim()}")
+            if (stop.isNotBlank()) appendLine("Stop: ${stop.trim()}")
+        }
+        val url = Uri.parse(Links.NEW_ISSUE).buildUpon()
+            .appendQueryParameter("title", title)
+            .appendQueryParameter("body", body)
+            .build()
+        Links.openOnPhone(context, url.toString())
+    }) {
+        Text(stringResource(R.string.aa_command_report))
+    }
 }
 
 @Composable
@@ -277,6 +348,10 @@ private fun PageContent(page: SettingsPage) {
                 TextSetting(stringResource(R.string.car_bt_label), p.carBtName) { p.carBtName = it }
                 TextSetting(stringResource(R.string.car_pin_label), p.carWpsPin) { p.carWpsPin = it }
                 CarJoinTimeoutSetting(p.carJoinTimeoutSeconds) { p.carJoinTimeoutSeconds = it }
+                BoolSetting(stringResource(R.string.car_p2p_auto_role), p.carP2pAutoRole,
+                    detail = stringResource(R.string.car_p2p_auto_role_about)) { p.carP2pAutoRole = it }
+                BoolSetting(stringResource(R.string.car_p2p_phone_group), p.carP2pPhoneGroup,
+                    detail = stringResource(R.string.car_p2p_phone_group_about)) { p.carP2pPhoneGroup = it }
                 BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
                 Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                 Text(
@@ -302,6 +377,8 @@ private fun PageContent(page: SettingsPage) {
             AaPhoneScreenSetting(p)
             BoolSetting(stringResource(R.string.aa_cluster_navigation), p.aaClusterNavigation,
                 detail = stringResource(R.string.aa_cluster_navigation_body)) { p.aaClusterNavigation = it }
+            BoolSetting(stringResource(R.string.aa_driving_restrictions), p.aaDrivingRestrictions,
+                detail = stringResource(R.string.aa_driving_restrictions_body)) { p.aaDrivingRestrictions = it }
             BoolSetting(stringResource(R.string.aa_show_return_button), p.aaShowReturnButton) {
                 p.aaShowReturnButton = it
                 CarStyles.reload()

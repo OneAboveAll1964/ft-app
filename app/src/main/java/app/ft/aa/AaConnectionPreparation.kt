@@ -5,10 +5,7 @@ import app.ft.FTApp
 import app.ft.R
 import app.ft.core.DiagLog
 import app.ft.core.Prefs
-import app.ft.core.Root
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 
 object AaConnectionPreparation {
     enum class Status(val message: Int) {
@@ -28,15 +25,7 @@ object AaConnectionPreparation {
         AaKeep.preparing()
         report(Status.CHECKING)
         val result = try {
-            runInterruptible(Dispatchers.IO) {
-                when {
-                    AaInstaller.serverRunning(prefs.aaSelfPort) -> AaSwitch.Result.ON
-                    !AaInstaller.installed(context) || AaInstaller.stub(context) -> AaSwitch.Result.NOT_INSTALLED
-                    Root.granted && AaServer.start(context) -> AaSwitch.Result.ON
-                    AaSwitch.locked(context) -> AaSwitch.Result.LOCKED
-                    else -> AaSwitch.start(context)
-                }
-            }
+            AaServerLifecycle.start(context, prefs.aaSelfPort, profileId = prefs.profileId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

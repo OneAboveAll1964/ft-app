@@ -22,7 +22,8 @@ class AaStarterNodesTest {
 
     @Test fun findsEnglishAndRussianExactLabels() {
         for ((start, stop) in listOf("Start head unit server" to "Stop head unit server",
-            "Запустить сервер головного устройства" to "Остановить сервер головного устройства")) {
+            "Запустить сервер головного устройства" to "Остановить сервер головного устройства",
+            "Вкл. сервер головного устр-ва" to "Остановить сервер головного устройства")) {
             val root = node()
             val first = node(start)
             val second = node(stop)
@@ -38,6 +39,39 @@ class AaStarterNodesTest {
         children(root, node("Start head unit server"))
         assertNull(AaStarterNodes.menu(root, emptySet()).start)
         verify(root, never()).getChild(anyInt())
+    }
+
+    @Test fun findsCustomCommandsByExactText() {
+        val root = node()
+        val start = node("Activer le serveur")
+        val stop = node("Désactiver le serveur")
+        children(root, start, stop, node("Activer le serveur maintenant"))
+        val custom = AaStarterNodes.CustomLabels("Activer le serveur", "Désactiver le serveur")
+        val menu = AaStarterNodes.menu(root, emptySet(), custom)
+        assertSame(start, menu.start)
+        assertSame(stop, menu.stop)
+
+        children(root, node("Activer le serveur maintenant"))
+        assertNull(AaStarterNodes.menu(root, emptySet(), custom).start)
+    }
+
+    @Test fun builtInCommandTakesPriorityOverCustomAlias() {
+        val root = node()
+        val stop = node("Остановить сервер головного устройства")
+        children(root, node("An unrelated entry"), stop)
+        val custom = AaStarterNodes.CustomLabels("An unrelated entry", "Custom stop")
+        val menu = AaStarterNodes.menu(root, emptySet(), custom)
+        assertNull(menu.start)
+        assertSame(stop, menu.stop)
+    }
+
+    @Test fun doesNotMatchCustomLabelsInSettingsBehindOverflow() {
+        val root = node()
+        val overflow = node()
+        `when`(overflow.contentDescription).thenReturn("More options")
+        children(root, node("Custom start"), overflow)
+        val custom = AaStarterNodes.CustomLabels("Custom start", "Custom stop")
+        assertNull(AaStarterNodes.menu(root, AaStarterNodes.DEFAULT_OVERFLOW_LABELS, custom).start)
     }
 
     @Test fun foreignWindowHiddenAndDisabledItemsAreIgnored() {
