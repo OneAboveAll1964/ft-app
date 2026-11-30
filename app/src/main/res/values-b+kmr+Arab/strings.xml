@@ -496,6 +496,8 @@
     <string name="car_p2p_auto_role_about">FT prefers the phone as group owner from the first connection attempt. If a connection attempt times out before a group forms, FT cleans it up and alternates the preference. The car and Android determine the actual role. Applies to the next connection attempt; an active connection is kept.</string>
     <string name="car_join_timeout">دەمێ چاڤەرێکرنا گرێدانا WiFi Direct</string>
     <string name="car_join_timeout_about">ماوێ FT چاڤەرێ دکەت بەری کو دووبارە هەولا گرێدانەکێ بدەت یا بەرسڤ نەهاتیە دان. ئەگەر ترومبێل درەنگتر گرێ ددەت، زێدە بکە. ژ هەولا بهێت ڤە کار دکەت.</string>
+    <string name="car_audio_buffer">بەفەرا موزیکا CarLife</string>
+    <string name="car_audio_buffer_about">درێژترین دەمێ موزیکێ یێ کو تەلەفون هەلدگریت دەما ترۆمبێل دەنگی ب هێدی وەردگریت. دەنگ دهێتە هنارتن هەر دەمێ پەیوەندی ڕێ بدەت.</string>
     <string name="car_join_timeout_seconds">%1$d چرکە</string>
     <string name="car_join_timeout_custom">بهایێ تایبەت…</string>
     <string name="car_join_timeout_custom_value">%1$d چ (تایبەت)</string>

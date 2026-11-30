@@ -382,6 +382,18 @@ class SurfaceEncoder(
         }
     }
 
+    fun setBitrate(bitrate: Int) {
+        val activeCodec = codec ?: return
+        handler?.post {
+            if (!running.get() || codec !== activeCodec) return@post
+            runCatching {
+                activeCodec.setParameters(Bundle().apply {
+                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate)
+                })
+            }.onFailure { DiagLog.w(tag, "Failed to update video bitrate | bitrate=$bitrate error=$it") }
+        }
+    }
+
     /** Updates [MediaFormat.KEY_OPERATING_RATE] on the encoder thread when `savePower` hint is active. */
     fun setOperatingRate(fps: Int) {
         if (!operatingRateHintEnabled) return

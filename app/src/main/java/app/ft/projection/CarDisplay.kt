@@ -219,6 +219,12 @@ class CarDisplay(
         applyFrameRate()
     }
 
+    @Synchronized
+    fun setBitrate(bitrate: Int) {
+        encoder?.setBitrate(bitrate)
+        video = video?.copy(bitrate = bitrate)
+    }
+
     private fun applyFrameRate() {
         val f = VideoPlans.withinCap(requestedFrameRate, frameRateCap)
         val interval = (1000L / f).coerceAtLeast(8L)

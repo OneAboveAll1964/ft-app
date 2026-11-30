@@ -180,7 +180,6 @@ class CarLifeService : Service() {
         private const val VOICE_END = 2
         private const val VOICE_BACKLOG_BYTES = 64_000L
         private const val SOUND_BYTES_PER_SECOND = 192_000
-        private const val MAX_QUEUED_SOUND = SOUND_BYTES_PER_SECOND * 3 / 2
         private const val CATCH_UP_AFTER = SOUND_BYTES_PER_SECOND * 15 / 100
         private const val QUIET_LEVEL = 300
         private const val SOUND_REPORT_MS = 10_000L
@@ -333,6 +332,7 @@ class CarLifeService : Service() {
     private var sessionLink: CarLifeLink? = null
     @Volatile private var wifiCommandGroup: Pair<CarFinder, Long>? = null
     private val navigationPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "carAudioBufferSeconds" || key == null) maxQueuedSound = SOUND_BYTES_PER_SECOND * prefs.carAudioBufferSeconds
         if (key == "aaClusterNavigation" || key == null) scope.launch { session?.refreshNavigationPreference() }
         if (key == "carSongInfo" || key == null) scope.launch {
             songInfoSuspended = false
@@ -380,6 +380,7 @@ class CarLifeService : Service() {
     }
     private val launchTicket = java.util.concurrent.atomic.AtomicInteger(0)
     private val outbound = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    @Volatile private var maxQueuedSound = SOUND_BYTES_PER_SECOND * Prefs.DEFAULT_AUDIO_BUFFER_SECONDS
     private val queuedBytes = java.util.concurrent.atomic.AtomicInteger(0)
     private val skippedBytes = java.util.concurrent.atomic.AtomicLong(0)
     private val caughtUpBytes = java.util.concurrent.atomic.AtomicLong(0)
@@ -391,7 +392,7 @@ class CarLifeService : Service() {
         } else {
             outbound.offer(pcm)
             var queued = queuedBytes.addAndGet(pcm.size)
-            while (queued > MAX_QUEUED_SOUND) {
+            while (queued > maxQueuedSound) {
                 val old = outbound.poll() ?: break
                 queued = queuedBytes.addAndGet(-old.size)
                 skippedBytes.addAndGet(old.size.toLong())
@@ -463,7 +464,6 @@ class CarLifeService : Service() {
             var slowestWrite = 0L
             var reportedSkip = 0L
             var reportedCatchUp = 0L
-            var lostSeen = skippedBytes.get()
             while (!Thread.currentThread().isInterrupted) {
                 mostQueued = maxOf(mostQueued, queuedBytes.get())
                 val pcm = try {
@@ -481,11 +481,6 @@ class CarLifeService : Service() {
                 val writeAt = System.nanoTime()
                 s.sendAudio(pcm)
                 slowestWrite = maxOf(slowestWrite, (System.nanoTime() - writeAt) / 1_000_000)
-                val lost = skippedBytes.get()
-                if (lost > lostSeen) {
-                    lostSeen = lost
-                    catchUp("the car taking sound again after a long pause")
-                }
                 if (first && s.musicOpen) DiagLog.i(tag, "Car audio stream started, notified head unit that media is playing")
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - windowAt >= SOUND_REPORT_MS) {
@@ -667,6 +662,7 @@ class CarLifeService : Service() {
         CarConnection.lifecycleChanged()
         phoneVolume.restore()
         prefs.registerListener(navigationPreferenceListener)
+        maxQueuedSound = SOUND_BYTES_PER_SECOND * prefs.carAudioBufferSeconds
         CarAudioBus.mixTogether = true
         CarAudioBus.guidance = prefs.guidanceMode
         CarAudioBus.voice = carVoice
@@ -1632,6 +1628,8 @@ class CarLifeService : Service() {
         s.allowSongInfo(!songInfoSuspended)
         s.onVideoConfig = { plan -> onVideoConfig(plan) }
         s.onFrameRate = { fps -> carDisplay.setFrameRate(VideoPlans.withinCap(fps, thermalCap)) }
+        s.queuedAudioMs = { (queuedBytes.get() * 1000L / SOUND_BYTES_PER_SECOND).toInt() }
+        s.onVideoBitrate = { bitrate -> if (session === s) carDisplay.setBitrate(bitrate) }
         s.onNeedKeyframe = { carDisplay.requestKeyframe() }
         s.onVideoBack = { carDisplay.wake() }
         s.onProjectionShown = { onGearProjectionShown(s) }

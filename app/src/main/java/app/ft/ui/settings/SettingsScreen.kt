@@ -274,6 +274,18 @@ private fun PageContent(page: SettingsPage) {
             BoolSetting(stringResource(R.string.sound_bluetooth), p.soundOverBluetooth) { p.soundOverBluetooth = it }
             BoolSetting(stringResource(R.string.sound_silence_phone), p.muteWhileProjecting) { p.muteWhileProjecting = it }
             Text(stringResource(R.string.sound_music_section), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            if (rememberCarProtocol() == CarProtocol.CARLIFE) {
+                var seconds by remember(p) { mutableIntStateOf(p.carAudioBufferSeconds) }
+                PickSetting(
+                    stringResource(R.string.car_audio_buffer),
+                    Prefs.AUDIO_BUFFER_SECONDS.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) },
+                    Prefs.AUDIO_BUFFER_SECONDS.indexOf(seconds),
+                    about = stringResource(R.string.car_audio_buffer_about)
+                ) { index ->
+                    seconds = Prefs.AUDIO_BUFFER_SECONDS[index]
+                    p.carAudioBufferSeconds = seconds
+                }
+            }
             BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
             BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
             QuietShareSetting()

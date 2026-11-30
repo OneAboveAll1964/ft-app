@@ -102,6 +102,8 @@
     <string name="car_p2p_auto_role_about">FT starts with standard group negotiation (preferring the car as group owner). If a connection attempt fails or times out before a group forms, FT cleans it up and alternates the preference. The car and Android determine the actual role. Applies to the next connection attempt; an active connection is kept.</string>
     <string name="car_join_timeout">WiFi Direct connection timeout</string>
     <string name="car_join_timeout_about">How long to wait before retrying an unanswered connection attempt. Increase this if the car takes longer to connect. Applies to the next attempt.</string>
+    <string name="car_audio_buffer">CarLife music buffer</string>
+    <string name="car_audio_buffer_about">Maximum music the phone can keep while the car is slow to receive it. Audio is sent as soon as the connection allows.</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Custom value…</string>
     <string name="car_join_timeout_custom_value">%1$d s (custom)</string>

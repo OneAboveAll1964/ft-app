@@ -121,6 +121,12 @@ class CarLifeSession(
     private var carGpsPackets = 0L
     private var carSpeedPackets = 0L
     private var videoProfile: VideoProfile? = null
+    var queuedAudioMs: (() -> Int)? = null
+    var onVideoBitrate: ((Int) -> Unit)? = null
+    private var reducedBitrate = false
+    private var healthySince: Long? = null
+    private var profileSince: Long? = null
+    private var savedProfile: VideoProfile? = null
     private var videoProfileGeneration = 0
     private val feed = VideoFeed(::videoPacket, ::videoEmpty, framePrefixBytes = CarLifeProtocol.HEAD_STREAM)
     private val media = MediaStream(::mediaPacket, ::moduleUpdate)
@@ -189,7 +195,7 @@ class CarLifeSession(
 
     private fun reset() {
         voiceOutput = null
-        videoProfile = null
+        clearStreamHealth()
         projecting = false
         gear = -1
         carGpsPackets = 0L
@@ -514,6 +520,7 @@ class CarLifeSession(
             CarLifeProtocol.CMD_VIDEO_ENCODER_PAUSE -> {
                 feed.pause()
                 projecting = false
+                synchronized(this) { healthySince = null; profileSince = null }
                 _state.value = State.Negotiated(link.name, width, height, fps, streamWidth, streamHeight)
                 DiagLog.i(tag, "Head unit paused video projection; keeping encoder ready")
             }
@@ -700,7 +707,8 @@ class CarLifeSession(
             prefs.videoFps, prefs.videoMinFps, prefs.videoBitrate, prefs.videoQpFloor,
             if (fullRateStart) VideoPlans.UNASKED_FPS else VideoPlans.START_FPS
         )
-        videoProfileGeneration = prefs.videoProfileGeneration
+        clearStreamHealth()
+        val generation = prefs.videoProfileGeneration
         val settingsKey = prefs.videoSettingsKey
         val carKey = "${prefs.carBtAddress}:${link.name}:$newVehicle"
         val restored = prefs.savedVideoProfile?.resume(candidate, settingsKey, carKey, asked)
@@ -717,9 +725,11 @@ class CarLifeSession(
         videoRequest = request
         videoReady = true
         if (onVideoConfig != null) {
-            videoProfile = VideoProfile(plan, settingsKey, carKey,
-                prefs.videoSize != VideoPlans.SIZE_CUSTOM, prefs.videoFps == 0)
-            prefs.saveVideoProfile(videoProfile!!, videoProfileGeneration)
+            synchronized(this) {
+                videoProfileGeneration = generation
+                videoProfile = VideoProfile(plan, settingsKey, carKey,
+                    prefs.videoSize != VideoPlans.SIZE_CUSTOM, prefs.videoFps == 0)
+            }
         }
         // Echo the HU's requested fps in INIT_DONE while starting actual capture at plan.fps.
         cmd(CarLifeProtocol.CMD_VIDEO_ENCODER_INIT_DONE, encoderInfo(streamWidth, streamHeight, asked))
@@ -853,6 +863,14 @@ class CarLifeSession(
     private fun startVideoTimer() {
         if (videoTimer?.isActive == true) return
         videoTimer = scope.launch(Dispatchers.IO) {
+            queuedAudioMs?.let { backlog ->
+                launch {
+                    while (isActive) {
+                        delay(100L)
+                        checkStreamHealth(android.os.SystemClock.elapsedRealtime(), backlog())
+                    }
+                }
+            }
             while (isActive) {
                 delay(VIDEO_POLL_MS)
                 feed.idle((QUIET_FRAMES * 1000L / fps.coerceIn(1, 60)).coerceAtMost(HEARTBEAT_CAP_MS))
@@ -862,6 +880,43 @@ class CarLifeSession(
                 }
                 unaskedRate()
             }
+        }
+    }
+
+    @Synchronized
+    private fun clearStreamHealth() {
+        videoProfile = null
+        savedProfile = null
+        reducedBitrate = false
+        healthySince = null
+        profileSince = null
+    }
+
+    @Synchronized
+    internal fun checkStreamHealth(now: Long, queuedMs: Int) {
+        val profile = videoProfile ?: return
+        if (!projecting || queuedMs > 80) {
+            healthySince = null
+            profileSince = null
+            if (projecting && queuedMs >= 200 && !reducedBitrate && link.name == "WiFi") {
+                reducedBitrate = true
+                val target = (profile.plan.bitrate / 3).coerceAtLeast(1)
+                onVideoBitrate?.invoke(target)
+                DiagLog.i(tag, "Reduced video bitrate for queued audio | queuedMs=$queuedMs bitrate=$target")
+            }
+            return
+        }
+        if (reducedBitrate) {
+            val since = healthySince ?: now.also { healthySince = it }
+            if (now - since < 20_000L) return
+            reducedBitrate = false
+            onVideoBitrate?.invoke(profile.plan.bitrate)
+            DiagLog.i(tag, "Restored video bitrate after audio queue drained | bitrate=${profile.plan.bitrate}")
+        }
+        val since = profileSince ?: now.also { profileSince = it }
+        if (now - since >= 20_000L && profile != savedProfile) {
+            prefs.saveVideoProfile(profile, videoProfileGeneration)
+            savedProfile = profile
         }
     }
 
@@ -889,8 +944,10 @@ class CarLifeSession(
         if (f == fps) return
         fps = f
         onFrameRate?.invoke(f)
-        videoProfile = videoProfile?.let { it.copy(plan = it.plan.copy(fps = f)) }
-        videoProfile?.let { prefs.saveVideoProfile(it, videoProfileGeneration) }
+        synchronized(this) {
+            videoProfile = videoProfile?.let { it.copy(plan = it.plan.copy(fps = f)) }
+            profileSince = null
+        }
         when (val st = _state.value) {
             is State.Projecting -> _state.value = st.copy(fps = f)
             is State.Negotiated -> _state.value = st.copy(fps = f)

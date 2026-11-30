@@ -498,6 +498,8 @@
     <string name="car_p2p_auto_role_about">С первой попытки FT уступает роль владельца группы магнитоле. Если группа не создана за время ожидания или произошёл сбой, FT очищает попытку и чередует приоритет роли. Фактическую роль согласуют Android и магнитола. Применяется при следующей попытке подключения; активное соединение сохраняется.</string>
     <string name="car_join_timeout">Время ожидания подключения Wi-Fi Direct</string>
     <string name="car_join_timeout_about">Сколько ждать ответа перед повторной попыткой подключения. Увеличьте время, если магнитола не успевает подключиться. Применяется со следующей попытки.</string>
+    <string name="car_audio_buffer">Буфер музыки CarLife</string>
+    <string name="car_audio_buffer_about">Сколько музыки телефон может сохранить, пока магнитола медленно принимает звук. При свободном канале звук отправляется сразу.</string>
     <string name="car_join_timeout_seconds">%1$d с</string>
     <string name="car_join_timeout_custom">Своё значение…</string>
     <string name="car_join_timeout_custom_value">%1$d с (своё значение)</string>
