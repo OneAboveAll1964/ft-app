@@ -160,8 +160,8 @@ class IccoaProjection(
     private fun openOnConnect() {
         val target = prefs.openOnConnect.trim()
         when {
-            prefs.aaOnly || target == "aa" -> startAa()
-            target.isEmpty() -> if (prefs.aaAutoStart) startAa()
+            prefs.shouldAutoStartAa -> startAa()
+            target.isEmpty() -> Unit
             target == "maps" -> launchApp(prefs.mapsPackage)
             target == "phone" -> showPhone()
             target.startsWith("app:") -> launchApp(target.removePrefix("app:"))

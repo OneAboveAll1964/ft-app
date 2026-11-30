@@ -170,16 +170,14 @@ fun CarsScreen(
                 }
                 item {
                     CarsSection(stringResource(R.string.cars_profile)) {
-                        OptionRow(stringResource(R.string.cars_name), profile.displayName(), enabled = selected) { editName = true }
+                        OptionRow(stringResource(R.string.cars_name), profile.displayName(), enabled = !busy) { editName = true }
                         CarsChoice(
                             title = stringResource(R.string.cars_model),
                             options = CarModel.entries.map { Option(stringResource(it.title)) },
                             chosen = CarModel.entries.indexOf(profile.model),
-                            enabled = selected
+                            enabled = !busy
                         ) { index ->
-                            if (cars.state.value.activeId == profile.id) {
-                                failed = !cars.update(profile.id, profile.name, CarModel.entries[index])
-                            }
+                            if (!CarConnection.isBusy) failed = !cars.update(profile.id, profile.name, CarModel.entries[index])
                         }
                     }
                 }
@@ -189,23 +187,29 @@ fun CarsScreen(
                             title = stringResource(R.string.cars_protocol),
                             options = CarProtocol.entries.map { Option(stringResource(it.title)) },
                             chosen = CarProtocol.entries.indexOf(profile.protocol),
-                            enabled = selected
+                            enabled = !busy
                         ) { index ->
-                            if (cars.state.value.activeId == profile.id) CarConnection.selectProtocol(context, CarProtocol.entries[index])
+                            if (CarConnection.isBusy) return@CarsChoice
+                            val chosen = CarProtocol.entries[index]
+                            if (cars.state.value.activeId == profile.id) {
+                                CarConnection.selectProtocol(context, chosen)
+                            } else {
+                                cars.prefsFor(profile.id)?.carProtocol = chosen
+                            }
                         }
                         if (profile.protocol == CarProtocol.CARLIFE) {
                             CarsChoice(
                                 title = stringResource(R.string.cars_transport),
                                 options = transportOptions(),
                                 chosen = profile.linkMode.coerceIn(0, 2),
-                                enabled = selected
+                                enabled = !busy
                             ) { mode ->
-                                if (cars.state.value.activeId == profile.id) {
-                                    cars.prefsFor(profile.id)?.let { prefs ->
-                                        if (prefs.linkMode != mode) {
-                                            prefs.linkMode = mode
-                                            // Restart CarLife listener/transport immediately if the service is already running.
-                                            if (CarLifeService.state.value.running) CarConnection.startAuto(context)
+                                if (CarConnection.isBusy) return@CarsChoice
+                                cars.prefsFor(profile.id)?.let { prefs ->
+                                    if (prefs.linkMode != mode) {
+                                        prefs.linkMode = mode
+                                        if (cars.state.value.activeId == profile.id && CarLifeService.state.value.running) {
+                                            CarConnection.startAuto(context)
                                         }
                                     }
                                 }
@@ -216,9 +220,11 @@ fun CarsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
-                        if (selected) OpenOnConnectSetting()
-                        CarsSwitch(stringResource(R.string.cars_autoconnect), profile.autoConnect, selected) { enabled ->
-                            if (cars.state.value.activeId == profile.id) cars.prefsFor(profile.id)?.autoConnect = enabled
+                        cars.prefsFor(profile.id)?.let { carPrefs ->
+                            OpenOnConnectSetting(carPrefs, enabled = !busy)
+                        }
+                        CarsSwitch(stringResource(R.string.cars_autoconnect), profile.autoConnect, enabled = !busy) { enabled ->
+                            if (!CarConnection.isBusy) cars.prefsFor(profile.id)?.autoConnect = enabled
                         }
                     }
                 }
@@ -229,9 +235,11 @@ fun CarsScreen(
                             OptionRow(
                                 stringResource(page.title),
                                 stringResource(page.about),
-                                enabled = selected
+                                enabled = selected && !busy
                             ) {
-                                if (cars.state.value.activeId == profile.id) onOpenSettings(page)
+                                if (!CarConnection.isBusy && cars.state.value.activeId == profile.id) {
+                                    onOpenSettings(page)
+                                }
                             }
                             if (index != pages.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
@@ -256,9 +264,9 @@ fun CarsScreen(
         }
     }
 
-    if (editName && profile != null && profile.id == state.activeId) {
+    if (editName && profile != null && !busy) {
         CarNameDialog(profile, onDismiss = { editName = false }) { name ->
-            failed = !cars.update(profile.id, name, profile.model)
+            if (!CarConnection.isBusy) failed = !cars.update(profile.id, name, profile.model)
             editName = false
         }
     }

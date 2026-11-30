@@ -2228,14 +2228,12 @@ class CarLifeService : Service() {
     private fun openOnConnect() {
         if (prefs.aaOnly) return
         val wanted = prefs.openOnConnect.trim()
-        if (wanted.isEmpty()) return
-        if (prefs.aaAutoStart && wanted == "aa") return
+        if (wanted.isEmpty() || wanted == "aa") return
         scope.launch {
             delay(1500)
             if (prefs.aaOnly) return@launch
             DiagLog.i(tag, "Auto-opening configured target after car connected | target='$wanted'")
             when {
-                wanted == "aa" -> startAndroidAuto()
                 wanted == "maps" -> launch(prefs.mapsPackage)
                 wanted == "phone" -> phoneScreen()
                 wanted.startsWith("app:") -> launch(wanted.removePrefix("app:"))

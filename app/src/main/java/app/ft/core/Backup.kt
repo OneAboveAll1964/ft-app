@@ -55,6 +55,16 @@ object Backup {
     /** Serializes all portable preferences from [prefs] into a single-car JSON backup string. */
     fun everything(prefs: Prefs): String = write(portableValues(prefs.all))
 
+    fun vehicle(prefs: Prefs): String = write(portableValues(prefs.all, Prefs.PROFILE_KEYS))
+
+    fun restoreVehicle(prefs: Prefs, text: String): Int {
+        if (isAllCars(text)) return 0
+        val parsed = parse(text) ?: return 0
+        val values = portableValues(parsed, Prefs.PROFILE_KEYS)
+        prefs.restoreBackup(values)
+        return values.size
+    }
+
     /**
      * Serializes global preferences and every vehicle profile into a multi-car JSON backup.
      *

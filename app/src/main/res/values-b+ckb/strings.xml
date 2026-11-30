@@ -594,4 +594,6 @@
     <string name="cars_default_buffer">بەفەری مۆسیقای CarLife · %1$d چرکە</string>
     <string name="cars_default_setting">%1$s · %2$s</string>
     <string name="cars_default_picture_size">%1$d × %2$d</string>
+    <string name="car_audio_buffer_input">قەبارەی بافەر، چرکە</string>
+    <string name="settings_aa_setup_title">سێرڤەری Android Auto</string>
 </resources>

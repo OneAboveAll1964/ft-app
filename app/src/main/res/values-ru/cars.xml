@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">Мои авто</string>
-    <string name="cars_backup_about">В файл входят настройки выбранного автомобиля и общие настройки приложения. Остальные профили хранятся отдельно.</string>
+    <string name="cars_backup_about">Сохраните или восстановите настройки выбранного автомобиля. Полная копия доступна в общих настройках.</string>
+    <string name="cars_backup_full_in_general">Чтобы восстановить полную копию, откройте «Резервная копия» в общих настройках.</string>
     <string name="cars_backup_idle">Перед восстановлением отключитесь и оставьте выбранным тот же автомобиль.</string>
     <string name="cars_my_car">Мой автомобиль</string>
     <string name="cars_about">Настройки подключения, изображения, звука и экрана сохраняются для каждого автомобиля.</string>
@@ -27,7 +28,7 @@
     <string name="cars_autoconnect">Подключаться автоматически</string>
     <string name="cars_settings">Настройки автомобиля</string>
     <string name="cars_selected_about">Изменения применяются к этому автомобилю и сохраняются автоматически.</string>
-    <string name="cars_unselected_about">Выберите этот автомобиль, чтобы применить его настройки и вносить изменения.</string>
+    <string name="cars_unselected_about">Здесь можно изменить профиль и параметры подключения. Чтобы открыть остальные настройки, выберите этот автомобиль.</string>
     <string name="cars_select">Выбрать авто</string>
     <string name="cars_connect">Подключиться</string>
     <string name="cars_select_connect">Выбрать и подключиться</string>

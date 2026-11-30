@@ -594,4 +594,6 @@
     <string name="cars_default_buffer">ذاكرة موسيقى CarLife المؤقتة · %1$d ث</string>
     <string name="cars_default_setting">%1$s · %2$s</string>
     <string name="cars_default_picture_size">%1$d × %2$d</string>
+    <string name="car_audio_buffer_input">حجم المخزن المؤقت، ث</string>
+    <string name="settings_aa_setup_title">خادم Android Auto</string>
 </resources>

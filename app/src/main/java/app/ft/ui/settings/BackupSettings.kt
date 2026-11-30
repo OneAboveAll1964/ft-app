@@ -252,14 +252,41 @@ fun VehicleBackupSettings() {
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val ok = runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { it.write(Backup.everything(prefs).toByteArray()) }
-            true
+            context.contentResolver.openOutputStream(uri)?.use { it.write(Backup.vehicle(prefs).toByteArray()) } != null
         }.getOrDefault(false)
         Toast.makeText(context, context.getString(if (ok) R.string.backup_saved else R.string.backup_failed), Toast.LENGTH_LONG).show()
     }
 
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (CarConnection.isBusy || prefs.profileId != FTApp.instance.prefs.profileId) {
+            Toast.makeText(context, R.string.cars_backup_idle, Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text != null && Backup.isAllCars(text)) {
+            Toast.makeText(context, R.string.cars_backup_full_in_general, Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        val count = if (text == null) 0 else Backup.restoreVehicle(prefs, text)
+        if (count > 0) reloadBackupSettings(prefs)
+        Toast.makeText(
+            context,
+            if (count > 0) context.getString(R.string.backup_restored, count) else context.getString(R.string.backup_failed),
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
     Text(stringResource(R.string.cars_backup_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    TextButton(onClick = { save.launch("FT-settings.json") }) { Text(stringResource(R.string.backup_save)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { save.launch("FT-settings.json") }) { Text(stringResource(R.string.backup_save)) }
+        TextButton(onClick = {
+            if (CarConnection.isBusy) Toast.makeText(context, R.string.cars_backup_idle, Toast.LENGTH_LONG).show()
+            else open.launch(arrayOf("application/json", "*/*"))
+        }) { Text(stringResource(R.string.backup_load)) }
+    }
 
     Text(stringResource(R.string.backup_look_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

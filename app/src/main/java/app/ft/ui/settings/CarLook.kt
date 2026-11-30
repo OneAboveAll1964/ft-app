@@ -439,16 +439,17 @@ fun CarConnectSettings() {
 }
 
 @Composable
-internal fun OpenOnConnectSetting(p: app.ft.core.Prefs = FTApp.instance.prefs) {
+internal fun OpenOnConnectSetting(p: app.ft.core.Prefs = FTApp.instance.prefs, enabled: Boolean = true) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     val chosen = remember(tick) { p.openOnConnect }
     OptionRow(
         stringResource(R.string.connect_open),
-        chosen.ifEmpty { null }?.let { tileLabel(context, it) } ?: stringResource(R.string.connect_open_none)
+        chosen.ifEmpty { null }?.let { tileLabel(context, it) } ?: stringResource(R.string.connect_open_none),
+        enabled = enabled
     ) { picking = true }
-    if (picking) {
+    if (picking && enabled) {
         TilePicker(
             pickerTitle = stringResource(R.string.connect_picker),
             current = chosen.ifEmpty { null },

@@ -109,7 +109,7 @@ import app.ft.R
 enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int, val showsProfile: Boolean = false, private val carLifeOnly: Boolean = false) {
     NEW_CAR_DEFAULTS(R.string.settings_car_defaults, R.string.settings_car_defaults_about),
     LOOK(R.string.settings_look_title, R.string.settings_look_about),
-    AA_SETUP(R.string.settings_aa_title, R.string.aa_server_option),
+    AA_SETUP(R.string.settings_aa_setup_title, R.string.aa_server_option),
     ADVANCED(R.string.settings_advanced_title, R.string.settings_diagnostics_about),
     BACKUP(R.string.settings_backup_title, R.string.backup_about),
     ABOUT(R.string.settings_about_title, R.string.settings_about_about),
@@ -478,7 +478,7 @@ private fun SoundSettings(p: Prefs, protocol: CarProtocol, showSession: Boolean 
         SecondsSetting(
             title = stringResource(R.string.car_audio_buffer),
             about = if (advice == null) about else "$about\n$advice",
-            inputLabel = stringResource(R.string.car_audio_buffer),
+            inputLabel = stringResource(R.string.car_audio_buffer_input),
             initial = p.carAudioBufferSeconds,
             presets = Prefs.AUDIO_BUFFER_SECONDS,
             range = Prefs.AUDIO_BUFFER_RANGE

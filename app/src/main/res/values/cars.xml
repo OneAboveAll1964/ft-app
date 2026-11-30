@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">My cars</string>
-    <string name="cars_backup_about">The file contains settings for the selected car and shared app settings. Other car profiles are kept separately.</string>
+    <string name="cars_backup_about">Save or restore the selected car’s settings. Find the full backup under General settings.</string>
+    <string name="cars_backup_full_in_general">Open Backup under General settings to restore this full backup.</string>
     <string name="cars_backup_idle">Disconnect and keep the same car selected before restoring settings.</string>
     <string name="cars_my_car">My car</string>
     <string name="cars_about">Keep connection, picture, sound and car screen settings for each car.</string>
@@ -27,7 +28,7 @@
     <string name="cars_autoconnect">Connect automatically</string>
     <string name="cars_settings">Car settings</string>
     <string name="cars_selected_about">Changes apply to this car and are saved automatically.</string>
-    <string name="cars_unselected_about">Select this car to apply its settings and make changes.</string>
+    <string name="cars_unselected_about">You can edit the profile and its connection settings here. Select this car to open the other settings.</string>
     <string name="cars_select">Select car</string>
     <string name="cars_connect">Connect</string>
     <string name="cars_select_connect">Select and connect</string>

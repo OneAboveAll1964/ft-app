@@ -595,4 +595,6 @@
     <string name="cars_default_picture">Picture · %1$s, frame rate %2$s</string>
     <string name="cars_default_picture_size">%1$d × %2$d</string>
     <string name="cars_default_buffer">CarLife music buffer · %1$d s</string>
+    <string name="car_audio_buffer_input">Buffer size, s</string>
+    <string name="settings_aa_setup_title">Android Auto Server</string>
 </resources>

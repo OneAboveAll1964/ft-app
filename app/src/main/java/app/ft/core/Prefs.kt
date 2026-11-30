@@ -194,7 +194,8 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var aaServerPackage: String get() = str("aaServerPackage", ""); set(v) = set("aaServerPackage", v)
     var aaAutoStart: Boolean get() = bool("aaAutoStart", false); set(v) = set("aaAutoStart", v)
     var aaOnly: Boolean get() = bool("aaOnly", false); set(v) = set("aaOnly", v)
-    val shouldAutoStartAa: Boolean get() = aaOnly || aaAutoStart
+    val shouldAutoStartAa: Boolean
+        get() = openOnConnect.trim().let { aaOnly || it == "aa" || (it.isEmpty() && aaAutoStart) }
     var aaPrepareBeforeConnect: Boolean get() = bool("aaPrepareBeforeConnect", false); set(v) = set("aaPrepareBeforeConnect", v)
     var aaShowReturnButton: Boolean get() = bool("aaShowReturnButton", true); set(v) = set("aaShowReturnButton", v)
     var aaCorner: Int get() = int("aaCorner", 0); set(v) = set("aaCorner", v)

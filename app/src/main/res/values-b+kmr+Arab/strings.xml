@@ -594,4 +594,6 @@
     <string name="cars_edit_defaults">رێکخستنێن بنەڕەتی بگوهۆڕە</string>
     <string name="cars_default_picture">وێنە · %1$s، فرەیم د چرکەیەکێ دا %2$s</string>
     <string name="cars_default_buffer">بەفەرا موزیکا CarLife · %1$d چرکە</string>
+    <string name="car_audio_buffer_input">مەزناهیا بافەری، چرکە</string>
+    <string name="settings_aa_setup_title">سێرڤەرێ Android Auto</string>
 </resources>
