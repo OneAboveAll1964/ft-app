@@ -10,6 +10,18 @@ import org.mockito.ArgumentMatchers.*
 import org.mockito.Mockito.*
 
 class CarProfilesTest {
+    @Test fun customMusicBufferIsSavedPerCarAndRestoredFromBackup() {
+        val installation = Installation()
+        val first = installation.selected
+        first.carAudioBufferSeconds = 17
+        val backup = Backup.everything(first)
+        installation.create()
+        assertEquals(17, first.carAudioBufferSeconds)
+        assertEquals(Prefs.DEFAULT_AUDIO_BUFFER_SECONDS, installation.selected.carAudioBufferSeconds)
+        Backup.restore(installation.selected, backup)
+        assertEquals(17, installation.selected.carAudioBufferSeconds)
+    }
+
     @Test fun voiceAssistantDefaultsToStockAndIsBoundToEachVehicle() {
         val i = Installation()
         val first = i.selected

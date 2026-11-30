@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ft.carlife.QuietShare
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import app.ft.carlife.JoinWatch
 import app.ft.carlife.GearAction
 import app.ft.carlife.WheelAction
 import app.ft.ui.components.AaMissing
@@ -306,16 +307,14 @@ private fun PageContent(page: SettingsPage) {
                     MusicBufferHistory.aboveMaximum -> stringResource(R.string.car_audio_buffer_max, Prefs.AUDIO_BUFFER_SECONDS.last())
                     else -> stringResource(R.string.car_audio_buffer_advice, recommended)
                 }
-                var seconds by remember(p) { mutableIntStateOf(p.carAudioBufferSeconds) }
-                PickSetting(
-                    stringResource(R.string.car_audio_buffer),
-                    Prefs.AUDIO_BUFFER_SECONDS.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) },
-                    Prefs.AUDIO_BUFFER_SECONDS.indexOf(seconds),
-                    about = stringResource(R.string.car_audio_buffer_about) + "\n" + advice
-                ) { index ->
-                    seconds = Prefs.AUDIO_BUFFER_SECONDS[index]
-                    p.carAudioBufferSeconds = seconds
-                }
+                SecondsSetting(
+                    title = stringResource(R.string.car_audio_buffer),
+                    about = stringResource(R.string.car_audio_buffer_about) + "\n" + advice,
+                    inputLabel = stringResource(R.string.car_audio_buffer),
+                    initial = p.carAudioBufferSeconds,
+                    presets = Prefs.AUDIO_BUFFER_SECONDS,
+                    range = Prefs.AUDIO_BUFFER_RANGE
+                ) { p.carAudioBufferSeconds = it }
             }
             BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
             BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
@@ -336,7 +335,14 @@ private fun PageContent(page: SettingsPage) {
                 TextSetting(stringResource(R.string.car_p2p_label), p.carP2pName) { p.carP2pName = it }
                 TextSetting(stringResource(R.string.car_bt_label), p.carBtName) { p.carBtName = it }
                 TextSetting(stringResource(R.string.car_pin_label), p.carWpsPin) { p.carWpsPin = it }
-                CarJoinTimeoutSetting(p.carJoinTimeoutSeconds) { p.carJoinTimeoutSeconds = it }
+                SecondsSetting(
+                    title = stringResource(R.string.car_join_timeout),
+                    about = stringResource(R.string.car_join_timeout_about),
+                    inputLabel = stringResource(R.string.car_join_timeout_input),
+                    initial = p.carJoinTimeoutSeconds,
+                    presets = JoinWatch.TIMEOUT_SECONDS,
+                    range = JoinWatch.MIN_TIMEOUT_SECONDS..JoinWatch.MAX_TIMEOUT_SECONDS
+                ) { p.carJoinTimeoutSeconds = it }
                 BoolSetting(stringResource(R.string.car_p2p_auto_role), p.carP2pAutoRole,
                     detail = stringResource(R.string.car_p2p_auto_role_about)) { p.carP2pAutoRole = it }
                 BoolSetting(stringResource(R.string.car_p2p_phone_group), p.carP2pPhoneGroup,

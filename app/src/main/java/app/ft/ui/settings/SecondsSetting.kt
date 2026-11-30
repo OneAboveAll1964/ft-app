@@ -22,59 +22,57 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import app.ft.R
-import app.ft.carlife.JoinWatch
 import app.ft.ui.components.Option
 import app.ft.ui.components.PickSetting
 import app.ft.ui.theme.Localized
 
-/**
- * Picker for the CarLife head-unit join timeout ([JoinWatch]), offering preset durations
- * and a validated custom-seconds dialog bounded by [JoinWatch.MIN_TIMEOUT_SECONDS]..[JoinWatch.MAX_TIMEOUT_SECONDS].
- */
 @Composable
-internal fun CarJoinTimeoutSetting(initial: Int, onChange: (Int) -> Unit) {
-    var timeout by remember(initial) { mutableIntStateOf(initial) }
+internal fun SecondsSetting(
+    title: String,
+    about: String,
+    inputLabel: String,
+    initial: Int,
+    presets: List<Int>,
+    range: IntRange,
+    onChange: (Int) -> Unit
+) {
+    var current by remember(initial) { mutableIntStateOf(initial) }
     var editing by rememberSaveable { mutableStateOf(false) }
-    val preset = JoinWatch.TIMEOUT_SECONDS.indexOf(timeout)
-    val options = JoinWatch.TIMEOUT_SECONDS.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) } +
-        Option(if (preset < 0) stringResource(R.string.car_join_timeout_custom_value, timeout)
-            else stringResource(R.string.car_join_timeout_custom))
-    PickSetting(
-        stringResource(R.string.car_join_timeout),
-        options,
-        if (preset < 0) options.lastIndex else preset,
-        about = stringResource(R.string.car_join_timeout_about)
-    ) { index ->
-        if (index == options.lastIndex) {
+    val preset = presets.indexOf(current)
+    val custom = if (preset < 0) stringResource(R.string.car_join_timeout_custom_value, current)
+        else stringResource(R.string.car_join_timeout_custom)
+    val options = listOf(Option(custom)) + presets.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) }
+    PickSetting(title, options, preset + 1, about = about) { index ->
+        if (index == 0) {
             editing = true
         } else {
-            timeout = JoinWatch.TIMEOUT_SECONDS[index]
-            onChange(timeout)
+            current = presets[index - 1]
+            onChange(current)
         }
     }
     if (editing) {
-        var text by rememberSaveable { mutableStateOf(timeout.toString()) }
+        var text by rememberSaveable { mutableStateOf(current.toString()) }
         val seconds = text.trim().toIntOrNull()
-        val valid = seconds != null && seconds in JoinWatch.MIN_TIMEOUT_SECONDS..JoinWatch.MAX_TIMEOUT_SECONDS
+        val valid = seconds != null && seconds in range
         val focus = remember { FocusRequester() }
         fun save() {
             if (!valid) return
-            timeout = seconds
+            current = seconds
             onChange(seconds)
             editing = false
         }
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Localized { Text(stringResource(R.string.car_join_timeout)) } },
+            title = { Localized { Text(title) } },
             text = {
                 Localized {
                     OutlinedTextField(
                         value = text,
                         onValueChange = { text = it },
-                        label = { Text(stringResource(R.string.car_join_timeout_input)) },
+                        label = { Text(inputLabel) },
                         supportingText = {
                             Text(stringResource(R.string.car_join_timeout_range,
-                                JoinWatch.MIN_TIMEOUT_SECONDS, JoinWatch.MAX_TIMEOUT_SECONDS))
+                                range.first, range.last))
                         },
                         isError = text.isNotEmpty() && !valid,
                         singleLine = true,

@@ -189,8 +189,8 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         set(value) = set("musicBufferHistory", value)
 
     var carAudioBufferSeconds: Int
-        get() = int("carAudioBufferSeconds", DEFAULT_AUDIO_BUFFER_SECONDS).takeIf { it in AUDIO_BUFFER_SECONDS } ?: DEFAULT_AUDIO_BUFFER_SECONDS
-        set(value) = set("carAudioBufferSeconds", value.takeIf { it in AUDIO_BUFFER_SECONDS } ?: DEFAULT_AUDIO_BUFFER_SECONDS)
+        get() = int("carAudioBufferSeconds", DEFAULT_AUDIO_BUFFER_SECONDS).takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS
+        set(value) = set("carAudioBufferSeconds", value.takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS)
 
     var carSongInfo: Boolean get() = bool("carSongInfo", true); set(v) = set("carSongInfo", v)
 
@@ -312,6 +312,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         internal const val AA_DRIVING_RESTRICTIONS = "aaDrivingRestrictions"
         internal fun profileStoreName(id: String) = "ft-car-$id"
         const val DEFAULT_AUDIO_BUFFER_SECONDS = 12
+        val AUDIO_BUFFER_RANGE = 1..60
         val AUDIO_BUFFER_SECONDS = listOf(3, 6, DEFAULT_AUDIO_BUFFER_SECONDS, 20, 30, 60)
 
         private val VIDEO_PROFILE_INPUTS = setOf(
