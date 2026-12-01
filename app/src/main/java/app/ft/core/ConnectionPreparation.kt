@@ -8,7 +8,7 @@ import kotlinx.coroutines.launch
 /** Main-thread confined. Transport retries share the result until an explicit new attempt. */
 internal class ConnectionPreparation(
     private val scope: CoroutineScope,
-    private val prepare: suspend () -> Unit
+    private val prepare: suspend CoroutineScope.() -> Unit
 ) {
     private var completed = false
     private var job: Job? = null
@@ -37,7 +37,7 @@ internal class ConnectionPreparation(
             completed = true
             val next = continuation
             continuation = null
-            job = null
+            // Keep the attempt job so cancel() also stops any deferred preparation work.
             next?.invoke()
         }
         job = pending

@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -23,6 +24,7 @@ import android.os.PowerManager
 import android.view.WindowManager
 import app.ft.R
 import app.ft.FTApp
+import app.ft.core.CarCallRoute
 import app.ft.core.MusicBufferHistory
 import app.ft.core.MusicBufferPeak
 import app.ft.core.Prefs
@@ -322,7 +324,7 @@ class CarLifeService : Service() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preparation = ConnectionPreparation(preparationScope) {
-        AaConnectionPreparation.prepare(this@CarLifeService, prefs) { status ->
+        AaConnectionPreparation.prepare(this@CarLifeService, prefs, this) { status ->
             _state.update { it.copy(aaPreparation = status) }
         }
     }
@@ -360,7 +362,9 @@ class CarLifeService : Service() {
     @Volatile private var mode = -1
     private var callWatch: Any? = null
     private var callPoll: Job? = null
-    private var lastAudioMode: Int? = null
+    @Volatile private var lastAudioMode: Int? = null
+    private var callRoute: CarCallRoute? = null
+    private var callRouteDispatcher: kotlinx.coroutines.CoroutineDispatcher? = null
     private var resumePhoneAudio: Pair<MediaProjection, Long>? = null
     @Volatile private var callRecovery: Any? = null
     private var callRecoveryJob: Job? = null
@@ -1378,6 +1382,7 @@ class CarLifeService : Service() {
     }
 
     private fun stopLink() {
+        stopCarCallRoute()
         CarAssistantPanel.close(this)
         stopAndroidAuto("the car link closed")
         mirrorClose()
@@ -1700,6 +1705,12 @@ class CarLifeService : Service() {
         stateJob = scope.launch {
             s.state.collect { st ->
                 _state.update { it.withSessionState(st, l.name) }
+                if (st is CarLifeSession.State.Idle) stopCarCallRoute()
+                else if (CarCallRoute.isMessengerMode(lastAudioMode)) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (CarCallRoute.isMessengerMode(lastAudioMode)) preferCarCallRoute()
+                    }
+                }
                 updateBeacon()
                 if (st is CarLifeSession.State.Projecting && !mediaReady) {
                     mediaReady = true
@@ -1744,13 +1755,12 @@ class CarLifeService : Service() {
 
     private fun onAudioMode(m: Int) {
         if (lastAudioMode != m) {
-            val prevDesc = lastAudioMode?.let { "$it(${audioModeName(it)})" } ?: "none"
-            DiagLog.i(tag, "Android audio mode changed | previous=$prevDesc current=$m(${audioModeName(m)})")
+            val prevDesc = lastAudioMode?.let { "$it(${CarCallRoute.audioModeName(it)})" } ?: "none"
+            DiagLog.i(tag, "Android audio mode changed | previous=$prevDesc current=$m(${CarCallRoute.audioModeName(m)})")
             lastAudioMode = m
+            if (CarCallRoute.isMessengerMode(m)) preferCarCallRoute() else stopCarCallRoute()
         }
-        val calling = m == android.media.AudioManager.MODE_RINGTONE ||
-            m == android.media.AudioManager.MODE_IN_CALL ||
-            m == android.media.AudioManager.MODE_IN_COMMUNICATION
+        val calling = CarCallRoute.isCallMode(m)
         if (calling == CarAudioBus.inCall) return
         if (calling) {
             callRecovery = null
@@ -1760,8 +1770,8 @@ class CarLifeService : Service() {
         CarAudioBus.inCall = calling
         DiagLog.i(
             tag,
-            if (calling) "Phone call started, keeping car voice channel closed until call ends | audioMode=$m(${audioModeName(m)})"
-            else "Phone call ended, resuming normal audio routing | audioMode=$m(${audioModeName(m)})"
+            if (calling) "Phone call started, keeping car voice channel closed until call ends | audioMode=$m(${CarCallRoute.audioModeName(m)})"
+            else "Phone call ended, resuming normal audio routing | audioMode=$m(${CarCallRoute.audioModeName(m)})"
         )
         val resume = resumePhoneAudio
         if (!calling && resume != null) {
@@ -1770,6 +1780,40 @@ class CarLifeService : Service() {
             callRecovery = ticket
             recoverCallAudio(resume, ticket, 0)
         }
+    }
+
+    private fun carCallRouteAllowed(): Boolean =
+        session?.projecting == true || _state.value.session !is CarLifeSession.State.Idle
+
+    private fun ensureCallRoute(): CarCallRoute {
+        callRoute?.let { return it }
+        return CarCallRoute(
+            context = this,
+            prefs = prefs,
+            scope = scope,
+            tag = tag,
+            canRoute = ::carCallRouteAllowed,
+            dispatcher = callRouteDispatcher ?: Dispatchers.Main.immediate
+        ).also { callRoute = it }
+    }
+
+    private fun preferCarCallRoute() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mainExecutor?.execute { preferCarCallRoute() }
+            return
+        }
+        if (!carCallRouteAllowed()) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (!CarCallRoute.isMessengerMode(am.mode)) return
+        ensureCallRoute().start(am)
+    }
+
+    private fun stopCarCallRoute() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mainExecutor?.execute { stopCarCallRoute() }
+            return
+        }
+        callRoute?.stop(getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
     }
 
     private fun recoverCallAudio(resume: Pair<MediaProjection, Long>, ticket: Any, attempt: Int) {
@@ -1808,6 +1852,7 @@ class CarLifeService : Service() {
     }
 
     private fun stopWatchingCalls() {
+        stopCarCallRoute()
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (Build.VERSION.SDK_INT >= 31) {
             (callWatch as? android.media.AudioManager.OnModeChangedListener)?.let { runCatching { am.removeOnModeChangedListener(it) } }
@@ -1836,17 +1881,6 @@ class CarLifeService : Service() {
         val h = plan.streamHeight
         updateNotification({ Lang.str(R.string.note_projecting, w, h) })
         soundToCar()
-    }
-
-    private fun audioModeName(mode: Int): String = when (mode) {
-        android.media.AudioManager.MODE_NORMAL -> "normal"
-        android.media.AudioManager.MODE_RINGTONE -> "ringtone"
-        android.media.AudioManager.MODE_IN_CALL -> "in_call"
-        android.media.AudioManager.MODE_IN_COMMUNICATION -> "in_communication"
-        4 -> "call_screening"
-        5 -> "call_redirect"
-        6 -> "communication_redirect"
-        else -> "unknown"
     }
 
     private fun carMusic(play: Boolean) {

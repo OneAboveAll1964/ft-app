@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.media.AudioManager
 import app.ft.core.Bytes
 import app.ft.core.CarAudioBus
+import app.ft.core.CarCallRoute
 import app.ft.core.CarInfo
 import app.ft.core.CarProtocol
 import app.ft.core.DiagLog
@@ -557,7 +558,7 @@ class AaSession(
 
     private fun updatePhoneCallFocus() {
         val mode = audioManager?.mode ?: return
-        val inCall = mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL
+        val inCall = CarCallRoute.isCallMode(mode)
         audioFocus.updateCall(inCall)?.let { sendAudioFocus(it, unrequested = true) }
     }
 

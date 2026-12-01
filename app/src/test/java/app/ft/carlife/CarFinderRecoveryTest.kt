@@ -42,6 +42,32 @@ import java.util.Enumeration
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarFinderRecoveryTest {
     @Test
+    fun verifiesPendingInvitationAtTenSecondsAndEveryFiveSecondsUntilConfirmedTwice() = check { h ->
+        h.broadcastEnabled(false)
+        h.timeout(60)
+        h.broadcastEnabled(true)
+        h.broadcastPeers()
+        runCurrent()
+        val initialQueries = h.connections.size
+        advanceTimeBy(9_999)
+        runCurrent()
+        assertEquals(initialQueries, h.connections.size)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(initialQueries + 1, h.connections.size)
+        // Android misses the first reply. It must not count as a confirmed stall.
+        for (checkNumber in 2..3) {
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(initialQueries + checkNumber, h.connections.size)
+            assertTrue(h.cancels.isEmpty())
+            h.connections.last().onConnectionInfoAvailable(h.connectionInfo(false))
+            runCurrent()
+        }
+        assertEquals(1, h.cancels.size)
+    }
+
+    @Test
     fun temporaryPhoneGroupInvitesOnceAndWaitsForTheIdentifiedCarAndIp() = check { h ->
         temporaryPhoneGroup(h) { name, create ->
             var joined: CarFinder.Link? = null

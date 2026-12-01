@@ -1133,17 +1133,64 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         return cfg
     }
 
+    /** Only a fresh negative group reply and a fresh INVITED peer can confirm a stalled join. */
+    private suspend fun invitationStillPending(p: Peer): Boolean {
+        val m = manager ?: return false
+        val ch = channel ?: return false
+        val version = groupVersion
+        return try {
+            withTimeoutOrNull(1_000L) {
+                val info = CompletableDeferred<WifiP2pInfo?>()
+                val invited = CompletableDeferred<Boolean>()
+                m.requestConnectionInfo(ch) { info.complete(it) }
+                m.requestPeers(ch) { list ->
+                    invited.complete(list.deviceList.any { it.deviceAddress.equals(p.address, true) && it.status == WifiP2pDevice.INVITED })
+                }
+                val group = info.await() ?: return@withTimeoutOrNull false
+                if (version != groupVersion) return@withTimeoutOrNull false
+                if (group.groupFormed) {
+                    onGroup(group)
+                    return@withTimeoutOrNull false
+                }
+                invited.await() && version == groupVersion && groupProbe == null && !NetUtil.p2pGroupUp()
+            } == true
+        } catch (e: SecurityException) {
+            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
+            false
+        } catch (e: IllegalArgumentException) {
+            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     private fun watch(p: Peer, timeoutMs: Long, ownerIntent: Int = 0) {
         watchdog?.cancel()
         val id = attempt
         val roleGeneration = bluetoothGeneration
         watchdog = scope.launch(Dispatchers.Main) {
+            var nextProbeMs = 10_000L
+            var previouslyInvited = false
             while (isActive && attempt == id && _link.value == null && connecting == p.name) {
                 val waited = android.os.SystemClock.elapsedRealtime() - attemptAt
                 val status = _peers.value.firstOrNull { it.address.equals(p.address, true) }?.status
                 // AVAILABLE may still be the discovery snapshot from before connect().
                 // Peer status alone does not establish that the car rejected this join.
-                when (if (groupProbe != null) JoinWatch.Next.WAIT else JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, NetUtil.p2pGroupUp(), timeoutMs)) {
+                val interfaceUp = NetUtil.p2pGroupUp()
+                if (groupProbe != null || interfaceUp || status == WifiP2pDevice.CONNECTED) previouslyInvited = false
+                var stalled = false
+                if (waited >= nextProbeMs && waited < timeoutMs && groupProbe == null) {
+                    nextProbeMs = (waited / 5_000L + 1) * 5_000L
+                    val invited = invitationStillPending(p)
+                    stalled = previouslyInvited && invited
+                    previouslyInvited = invited
+                    DiagLog.d(tag, "join attempt=$id progress check elapsed=${waited}ms pendingInvitation=$invited")
+                }
+                val decision = when {
+                    groupProbe != null -> JoinWatch.Next.WAIT
+                    stalled -> JoinWatch.Next.RETRY
+                    else -> JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, interfaceUp, timeoutMs)
+                }
+                when (decision) {
                     JoinWatch.Next.RETRY -> {
                         DiagLog.w(tag, "join attempt=$id timed out after ${waited}ms peerStatus=${status?.let(::statusName) ?: "not in latest list"} " +
                             "groupInterfaceUp=${NetUtil.p2pGroupUp()}")

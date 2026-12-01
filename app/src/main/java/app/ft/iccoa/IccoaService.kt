@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.BatteryManager
 import android.os.Handler
@@ -19,6 +20,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import app.ft.FTApp
+import app.ft.core.CarAudioBus
+import app.ft.core.CarCallRoute
 import app.ft.core.Prefs
 import app.ft.core.CarConnection
 import app.ft.core.ServiceLaunches
@@ -27,10 +30,14 @@ import app.ft.R
 import app.ft.aa.AaHeadUnitService
 import app.ft.aa.AaConnectionPreparation
 import app.ft.core.ConnectionPreparation
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import app.ft.core.CarProtocol
 import app.ft.core.DiagLog
 import app.ft.core.Lang
@@ -61,7 +68,7 @@ class IccoaService : Service() {
     private lateinit var prefs: Prefs
     private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preparation = ConnectionPreparation(preparationScope) {
-        AaConnectionPreparation.prepare(this@IccoaService, prefs) { status ->
+        AaConnectionPreparation.prepare(this@IccoaService, prefs, this) { status ->
             _state.update { it.copy(aaPreparation = status) }
         }
     }
@@ -190,6 +197,12 @@ class IccoaService : Service() {
 
     private var bluetoothCalls: app.ft.core.BluetoothCalls? = null
     private var bluetoothReconnect: app.ft.core.CarBluetoothReconnect? = null
+    private var callWatch: Any? = null
+    private var callPoll: Job? = null
+    @Volatile private var lastAudioMode: Int? = null
+    private var callRoute: CarCallRoute? = null
+    private var callRouteDispatcher: CoroutineDispatcher? = null
+    private var callScope: CoroutineScope? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -260,6 +273,7 @@ class IccoaService : Service() {
         if (bluetoothReconnect == null) {
             bluetoothReconnect = app.ft.core.CarBluetoothReconnect(this, prefs).also { it.start() }
         }
+        watchCalls()
         val wasRunning = _state.value.running
         _state.update { it.copy(running = true) }
         when (intent?.action) {
@@ -387,7 +401,7 @@ class IccoaService : Service() {
         val known = rememberedCar.matches(pendingCar, _state.value.discovery.peers)
         // Toyota BLE name can be blank and its MAC rotates; OEM EC signature authenticates the peer.
         val trustedCarName = IccoaQuickTrustPolicy.PRIMARY_TRUST_SCOPE
-        endConnection()
+        endConnection(cancelPreparation = false)
         // Mark connecting before stopping discovery: stop can publish SCAN_COMPLETE.
         _state.update { it.copy(connecting = true, status = "Connecting to the car…") }
         discovery?.stop()
@@ -518,6 +532,7 @@ class IccoaService : Service() {
         val screen = projection.state.value
         _state.update { it.copy(connecting = false, connected = true, pinRequired = false,
             status = Lang.str(R.string.iccoa_msg_linked, screen.width, screen.height, screen.fps)) }
+        if (CarCallRoute.isMessengerMode(lastAudioMode)) preferCarCallRoute()
     }
 
     /** Reference 7.62 phone state: no experimental call-state field is advertised. */
@@ -597,8 +612,9 @@ class IccoaService : Service() {
     }
 
     /** Tears down the active session, media transport, sensors, and projection state cleanly. */
-    private fun endConnection() {
-        preparation.cancel(reset = false)
+    private fun endConnection(cancelPreparation: Boolean = true) {
+        if (cancelPreparation) preparation.cancel(reset = false)
+        stopCarCallRoute()
         main.removeCallbacks(connectionTimeout)
         main.removeCallbacks(audioStateRetry)
         main.removeCallbacks(requestConfig)
@@ -651,9 +667,94 @@ class IccoaService : Service() {
             checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }
 
+    private fun ensureCallScope(): CoroutineScope =
+        callScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO).also { callScope = it }
+
+    private fun ensureCallRoute(): CarCallRoute {
+        callRoute?.let { return it }
+        return CarCallRoute(
+            context = this,
+            prefs = prefs,
+            scope = ensureCallScope(),
+            tag = "ICCOA",
+            canRoute = { _state.value.connected },
+            dispatcher = callRouteDispatcher ?: Dispatchers.Main.immediate
+        ).also { callRoute = it }
+    }
+
+    private fun preferCarCallRoute() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainExecutor?.execute { preferCarCallRoute() }
+            return
+        }
+        if (!_state.value.connected) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (!CarCallRoute.isMessengerMode(am.mode)) return
+        ensureCallRoute().start(am)
+    }
+
+    private fun stopCarCallRoute() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainExecutor?.execute { stopCarCallRoute() }
+            return
+        }
+        callRoute?.stop(getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+    }
+
+    private fun onAudioMode(m: Int) {
+        if (lastAudioMode != m) {
+            val prevDesc = lastAudioMode?.let { "$it(${CarCallRoute.audioModeName(it)})" } ?: "none"
+            DiagLog.i("ICCOA", "Android audio mode changed | previous=$prevDesc current=$m(${CarCallRoute.audioModeName(m)})")
+            lastAudioMode = m
+            if (CarCallRoute.isMessengerMode(m)) preferCarCallRoute() else stopCarCallRoute()
+        }
+        val calling = CarCallRoute.isCallMode(m)
+        if (calling == CarAudioBus.inCall) return
+        CarAudioBus.inCall = calling
+        DiagLog.i(
+            "ICCOA",
+            if (calling) "Phone call started, keeping car voice channel closed until call ends | audioMode=$m(${CarCallRoute.audioModeName(m)})"
+            else "Phone call ended, resuming normal audio routing | audioMode=$m(${CarCallRoute.audioModeName(m)})"
+        )
+    }
+
+    private fun watchCalls() {
+        if (callWatch != null || callPoll != null) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        onAudioMode(am.mode)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val l = AudioManager.OnModeChangedListener { m -> onAudioMode(m) }
+            runCatching { am.addOnModeChangedListener(mainExecutor, l) }
+                .onSuccess { callWatch = l }
+                .onFailure { DiagLog.w("ICCOA", "Audio mode listener failed, falling back to 1s polling | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
+        }
+        if (callWatch == null) {
+            callPoll = ensureCallScope().launch {
+                while (true) {
+                    delay(1000)
+                    onAudioMode(am.mode)
+                }
+            }
+        }
+    }
+
+    private fun stopWatchingCalls() {
+        stopCarCallRoute()
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (Build.VERSION.SDK_INT >= 31 && am != null) {
+            (callWatch as? AudioManager.OnModeChangedListener)?.let { runCatching { am.removeOnModeChangedListener(it) } }
+        }
+        callWatch = null
+        callPoll?.cancel()
+        callPoll = null
+        CarAudioBus.inCall = false
+    }
+
     override fun onDestroy() {
         preparationScope.cancel()
         cancelAutomaticConnection()
+        stopWatchingCalls()
+        callScope?.cancel(); callScope = null
         bluetoothReconnect?.close(); bluetoothReconnect = null
         bluetoothCalls?.close(); bluetoothCalls = null
         discovery?.stop(); discovery = null

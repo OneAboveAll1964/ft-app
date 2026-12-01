@@ -6,6 +6,11 @@ import app.ft.R
 import app.ft.core.DiagLog
 import app.ft.core.Prefs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Pre-connection helper that ensures Android Auto's local server/bridge is ready before
@@ -27,22 +32,49 @@ object AaConnectionPreparation {
      * [report] with [Status] updates and aborting with [CancellationException] if the active
      * vehicle profile changes mid-preparation.
      */
-    suspend fun prepare(context: Context, prefs: Prefs, report: (Status) -> Unit) {
+    suspend fun prepare(context: Context, prefs: Prefs, attempt: CoroutineScope, report: (Status) -> Unit) {
         fun checkProfile() {
             if (FTApp.instance.prefs.profileId != prefs.profileId) throw CancellationException("Vehicle changed")
         }
         checkProfile()
         AaKeep.preparing()
         report(Status.CHECKING)
-        val result = try {
-            AaServerLifecycle.start(context, prefs.aaSelfPort, profileId = prefs.profileId)
+        val generation = AaServerLifecycle.startGeneration
+        val port = prefs.aaSelfPort
+        suspend fun start() = try {
+            AaServerLifecycle.start(context, port, profileId = prefs.profileId, requestedGeneration = generation)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             DiagLog.w("AA", "Pre-connection Android Auto preparation failed, continuing with FAILED status | error=${e.javaClass.simpleName}")
             AaSwitch.Result.FAILED
         }
+        val result = start()
         checkProfile()
+        reportResult(prefs, result, report)
+        if (result == AaSwitch.Result.NO_HELPER && AaSwitch.isStarterServiceEnabled(context)) {
+            attempt.launch {
+                DiagLog.i("AA", "Waiting up to 10s for accessibility helper while vehicle connection continues")
+                if (!awaitHelper(AaStarterAccessibilityService.connected)) {
+                    DiagLog.i("AA", "Accessibility helper did not connect within 10s")
+                    return@launch
+                }
+                checkProfile()
+                if (!prefs.aaPrepareBeforeConnect || prefs.aaSelfPort != port ||
+                    generation != AaServerLifecycle.startGeneration) return@launch
+                // start() checks the port under the command mutex, including manual starts.
+                DiagLog.i("AA", "Accessibility helper connected; rechecking Android Auto server | port=$port")
+                val retry = start()
+                checkProfile()
+                reportResult(prefs, retry, report)
+            }
+        }
+    }
+
+    internal suspend fun awaitHelper(connected: StateFlow<Boolean>): Boolean =
+        withTimeoutOrNull(10_000L) { connected.first { it } } == true
+
+    private fun reportResult(prefs: Prefs, result: AaSwitch.Result, report: (Status) -> Unit) {
         AaKeep.prepared(prefs.profileId, result)
         val status = when (result) {
             AaSwitch.Result.ON -> Status.READY
@@ -51,7 +83,7 @@ object AaConnectionPreparation {
             AaSwitch.Result.NOT_INSTALLED -> Status.NOT_INSTALLED
             else -> Status.FAILED
         }
-        DiagLog.i("AA", "${preparationSummary(result)}, continuing vehicle connection | result=$result status=$status")
+        DiagLog.i("AA", "${preparationSummary(result)} | result=$result status=$status")
         report(status)
     }
 

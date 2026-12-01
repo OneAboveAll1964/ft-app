@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 class AaStarterAccessibilityService : AccessibilityService() {
     companion object {
         internal const val TIMEOUT_MS = 8_000L
+        private const val OPPO_CAR_PACKAGE = "com.oplus.ocar"
         @Volatile internal var instance: AaStarterAccessibilityService? = null
             private set
         private val mutableConnected = MutableStateFlow(false)
@@ -122,17 +123,19 @@ class AaStarterAccessibilityService : AccessibilityService() {
                 return
             }
             val root = if (current.attempt.dispatchedToggle) null else rootInActiveWindow
-            val aaWindow = root?.packageName?.toString()?.let { it == AaInstaller.GEARHEAD }
+            val activePackage = root?.packageName?.toString()
+            val aaWindow = activePackage?.let { it == AaInstaller.GEARHEAD }
+            val drivingWindow = activePackage == OPPO_CAR_PACKAGE
             val customLabels = current.labels.takeIf { current.attempt.openedMenu }
             val nodes = if (aaWindow == true) AaStarterNodes.menu(root, overflowLabels, customLabels) else AaStarterNodes.Menu()
             // Log only bounded structural facts, never window text or other apps' package names.
-            val observation = "aaWindow=$aaWindow server=$serverOn nodes=${nodes.visited} start=${nodes.start != null} stop=${nodes.stop != null} overflow=${nodes.overflow != null}"
+            val observation = "aaWindow=$aaWindow drivingWindow=$drivingWindow server=$serverOn nodes=${nodes.visited} start=${nodes.start != null} stop=${nodes.stop != null} overflow=${nodes.overflow != null}"
             if (current.observation != observation) {
                 current.observation = observation
                 DiagLog.i("AA", "Accessibility starter inspected active window | $observation")
             }
             when (current.attempt.next(SystemClock.elapsedRealtime(), false, aaWindow, serverOn,
-                nodes.start != null, nodes.stop != null, nodes.overflow != null)) {
+                nodes.start != null, nodes.stop != null, nodes.overflow != null, drivingWindow)) {
                 AaStarterAttempt.Action.ON -> finish(current, AaSwitch.Result.ON)
                 AaStarterAttempt.Action.OFF -> finish(current, AaSwitch.Result.OFF)
                 AaStarterAttempt.Action.LOCKED -> finish(current, AaSwitch.Result.LOCKED, returnToFt = false)
@@ -154,6 +157,8 @@ class AaStarterAccessibilityService : AccessibilityService() {
         when {
             current.attempt.expired(SystemClock.elapsedRealtime()) -> finish(current, current.attempt.timeoutResult())
             AaSwitch.locked(this) -> finish(current, AaSwitch.Result.LOCKED, returnToFt = false)
+            active?.packageName?.toString() == OPPO_CAR_PACKAGE && current.attempt.pauseForDrivingWindow() ->
+                DiagLog.i("AA", "Driving window interrupted Android Auto before click | action=$action")
             active?.packageName?.toString() != AaInstaller.GEARHEAD || active.windowId != windowId ->
                 finish(current, AaSwitch.Result.FOCUS_LOST, returnToFt = false)
             else -> {
