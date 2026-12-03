@@ -332,7 +332,9 @@ private fun AaSetup(p: Prefs) {
     val installed = remember(resumed) { AaInstaller.installed(context) }
     val ownCopy = remember(resumed) { AaInstaller.weInstalledIt(context) }
     val serverOn = rememberAaServerOn()
-    if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    if (!rememberRootGranted()) {
+        if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
+    }
 
     var stopOnDisconnect by remember { mutableStateOf(p.aaStopServerOnDisconnect) }
     Row(
