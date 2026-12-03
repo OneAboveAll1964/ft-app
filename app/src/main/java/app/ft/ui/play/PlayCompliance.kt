@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.ft.BuildConfig
 import app.ft.R
+import app.ft.core.Links
 import app.ft.runtimePermissions
 
 /** Public pages the Play listing and the About screen point to. */
@@ -130,6 +131,14 @@ private fun Reason(@StringRes title: Int, @StringRes why: Int) {
     }
 }
 
+@Composable
+fun ContributorCredit() {
+    val context = LocalContext.current
+    TextButton(onClick = { Links.openOnPhone(context, Links.CONTRIBUTOR) }) {
+        Text(stringResource(R.string.about_development_help, "Nikolay Kulikov (@mykolaq)"))
+    }
+}
+
 /**
  * About & compliance settings page showing app version, privacy/source/license links,
  * full permission explanations, and a button to re-trigger runtime permission requests.
@@ -153,11 +162,7 @@ fun AboutSettings() {
     FilledTonalButton(onClick = { open(PlayLinks.PRIVACY) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_privacy)) }
     OutlinedButton(onClick = { open(PlayLinks.SOURCE) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_source)) }
     OutlinedButton(onClick = { open(PlayLinks.LICENSE) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_license)) }
-    Text(
-        stringResource(R.string.about_development_help),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    ContributorCredit()
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
     Text(stringResource(R.string.about_permissions_title), style = MaterialTheme.typography.labelLarge)
     allExplained.forEach { (title, why) -> Reason(title, why) }
