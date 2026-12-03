@@ -7,10 +7,18 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Framing and demultiplexing helpers for CarLife packets multiplexed over a single
+ * USB Android Open Accessory (AOA) bulk pipe.
+ *
+ * Each outer USB packet carries an 8-byte header (`[channel: u32][length: u32]`)
+ * followed by [length] bytes belonging to that CarLife logical channel.
+ */
 object AoaFraming {
     const val HEAD = 8
     const val MAX_PACKET = 8 * 1024 * 1024
 
+    /** Encodes an 8-byte AOA channel header for [channel] and payload [length]. */
     fun head(channel: Int, length: Int): ByteArray {
         val h = ByteArray(HEAD)
         Bytes.putU32(channel, h, 0)
@@ -18,19 +26,27 @@ object AoaFraming {
         return h
     }
 
+    /** Reads the CarLife logical channel ID from an 8-byte AOA [head]. */
     fun channel(head: ByteArray): Int = Bytes.u32(head, 0)
 
+    /** Reads and validates the payload length from an 8-byte AOA [head] against [MAX_PACKET]. */
     fun length(head: ByteArray): Int {
         val n = Bytes.u32(head, 4)
         if (n < 0 || n > MAX_PACKET) throw IllegalStateException("bad usb packet: channel ${channel(head)}, $n bytes")
         return n
     }
 
+    /** Returns true if [channel] falls within the known CarLife channel range. */
     fun known(channel: Int) = channel in CarLifeProtocol.CH_CMD..CarLifeProtocol.CH_CTRL
 
+    /**
+     * Reassembles inner CarLife messages per channel from outer USB AOA chunks,
+     * since a single CarLife frame may span multiple USB packets.
+     */
     class Demux(private val onMessage: LinkMessage) {
         private val streams = HashMap<Int, Growable>()
 
+        /** Appends [length] bytes from [src] at [from] for [channel] and emits all complete CarLife frames. */
         fun packet(channel: Int, src: ByteArray, from: Int = 0, length: Int = src.size) {
             val s = streams.getOrPut(channel) { Growable() }
             s.append(src, from, length)
@@ -49,6 +65,7 @@ object AoaFraming {
         }
     }
 
+    /** Simple doubling byte buffer with prefix compaction for stream reassembly. */
     private class Growable {
         var data = ByteArray(32 * 1024)
         var size = 0
@@ -67,21 +84,30 @@ object AoaFraming {
     }
 }
 
+/** Helpers for recognizing and describing Baidu CarLife [android.hardware.usb.UsbAccessory] devices. */
 object UsbCar {
+    /** Returns true if [a] identifies itself as a Baidu CarLife accessory. */
     fun isCarLife(a: android.hardware.usb.UsbAccessory): Boolean = isCarLife(a.manufacturer, a.model)
 
+    /** Case-insensitive match for manufacturer `"Baidu"` and model starting with `"CarLife"`. */
     fun isCarLife(manufacturer: String?, model: String?): Boolean =
         manufacturer.equals("Baidu", true) && model?.startsWith("CarLife", true) == true
 
+    /** Formats a single-line human-readable description of [a] for logs and UI. */
     fun describe(a: android.hardware.usb.UsbAccessory): String =
         listOfNotNull(a.manufacturer, a.model, a.version, a.description).filter { it.isNotBlank() }.joinToString(" ")
 }
 
+/**
+ * [CarLifeLink] transport over a USB AOA [Pipe], running a dedicated high-priority reader
+ * thread (`ft-usb-read`) and a [CarLifeWriter] (`ft-usb-send`) for outbound packets.
+ */
 class AccessoryLink(
     override val name: String,
     private val what: String,
     private val open: () -> Pipe?
 ) : CarLifeLink {
+    /** Opened USB accessory stream pair and its close callback. */
     class Pipe(val input: InputStream, val output: OutputStream, val close: () -> Unit)
 
     private val tag = "USB"
@@ -96,16 +122,20 @@ class AccessoryLink(
     override val isOpen: Boolean get() = running.get() && connection != null
     override val connected: Boolean get() = isOpen
 
+    /** Opens the USB [Pipe], starts reading AOA packets, and invokes lifecycle callbacks. */
     override fun start(scope: CoroutineScope, onMessage: LinkMessage, onEvent: (String) -> Unit, onConnected: () -> Unit, onClosed: (String) -> Unit) {
         running.set(true)
         closing.set(false)
         reader = Thread({
-            val p = runCatching { open() }.onFailure { DiagLog.e(tag, "$name: could not open $what", it) }.getOrNull()
+            val p = runCatching { open() }
+                .onFailure { DiagLog.e(tag, "Failed to open USB accessory link; connection will not start | link=$name target=$what", it) }
+                .getOrNull()
             if (p == null) {
                 if (running.get()) onClosed("$what could not be opened")
                 return@Thread
             }
             val c = synchronized(connectionLock) {
+                // Handle stop() racing with open() before registering the active connection.
                 if (!running.get()) {
                     runCatching { p.close() }
                     return@Thread
@@ -116,6 +146,7 @@ class AccessoryLink(
             onEvent("$name connected to $what")
             onConnected()
             val why = read(p, onMessage)
+            // Ensure onClosed fires at most once when the read loop exits naturally vs stop().
             val mine = closing.compareAndSet(false, true)
             synchronized(connectionLock) { if (connection === c) connection = null }
             runCatching { p.close() }
@@ -131,6 +162,7 @@ class AccessoryLink(
         }
     }
 
+    /** Blocking loop that reads outer AOA packets from [p] and demultiplexes known channels. */
     private fun read(p: Pipe, onMessage: LinkMessage): String {
         val demux = AoaFraming.Demux(onMessage)
         val head = ByteArray(AoaFraming.HEAD)
@@ -146,16 +178,20 @@ class AccessoryLink(
                     demux.packet(channel, body, 0, length)
                 } else if (!unknownNoted) {
                     unknownNoted = true
-                    DiagLog.i(tag, "$name: the car sent $length bytes on channel $channel, which CarLife does not use, skipping them")
+                    DiagLog.i(tag, "Car sent data on an unused USB channel; skipping unknown channels | link=$name channel=$channel bytes=$length")
                 }
             }
             "stopped"
         } catch (t: Throwable) {
-            if (running.get()) DiagLog.d(tag, "$name read ended: ${t.javaClass.simpleName} ${t.message ?: ""}")
+            if (running.get()) {
+                val detail = t.message?.takeIf { it.isNotBlank() }?.let { " detail=$it" } ?: ""
+                DiagLog.d(tag, "USB accessory read loop ended; closing link | link=$name error=${t.javaClass.simpleName}$detail")
+            }
             t.message?.let { "cable link ended ($it)" } ?: "cable link ended"
         }
     }
 
+    /** Reads exactly [count] bytes into [dst] or throws [java.io.EOFException] on premature EOF. */
     private fun exactly(input: InputStream, dst: ByteArray, count: Int) {
         var off = 0
         while (off < count) {
@@ -165,11 +201,13 @@ class AccessoryLink(
         }
     }
 
+    /** Queues or writes a CarLife frame onto the active USB writer (async when called on CarLife's main thread). */
     override fun send(channel: Int, inner: ByteArray): Boolean {
         val c = connection ?: return false
         return c.writer.send(channel to inner, asynchronous = onCarLifeMainThread())
     }
 
+    /** Writes an AOA-framed packet to [p] and flushes immediately. */
     private fun write(p: Pipe, channel: Int, inner: ByteArray): Boolean {
         return try {
             p.output.write(AoaFraming.head(channel, inner.size))
@@ -177,11 +215,15 @@ class AccessoryLink(
             p.output.flush()
             true
         } catch (t: Throwable) {
-            if (running.get() && !closing.get()) DiagLog.e(tag, "$name ${CarLifeProtocol.channelName(channel)} write failed", t)
+            val chName = CarLifeProtocol.channelName(channel)
+            if (running.get() && !closing.get()) {
+                DiagLog.e(tag, "USB accessory write failed on $chName channel; packet not sent | link=$name channel=$channel name=$chName bytes=${inner.size}", t)
+            }
             false
         }
     }
 
+    /** Tears down the active USB pipe, writer, and reader thread. */
     override fun stop() {
         running.set(false)
         closing.set(true)

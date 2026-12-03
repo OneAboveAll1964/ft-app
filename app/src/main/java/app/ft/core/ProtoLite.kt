@@ -2,24 +2,34 @@ package app.ft.core
 
 import java.io.ByteArrayOutputStream
 
+/**
+ * Minimal zero-dependency Protocol Buffers wire-format writer.
+ *
+ * Encodes varint (wire type 0), 64-bit (wire type 1), length-delimited (wire type 2),
+ * and 32-bit (wire type 5) fields into an in-memory byte buffer.
+ */
 class ProtoWriter {
     private val out = ByteArrayOutputStream()
 
+    /** Encodes [value] as a wire-type 0 varint for [field]. */
     fun varint(field: Int, value: Long): ProtoWriter {
         tag(field, 0)
         writeVarint(value)
         return this
     }
 
+    // Mask to 32 bits so negative int32/uint32 values encode as 32-bit unsigned varints without 64-bit sign extension.
     fun int32(field: Int, value: Int) = varint(field, value.toLong() and 0xffffffffL)
     fun int64(field: Int, value: Long) = varint(field, value)
     fun uint32(field: Int, value: Int) = varint(field, value.toLong() and 0xffffffffL)
     fun uint64(field: Int, value: Long) = varint(field, value)
+    /** Encodes [value] using Protobuf ZigZag encoding for signed `sint32` fields. */
     fun sint32(field: Int, value: Int) = varint(field, ((value shl 1) xor (value shr 31)).toLong() and 0xffffffffL)
     fun bool(field: Int, value: Boolean) = varint(field, if (value) 1L else 0L)
     fun enum(field: Int, value: Int) = varint(field, value.toLong())
     fun string(field: Int, value: String): ProtoWriter = bytes(field, value.toByteArray(Charsets.UTF_8))
 
+    /** Encodes a length-delimited byte payload (wire type 2) for [field]. */
     fun bytes(field: Int, value: ByteArray): ProtoWriter {
         tag(field, 2)
         writeVarint(value.size.toLong())
@@ -27,20 +37,24 @@ class ProtoWriter {
         return this
     }
 
+    /** Encodes a nested [ProtoWriter] message as a length-delimited field. */
     fun message(field: Int, value: ProtoWriter) = bytes(field, value.toByteArray())
 
+    /** Encodes a little-endian 64-bit fixed-width value (wire type 1). */
     fun fixed64(field: Int, value: Long): ProtoWriter {
         tag(field, 1)
         for (i in 0 until 8) out.write(((value ushr (8 * i)) and 0xff).toInt())
         return this
     }
 
+    /** Encodes a little-endian 32-bit fixed-width value (wire type 5). */
     fun fixed32(field: Int, value: Int): ProtoWriter {
         tag(field, 5)
         for (i in 0 until 4) out.write((value ushr (8 * i)) and 0xff)
         return this
     }
 
+    /** Encodes [values] as a packed repeated varint field (wire type 2). */
     fun packedInts(field: Int, values: List<Int>): ProtoWriter {
         val tmp = ByteArrayOutputStream()
         for (v in values) {
@@ -102,7 +116,14 @@ internal fun readVarintPair(data: ByteArray): Pair<Long?, Long?>? = runCatching 
     first to second
 }.getOrNull()
 
+/**
+ * Minimal schema-less Protocol Buffers wire-format decoder.
+ *
+ * Parses [data] upfront into [fields] keyed by field number, preserving repeated values in order.
+ * Stops cleanly on truncated or unsupported wire data instead of throwing.
+ */
 class ProtoReader(private val data: ByteArray) {
+    /** Decoded raw field values (`Long`, `Int`, or `ByteArray`) grouped by Protobuf field number. */
     val fields: Map<Int, List<Any>>
 
     init {
@@ -139,6 +160,7 @@ class ProtoReader(private val data: ByteArray) {
                         pos += 4
                         m.getOrPut(field) { ArrayList() }.add(v)
                     }
+                    // Stop on unknown/deprecated wire types (e.g. groups 3/4) since field length is unknown.
                     else -> break
                 }
             }

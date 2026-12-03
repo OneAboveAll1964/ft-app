@@ -23,8 +23,13 @@ public final class AlicePanel implements AutoCloseable {
 
     public String state() { return state; }
 
+    /**
+     * Snapshots existing tasks, launches Yandex Assist on {@link #displayId} with
+     * {@code FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_MULTIPLE_TASK}, and starts the watcher thread.
+     */
     public boolean start() {
         discoverTasks();
+        // Record pre-existing task IDs so watch() never steals a Yandex session already open on the phone.
         for (Object task : tasks()) previous.add(number(task, "taskId"));
         for (String pkg : PACKAGES) {
             Apps.ownWindow(pkg);
@@ -44,6 +49,7 @@ public final class AlicePanel implements AutoCloseable {
         return false;
     }
 
+    /** Reflectively locates {@code ActivityTaskManager.getService().getTasks(...)} across Android API signatures. */
     private void discoverTasks() {
         try {
             service = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
@@ -95,6 +101,10 @@ public final class AlicePanel implements AutoCloseable {
         return false;
     }
 
+    /**
+     * Polls tasks every 250 ms, reparenting newly spawned Yandex tasks from display 0
+     * to {@link #displayId} within a 6-second launch window and updating {@link #state}.
+     */
     private void watch() {
         long deadline = android.os.SystemClock.elapsedRealtime() + 6000;
         Set<Integer> moved = new HashSet<>();
@@ -126,6 +136,7 @@ public final class AlicePanel implements AutoCloseable {
         }
     }
 
+    /** Stops the watcher and removes any assistant tasks remaining on {@link #displayId}. */
     @Override public synchronized void close() {
         closed = true;
         if (watcher != null) watcher.interrupt();

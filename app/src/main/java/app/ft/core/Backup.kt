@@ -3,12 +3,23 @@ package app.ft.core
 import org.json.JSONObject
 import java.util.Base64
 
+/**
+ * Exports and restores portable FT preferences as versioned JSON payloads or shareable `ft://look/...` links.
+ *
+ * Only allowlisted portable keys are included so device-specific pairing material, cached tokens,
+ * and transient runtime state never leave the device.
+ */
 object Backup {
+    /** Current backup schema version supported by [write] and [parse]. */
     const val VERSION = 2
+    /** URI scheme used for shareable theme/look links. */
     const val SCHEME = "ft"
+    /** URI host used for shareable theme/look links. */
     const val LOOK_HOST = "look"
+    /** Backup `type` value indicating a multi-car export containing global settings and all profiles. */
     const val TYPE_ALL_CARS = "all_cars"
 
+    // Strict per-type allowlists ensure only known, portable settings are serialized or restored.
     private val integerKeys = setOf(
         "cmdPort", "videoPort", "mediaPort", "ttsPort", "vrPort", "touchPort", "aaPort", "aaSelfPort",
         "aaWidth", "aaHeight", "aaFps", "aaDensity", "pictureSize", "videoWidth", "videoHeight",
@@ -16,7 +27,7 @@ object Backup {
         "carAccent", "themeMode", "iccoaMicGain", "directions", "linkMode", "carJoinTimeoutSeconds",
         "carColumns", "carNightAccent", "voiceAssistant", "wheelLongNext", "wheelLongPrev", "gearReverse",
         "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel", "supercastWay",
-        "autoBackupInterval"
+        "autoBackupInterval", "carAudioBufferSeconds"
     )
     private val booleanKeys = setOf(
         "aaDensityBoost167", "aaPhoneScreenOff", "aaControlsLeft", "aaClusterNavigation", Prefs.AA_DRIVING_RESTRICTIONS, "aaMatchCar",
@@ -35,6 +46,7 @@ object Backup {
         "carNightBackground", "openOnConnect", "openOnConnectSecond", "supercastApps"
     )
 
+    /** Subset of visual/UI preference keys shared via `look` codes and links. */
     val LOOK_KEYS = listOf(
         "carBackground", "carAccent", "carTiles", "carClock24", "carShowLink", "carSongInfo",
         "carInfoRight", "carColumns", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
@@ -42,8 +54,24 @@ object Backup {
         "aaCorner"
     )
 
+    /** Serializes all portable preferences from [prefs] into a single-car JSON backup string. */
     fun everything(prefs: Prefs): String = write(portableValues(prefs.all))
 
+    fun vehicle(prefs: Prefs): String = write(portableValues(prefs.all, Prefs.PROFILE_KEYS))
+
+    fun restoreVehicle(prefs: Prefs, text: String): Int {
+        if (isAllCars(text)) return 0
+        val parsed = parse(text) ?: return 0
+        val values = portableValues(parsed, Prefs.PROFILE_KEYS)
+        prefs.restoreBackup(values)
+        return values.size
+    }
+
+    /**
+     * Serializes global preferences and every vehicle profile into a multi-car JSON backup.
+     *
+     * Global keys and [Prefs.PROFILE_KEYS] are separated so each car profile keeps its own settings.
+     */
     fun everythingAllCars(profiles: CarProfiles, activePrefs: Prefs): String {
         val root = JSONObject()
         root.put("ft", VERSION)
@@ -55,6 +83,9 @@ object Backup {
         val globalObj = JSONObject()
         globalValues.toSortedMap().forEach { (k, v) -> putJson(globalObj, k, v) }
         root.put("global", globalObj)
+        val defaultsObj = JSONObject()
+        profiles.newCarDefaults.newCarValues().toSortedMap().forEach { (key, value) -> putJson(defaultsObj, key, value) }
+        root.put("newCarDefaults", defaultsObj)
 
         val profilesArray = org.json.JSONArray()
         profiles.state.value.profiles.forEach { profile ->
@@ -78,6 +109,7 @@ object Backup {
         return root.toString()
     }
 
+    /** Returns `true` if [text] is a JSON backup in the multi-car (`all_cars`) format. */
     fun isAllCars(text: String): Boolean {
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return false
         return root.optString("type") == TYPE_ALL_CARS || root.has("profiles")
@@ -88,19 +120,23 @@ object Backup {
             is Boolean -> body.put(key, value)
             is Int -> body.put(key, value)
             is Long -> body.put(key, value)
+            // JSONObject.put accepts Double cleanly; Float can otherwise stringify inconsistently.
             is Float -> body.put(key, value.toDouble())
             is String -> body.put(key, value)
         }
     }
 
+    /** Serializes only the car-UI visual customization keys ([LOOK_KEYS]) from [prefs]. */
     fun look(prefs: Prefs): String = write(portableValues(prefs.all, LOOK_KEYS))
 
+    /** Wraps [values] in a versioned JSON backup envelope with sorted keys for deterministic output. */
     internal fun write(values: Map<String, Any?>): String {
         val body = JSONObject()
         values.toSortedMap().forEach { (key, value) -> putJson(body, key, value) }
         return JSONObject().put("ft", VERSION).put("values", body).toString()
     }
 
+    /** Parses a single-car JSON backup envelope, returning `null` on invalid JSON or unsupported versions. */
     internal fun parse(text: String): Map<String, Any>? {
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         if (root.optInt("ft", 0) !in 1..VERSION) return null
@@ -110,6 +146,11 @@ object Backup {
         return out
     }
 
+    /**
+     * Restores preferences from a single-car or multi-car JSON backup [text].
+     *
+     * When [only] is non-null, only keys in that collection are applied. Returns the count of restored entries.
+     */
     fun restore(prefs: Prefs, text: String, only: Collection<String>? = null, profiles: CarProfiles? = null): Int {
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return 0
         if (root.optInt("ft", 0) !in 1..VERSION) return 0
@@ -135,6 +176,13 @@ object Backup {
             totalRestored += portable.size
         }
 
+        if (profiles != null && only == null) {
+            root.optJSONObject("newCarDefaults")?.let { defaults ->
+                val values = defaults.keys().asSequence().associateWith { defaults.get(it) }
+                totalRestored += profiles.newCarDefaults.restoreNewCarValues(values)
+            }
+        }
+
         val profilesArray = root.optJSONArray("profiles")
         if (profilesArray != null) {
             for (i in 0 until profilesArray.length()) {
@@ -153,6 +201,7 @@ object Backup {
                             profiles.update(id, name, model)
                             id
                         }
+                        // Fresh installs only have the single legacy profile; reuse it for the first imported car.
                         profiles.state.value.profiles.size == 1 && profiles.state.value.profiles[0].id == CarProfiles.LEGACY_ID -> {
                             profiles.update(CarProfiles.LEGACY_ID, name, model)
                             CarProfiles.LEGACY_ID
@@ -176,6 +225,7 @@ object Backup {
                 }
             }
         }
+        // Switch active profile only after all profile preference stores are populated.
         val activeId = root.optString("activeId", "")
         if (activeId.isNotEmpty() && profiles != null && profiles.prefsFor(activeId) != null) {
             profiles.select(activeId)
@@ -183,11 +233,13 @@ object Backup {
         return totalRestored
     }
 
+    /** Filters and coerces raw [values] against the known portable key sets, rejecting malformed types. */
     internal fun portableValues(values: Map<String, *>, only: Collection<String>? = null): Map<String, Any> = buildMap {
         values.forEach { (key, value) ->
             if (only != null && key !in only) return@forEach
             val typed = when {
                 key in booleanKeys -> (value as? Boolean) ?: (value as? String)?.toBooleanStrictOrNull()
+                // intValueExact rejects fractional numbers or values outside Int range.
                 key in integerKeys && value is Number -> runCatching { value.toString().toBigDecimal().intValueExact() }.getOrNull()
                 key in stringKeys -> value as? String
                 key == "supercastSplit" -> (value as? Number)?.toFloat()?.takeIf(Float::isFinite)
@@ -197,16 +249,21 @@ object Backup {
         }
     }
 
+    /** Encodes UTF-8 text as unpadded URL-safe Base64 for compact look codes. */
     internal fun encode(text: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
 
+    /** Decodes a URL-safe Base64 look code back to UTF-8 text, or `null` if malformed. */
     internal fun decode(code: String): String? =
         runCatching { String(Base64.getUrlDecoder().decode(code)) }.getOrNull()
 
+    /** Returns an encoded Base64 string representing [prefs]'s visual look settings. */
     fun lookCode(prefs: Prefs): String = encode(look(prefs))
 
+    /** Returns a shareable `ft://look/<code>` deep link for [prefs]'s visual look settings. */
     fun lookLink(prefs: Prefs): String = "$SCHEME://$LOOK_HOST/${lookCode(prefs)}"
 
+    /** Parses a raw look code or `ft://look/...` URI and applies only [LOOK_KEYS] to [prefs]. */
     fun readLookCode(prefs: Prefs, raw: String): Int {
         val code = raw.trim()
             .removePrefix("$SCHEME://$LOOK_HOST/")

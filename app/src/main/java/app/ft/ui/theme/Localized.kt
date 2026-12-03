@@ -13,6 +13,10 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import app.ft.core.Lang
 
+/**
+ * Overrides [LocalContext], [LocalConfiguration], and [LocalLayoutDirection] inside [content]
+ * to reflect the active in-app [Lang] selection without requiring an Activity recreate.
+ */
 @Composable
 fun Localized(content: @Composable () -> Unit) {
     val language by Lang.current.collectAsState()
@@ -27,9 +31,11 @@ fun Localized(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** Forces LTR layout direction for UI regions (e.g. car-cluster previews or numeric readouts) regardless of locale. */
 @Composable
 fun LeftToRight(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { content() }
 }
 
+/** Lets mixed-script text determine its base paragraph direction from its first strong character. */
 fun TextStyle.ownDirection(): TextStyle = copy(textDirection = TextDirection.Content)

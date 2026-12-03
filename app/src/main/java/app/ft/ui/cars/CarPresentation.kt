@@ -6,6 +6,7 @@ import app.ft.R
 import app.ft.core.CarModel
 import app.ft.core.CarProtocol
 
+/** Drawable resource for the vehicle silhouette shown on car profile cards. */
 @get:DrawableRes
 internal val CarModel.illustration: Int
     get() = when (this) {
@@ -19,6 +20,7 @@ internal val CarModel.illustration: Int
         CarModel.OTHER -> R.drawable.car_other
     }
 
+/** Localized display name resource for a [CarModel] body style or generation. */
 @get:StringRes
 internal val CarModel.title: Int
     get() = when (this) {
@@ -32,6 +34,7 @@ internal val CarModel.title: Int
         CarModel.OTHER -> R.string.cars_model_other
     }
 
+/** Localized display name resource for a head-unit projection [CarProtocol]. */
 @get:StringRes
 internal val CarProtocol.title: Int
     get() = when (this) {
@@ -39,6 +42,7 @@ internal val CarProtocol.title: Int
         CarProtocol.ICCOA -> R.string.cars_protocol_iccoa
     }
 
+/** Localized label resource for a CarLife transport mode index (`0` hotspot, `1` direct, `2` USB). */
 @StringRes
 internal fun transportTitle(mode: Int): Int = when (mode) {
     1 -> R.string.cars_transport_direct

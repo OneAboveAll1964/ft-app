@@ -6,10 +6,16 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 
+/**
+ * AIDL command dispatcher ({@link IFtServer}) running inside the privileged helper process.
+ * Validates the shared session token on every call and routes display, app, input,
+ * assistant, power, and diagnostic self-test operations.
+ */
 public final class Commands {
     private final String token;
     private final Bridge bridge;
     private final Displays displays = new Displays();
+    // Tracks the initial ACTION_DOWN uptime per pane so MotionEvent sequences share a consistent downTime.
     private final java.util.HashMap<String, Long> gestures = new java.util.HashMap<>();
 
     private final IFtServer stub = new IFtServer.Stub() {
@@ -33,6 +39,7 @@ public final class Commands {
         return stub;
     }
 
+    /** Releases all virtual displays and restores normal phone screen/wake-lock state. */
     public void shutdown() {
         try {
             displays.closeAll();
@@ -45,6 +52,7 @@ public final class Commands {
         }
     }
 
+    /** Links to the FT client binder so if the app process dies, the helper cleans up and exits. */
     public void watch(Bridge bridge) {
         IFtClient client = bridge.client();
         if (client == null) {
@@ -61,6 +69,7 @@ public final class Commands {
         }
     }
 
+    /** Authenticates {@code request} against {@link #token} before dispatching {@code "do"}. */
     private Bundle handle(Bundle request, Surface surface) {
         if (request == null || !token.equals(request.getString("token"))) {
             Log.w("a call arrived with the wrong token, ignoring it");
@@ -88,6 +97,7 @@ public final class Commands {
             }
             case "assistant-open": {
                 String name = request.getString("name");
+                // Only dedicated "alice-*" panes are permitted to host the assistant panel.
                 if (name == null || !name.startsWith("alice-") || surface == null) return null;
                 Displays.Pane pane = displays.open(name, surface, request.getInt("width", 600),
                     request.getInt("height", 720), request.getInt("dpi", 200), true);
@@ -127,6 +137,7 @@ public final class Commands {
                 }
                 String packageName = request.getString("package");
                 if (packageName != null && !packageName.isEmpty()) {
+                    // Skip relaunching when reattaching to an existing pane that already runs the same package.
                     boolean already = !pane.fresh && packageName.equals(pane.packageName);
                     pane.packageName = packageName;
                     if (!already) {
@@ -163,6 +174,7 @@ public final class Commands {
                 }
                 String name = request.getString("name", "pane");
                 int action = request.getInt("action", MotionEvent.ACTION_DOWN);
+                // Scale coordinates from the caller's reference space (from x fromHeight) to the virtual display size.
                 float x = request.getFloat("x", 0f) / Math.max(1, request.getInt("from", pane.width)) * pane.width;
                 float y = request.getFloat("y", 0f) / Math.max(1, request.getInt("fromHeight", pane.height)) * pane.height;
                 long now = android.os.SystemClock.uptimeMillis();
@@ -171,6 +183,7 @@ public final class Commands {
                 }
                 Long started = gestures.get(name);
                 if (started == null) {
+                    // Drop orphaned MOVE/UP events that arrive without a preceding DOWN.
                     if (action != MotionEvent.ACTION_DOWN) {
                         return answer;
                     }

@@ -11,12 +11,16 @@ import javax.crypto.spec.SecretKeySpec
 
 /** ICCOA control wire primitives. No Android state or process-wide session keys. */
 object IccoaControl {
+    /** Fixed 20-byte big-endian ICCOA control frame header size. */
     const val HEADER_SIZE = 20
+    /** Upper bound on total frame size to guard against malformed length fields before allocating. */
     const val MAX_FRAME_SIZE = 4_000_000
 
+    /** Parsed ICCOA control frame header and payload bytes. */
     data class Frame(val sequence: Int, val category: Int, val method: Int,
                      val type: Int, val format: Int, val body: ByteArray)
 
+    /** Computes reflected 16-bit CRC (polynomial `0xA001`, seed `0`) over the first [length] bytes. */
     fun crc16(bytes: ByteArray, length: Int = bytes.size): Int {
         require(length in 0..bytes.size)
         var crc = 0
@@ -27,11 +31,13 @@ object IccoaControl {
         return crc
     }
 
+    /** Serializes a 20-byte header + [body] frame with packed flags and trailing header CRC-16. */
     fun frame(category: Int, method: Int, type: Int, body: ByteArray,
               sequence: Int, format: Int = 1,
               timeSeconds: Int = (System.currentTimeMillis() / 1000).toInt()): ByteArray {
         require(category in 0..255 && method in 0..65535 && type in 0..31 && format in 0..3)
         require(body.size <= MAX_FRAME_SIZE - HEADER_SIZE)
+        // Header layout: [0..3]=length, [4..7]=seq, [8..11]=time, [12]=flags, [13]=category, [14..15]=method, [16..17]=reserved, [18..19]=crc16
         val result = ByteBuffer.allocate(HEADER_SIZE + body.size)
             .putInt(HEADER_SIZE + body.size).putInt(sequence).putInt(timeSeconds)
             .put(((type shl 3) or (format shl 1) or 1).toByte()).put(category.toByte())
@@ -81,6 +87,7 @@ object IccoaControl {
         private val encryption = LocalCipher()
         private val decryption = LocalCipher()
 
+        /** Encrypts [plain] into a length-prefixed `[12-byte IV][ciphertext+GCM tag]` envelope. */
         fun encrypt(plain: ByteArray): ByteArray {
             require(plain.size <= MAX_FRAME_SIZE - 56)
             val iv = ByteArray(12).also(random::nextBytes)
@@ -91,7 +98,9 @@ object IccoaControl {
                 .putInt(iv.size).put(iv).putInt(encrypted.size).put(encrypted).array()
         }
 
+        /** Decrypts one or more concatenated `[ivLen][iv][ctLen][ciphertext+tag]` chunks in [envelope]. */
         fun decrypt(envelope: ByteArray): ByteArray {
+            // Minimum valid envelope: 4B ivLen + 12B IV + 4B ctLen + 16B GCM tag = 36 bytes.
             require(envelope.size in 36..MAX_FRAME_SIZE) { "Invalid ICCOA encrypted body size" }
             val input = ByteBuffer.wrap(envelope)
             val result = ByteArrayOutputStream()
@@ -108,9 +117,11 @@ object IccoaControl {
             return result.toByteArray()
         }
 
+        /** Alias for [decrypt] used by the UIBC input back-channel. */
         fun decryptUibc(envelope: ByteArray): ByteArray = decrypt(envelope)
     }
 
+    /** Heuristic check for an encrypted envelope (starts with a 4-byte IV length of `12`). */
     fun isEncrypted(body: ByteArray): Boolean = body.size >= 4 && ByteBuffer.wrap(body).int == 12
 
     /** Strict, bounded protobuf reader for handshake fields; accepts unknown ordinary wire types. */
@@ -123,6 +134,7 @@ object IccoaControl {
                 for (shift in 0..63 step 7) {
                     require(offset < bytes.size) { "Truncated protobuf integer" }
                     val next = bytes[offset++].toInt() and 255
+                    // Bit 63 is the final bit of a 64-bit varint, so only 0 or 1 fits without overflow.
                     require(shift != 63 || next <= 1) { "Protobuf integer overflow" }
                     value = value or ((next and 127).toLong() shl shift)
                     if (next and 128 == 0) return value
@@ -149,11 +161,13 @@ object IccoaControl {
                 fields[field] = value
             }
         }
+        /** Returns an integer varint field by [field] number, or [default] if absent. */
         fun number(field: Int, default: Long = 0): Long {
             val value = fields[field] ?: return default
             require(value is Long) { "Invalid handshake integer field $field" }
             return value
         }
+        /** Returns a required length-delimited byte field by [field] number, throwing if absent or non-binary. */
         fun bytes(field: Int): ByteArray = fields[field] as? ByteArray ?: error("Missing handshake field $field")
 
         /** Optional OEM Quick Auth server identity. Malformed types are not treated as absent. */

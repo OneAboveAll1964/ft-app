@@ -11,16 +11,23 @@ import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Server-side utilities for launching and stopping apps on virtual displays, applying and
+ * reverting {@code ALWAYS_SANDBOX_DISPLAY_APIS} compat overrides, and querying launcher apps.
+ */
 public final class Apps {
     private static final String OWN_WINDOW = "ALWAYS_SANDBOX_DISPLAY_APIS";
     private static final java.util.Set<String> ownWindow = new java.util.HashSet<>();
+    // Persists modified package/window state across unexpected helper exits so undoLeftovers() can clean up.
     private static final String RECORD = "/data/local/tmp/ft-car-changes.txt";
     public static volatile boolean leaveSystemAlone;
+    // Latched true if reflective task-query APIs are unavailable on this Android build.
     private static volatile boolean blind;
 
     private Apps() {
     }
 
+    /** Enables display sandboxing for {@code packageName} and starts its launcher activity on {@code displayId}. */
     public static boolean launch(String packageName, int displayId) {
         ownWindow(packageName);
         String component = component(packageName);
@@ -47,6 +54,10 @@ public final class Apps {
         return true;
     }
 
+    /**
+     * Forces {@code packageName} to read its virtual display bounds instead of the physical
+     * display metrics, recording the change so it can be reverted on shutdown or next start.
+     */
     public static void ownWindow(String packageName) {
         if (leaveSystemAlone || packageName == null || packageName.isEmpty() || ourselves.equals(packageName)) {
             return;
@@ -65,6 +76,7 @@ public final class Apps {
         }
     }
 
+    /** Resets {@code ALWAYS_SANDBOX_DISPLAY_APIS} for every package modified during this session. */
     public static void wholeScreenAgain() {
         java.util.List<String> all;
         synchronized (ownWindow) {
@@ -89,6 +101,7 @@ public final class Apps {
         new java.io.File(RECORD).delete();
     }
 
+    /** Reverts any compat or letterbox changes left behind in {@link #RECORD} by a prior crashed session. */
     public static void undoLeftovers() {
         java.io.File record = new java.io.File(RECORD);
         if (!record.exists()) {
@@ -115,6 +128,7 @@ public final class Apps {
         record.delete();
     }
 
+    /** Returns distinct package names currently residing on {@code displayId}, or empty if unsupported. */
     public static List<String> packagesOn(int displayId) {
         List<String> found = new ArrayList<>();
         if (blind) {
@@ -179,6 +193,7 @@ public final class Apps {
 
     static volatile String ourselves = "app.ft";
 
+    /** Queries all launchable user/system apps (excluding FT itself) sorted alphabetically by label. */
     public static Bundle list() {
         Bundle answer = new Bundle();
         ArrayList<String> packages = new ArrayList<>();
@@ -217,6 +232,7 @@ public final class Apps {
         return answer;
     }
 
+    /** Executes a shell command via {@code sh -c} with merged stdout/stderr and returns trimmed output. */
     public static String shell(String command) {
         try {
             Process process = new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start();

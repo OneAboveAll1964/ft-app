@@ -5,7 +5,14 @@ import app.ft.FTApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * Timestamped raw vehicle speed sample from either CarLife or ICCOA GearInfo.
+ *
+ * @property raw Protocol-specific raw speed integer.
+ * @property receivedAtMs Wall-clock time (`System.currentTimeMillis`) when received.
+ */
 data class VehicleSpeedSample(val raw: Long, val receivedAtMs: Long) {
+    /** Returns `true` if the sample is within the 3-second freshness window at [nowMs]. */
     fun fresh(nowMs: Long) = nowMs - receivedAtMs in 0L..3_000L
 }
 
@@ -36,19 +43,31 @@ data class VehicleLocation(
     val headingUnit: String = "UNKNOWN",
     val drivingSpeed: VehicleSpeedSample? = null
 ) {
+    /** Returns `true` if any telemetry on this snapshot was received within the last 3 seconds. */
     fun fresh(nowMs: Long = System.currentTimeMillis()) =
         nowMs >= receivedAtMs && nowMs - receivedAtMs <= 3_000L
 
+    /** Returns `true` if GPS coordinates on this snapshot are non-zero-timestamped and <= 3 seconds old. */
     fun positionFresh(nowMs: Long = System.currentTimeMillis()) =
         positionAtMs > 0L && nowMs >= positionAtMs && nowMs - positionAtMs <= 3_000L
 
+    /** Finite, in-range latitude (`-90..90`) suitable for UI display. */
     val displayLatitude: Double? get() = latitude?.takeIf { it.isFinite() && it in -90.0..90.0 }
+
+    /** Finite, in-range longitude (`-180..180`) suitable for UI display. */
     val displayLongitude: Double? get() = longitude?.takeIf { it.isFinite() && it in -180.0..180.0 }
 }
 
-/** Both Baidu CarLife and ICCOA publish here. All consumers observe one stable state. */
+/**
+ * Both Baidu CarLife and ICCOA publish here. All consumers observe one stable state.
+ *
+ * All mutating methods are `@Synchronized` so concurrent protocol reader threads cannot
+ * interleave partial updates or race against [logSampler].
+ */
 object VehicleTelemetry {
     private val _current = MutableStateFlow<VehicleLocation?>(null)
+
+    /** Latest combined telemetry snapshot for the active car protocol, or `null` when disconnected. */
     val current: StateFlow<VehicleLocation?> = _current
     private val logSampler = VehicleLogSampler()
 
@@ -69,6 +88,12 @@ object VehicleTelemetry {
         }
     }
 
+    /**
+     * Publishes a full [VehicleLocation] GPS update from `"ICCOA"` or `"BAIDU"`.
+     *
+     * Preserves fresh gear/speed fields from the previous snapshot of the same source so
+     * interleaved GPS and speed/gear messages do not overwrite each other.
+     */
     @Synchronized fun publish(location: VehicleLocation) {
         require(location.source == "ICCOA" || location.source == "BAIDU")
         val previous = _current.value?.takeIf {
@@ -85,6 +110,10 @@ object VehicleTelemetry {
         note(preserved)
     }
 
+    /**
+     * Updates Baidu CarLife speed telemetry while preserving a fresh Baidu GPS fix if present.
+     * Ignores out-of-range speed values outside `0..100_000`.
+     */
     @Synchronized fun updateBaiduSpeed(rawSpeed: Long, deviceTimestamp: Long? = null) {
         if (rawSpeed < 0L || rawSpeed > 100_000L) return
         val now = System.currentTimeMillis()
@@ -97,6 +126,10 @@ object VehicleTelemetry {
         _current.value?.let(::note)
     }
 
+    /**
+     * Updates ICCOA GearInfo speed and optional gear state (`0..4`).
+     * Ignores out-of-range speed or gear values.
+     */
     @Synchronized fun updateIccoaSpeed(rawSpeed: Long, gearRaw: Long? = null) {
         if (rawSpeed < 0L || rawSpeed > 100_000L || (gearRaw != null && gearRaw !in 0L..4L)) return
         val now = System.currentTimeMillis()
@@ -115,10 +148,11 @@ object VehicleTelemetry {
         _current.value?.let(::note)
     }
 
+    /** Clears telemetry and resets log sampling only if [source] is the currently active provider. */
     @Synchronized fun clear(source: String) {
         if (_current.value?.source == source) {
             _current.value = null
-            runCatching { DiagLog.i("VehicleGPS", "reason=SOURCE_DISCONNECTED protocol=$source") }
+            runCatching { DiagLog.i("VehicleGPS", "Vehicle telemetry source disconnected; clearing state and resetting sampler | reason=SOURCE_DISCONNECTED protocol=$source") }
             logSampler.reset()
         }
     }

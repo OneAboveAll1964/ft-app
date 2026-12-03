@@ -16,6 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Settings section for keeping the phone screen off while Android Auto is active.
+ * Coordinates with [SuperCast] to start the privileged helper when needed, or displays
+ * the manual ADB setup command if the helper is not yet running.
+ */
 @Composable
 internal fun AaPhoneScreenSetting(prefs: Prefs) {
     val context = LocalContext.current.applicationContext
@@ -46,9 +51,11 @@ internal fun AaPhoneScreenSetting(prefs: Prefs) {
         TextButton(onClick = {
             failed = false
             if (ready) {
+                // Helper is already running; bump the retry counter to re-apply screen control.
                 AaPhoneScreenState.retry.value++
             } else {
                 val request = SuperCast.prepareStart(prefs = prefs)
+                // Ensure the start request is always closed if launch throws or is cancelled.
                 try {
                     scope.launch {
                         busy = true

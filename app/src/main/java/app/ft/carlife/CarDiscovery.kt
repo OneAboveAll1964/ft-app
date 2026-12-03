@@ -12,11 +12,16 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
+/**
+ * Listens on UDP [PORT] (8999) for CarLife discovery probes from the head unit and replies
+ * with a `ready` JSON payload when the sender's address passes the [allowed] link filter.
+ */
 class CarDiscovery(private val scope: CoroutineScope, private val allowed: (InetAddress) -> Boolean) {
     private val tag = "Beacon"
     private var job: Job? = null
     @Volatile private var socket: DatagramSocket? = null
 
+    /** Binds UDP [PORT] and starts responding to CarLife host probes on [Dispatchers.IO]. */
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) {
@@ -26,11 +31,12 @@ class CarDiscovery(private val scope: CoroutineScope, private val allowed: (Inet
                     bind(InetSocketAddress(PORT))
                 }
             }.getOrElse {
-                DiagLog.w(tag, "could not listen for car discovery on udp $PORT: ${it.message}")
+                DiagLog.w(tag, "Could not bind UDP discovery listener, car probes will be missed | port=$PORT error=${it.message ?: it.javaClass.simpleName}")
                 return@launch
             }
             socket = s
             val buf = ByteArray(1024)
+            // Rate-limit noisy ignored/blocked sender logs to once every 30s per key.
             val heard = HashMap<String, Long>()
             fun note(key: String, line: () -> String) {
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -45,21 +51,22 @@ class CarDiscovery(private val scope: CoroutineScope, private val allowed: (Inet
                 val from = p.address
                 if (!text.contains("carlifehost")) {
                     val shown = text.take(120).replace(Regex("[^\\x20-\\x7E]"), ".")
-                    note("other ${from.hostAddress} ${text.take(12)}") { "udp $PORT packet from ${from.hostAddress}:${p.port} (${p.length} bytes) is not a CarLife discovery, ignored: '$shown' ${Bytes.hex(p.data.copyOfRange(p.offset, p.offset + p.length), 48)}" }
+                    note("other ${from.hostAddress} ${text.take(12)}") { "Ignored non-CarLife UDP packet | port=$PORT from=${from.hostAddress}:${p.port} bytes=${p.length} preview='$shown' hex=${Bytes.hex(p.data.copyOfRange(p.offset, p.offset + p.length), 48)}" }
                     continue
                 }
                 if (!allowed(from)) {
-                    note("blocked ${from.hostAddress}") { "the car looked for FT from ${from.hostAddress}, but that address is not on the link FT is using, ignored: '${text.take(120)}'" }
+                    note("blocked ${from.hostAddress}") { "Ignored CarLife discovery probe from wrong network link | from=${from.hostAddress}:${p.port} preview='${text.take(120)}'" }
                     continue
                 }
                 runCatching { s.send(DatagramPacket(READY, READY.size, from, p.port)) }
-                    .onSuccess { DiagLog.i(tag, "the car looked for FT from ${from.hostAddress}, answered") }
-                    .onFailure { DiagLog.w(tag, "could not answer the car at ${from.hostAddress}: ${it.message}") }
+                    .onSuccess { DiagLog.i(tag, "Answered CarLife discovery probe from car | from=${from.hostAddress}:${p.port}") }
+                    .onFailure { DiagLog.w(tag, "Failed to send CarLife discovery reply to car | to=${from.hostAddress}:${p.port} error=${it.message ?: it.javaClass.simpleName}") }
             }
             runCatching { s.close() }
         }
     }
 
+    /** Closes the UDP socket (unblocking `receive`) and cancels the listener coroutine. */
     fun stop() {
         runCatching { socket?.close() }
         socket = null
@@ -68,6 +75,7 @@ class CarDiscovery(private val scope: CoroutineScope, private val allowed: (Inet
     }
 
     companion object {
+        /** UDP port on which CarLife head units send JSON discovery probes. */
         const val PORT = 8999
         private val READY = "{\"carlifehost\":\"carlife\",\"status\":\"ready\"}".toByteArray()
     }

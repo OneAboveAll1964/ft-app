@@ -16,6 +16,17 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class CarWirelessSetupTest {
+    @Test fun malformedNetworkDescriptorDoesNotExposeCredentialsInDiagnostics() {
+        val descriptor = "VendorNetwork,synthetic-test-passphrase"
+        val w = setup()
+        w.feed(frame(CarWirelessSetup.HU_TARGET_INFO, ProtoWriter()
+            .string(1, "TestCarRedaction").string(4, descriptor).toByteArray()))
+        val message = app.ft.core.DiagLog.entries.value.last { "TestCarRedaction" in it.text }.text
+        assertTrue(message.contains("invalid descriptor"))
+        assertFalse(message.contains("VendorNetwork"))
+        assertFalse(message.contains("synthetic-test-passphrase"))
+    }
+
     private val sent = ArrayList<ByteArray>()
     private val names = ArrayList<String>()
     private fun setup() = CarWirelessSetup(

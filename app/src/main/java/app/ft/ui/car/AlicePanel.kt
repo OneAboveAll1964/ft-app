@@ -44,14 +44,16 @@ fun AlicePanel(request: AssistantPanelController.Request) {
     var error by remember(request.id) { mutableStateOf<String?>(null) }
     var rendered by remember(request.id) { mutableStateOf(false) }
     val dismiss = { CarAssistantPanel.dismiss(request) }
+    // Ensure the SuperCast virtual display pane is torn down whenever this request leaves composition.
     DisposableEffect(request.id) {
-        DiagLog.i("AlicePanel", "opening " + request.paneName + "; phone microphone, AA focus unchanged")
+        DiagLog.i("AlicePanel", "Opening Alice assistant panel on virtual display (using phone microphone, keeping AA focus) | pane=${request.paneName}")
         onDispose {
             CarAssistantPanel.dismiss(request)
             SuperCast.later { SuperCast.closePane(request.paneName) }
-            DiagLog.i("AlicePanel", "closing " + request.paneName)
+            DiagLog.i("AlicePanel", "Closing Alice assistant panel and virtual display pane | pane=${request.paneName}")
         }
     }
+    // Prepare or attach to the SuperCast helper before creating the TextureView surface.
     LaunchedEffect(request.id) {
         val started = try {
             when {
@@ -67,13 +69,14 @@ fun AlicePanel(request: AssistantPanelController.Request) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            DiagLog.w("AlicePanel", "helper startup failed: " + e.message)
+            DiagLog.w("AlicePanel", "Failed to start SuperCast helper for Alice assistant panel | pane=${request.paneName} error=${e.message ?: e.javaClass.simpleName}")
             false
         }
         if (CarAssistantPanel.isCurrent(request)) {
             if (started) prepared = true else error = "helper"
         }
     }
+    // Poll the helper for assistant pane health and fail if no frame renders within 15 seconds.
     LaunchedEffect(prepared) {
         if (!prepared) return@LaunchedEffect
         val deadline = SystemClock.elapsedRealtime() + 15_000
@@ -82,7 +85,16 @@ fun AlicePanel(request: AssistantPanelController.Request) {
             delay(500)
             val status = withContext(Dispatchers.IO) { SuperCast.alicePaneStatus(request.paneName) }
             if (status != previousStatus) {
-                DiagLog.i("AlicePanel", request.paneName + " status=" + status)
+                val statusDetail = when (status) {
+                    "starting" -> "starting assistant activity"
+                    "visible" -> "assistant visible on virtual display"
+                    "not_on_display" -> "assistant did not appear on virtual display"
+                    "unavailable" -> "Yandex assistant app unavailable"
+                    "closed" -> "assistant panel closed"
+                    "helper" -> "SuperCast helper disconnected"
+                    else -> status
+                }
+                DiagLog.i("AlicePanel", "Alice assistant pane status changed ($statusDetail) | pane=${request.paneName} status=$status")
                 previousStatus = status
             }
             if (status == "helper" || status == "not_on_display") error = status
@@ -93,6 +105,7 @@ fun AlicePanel(request: AssistantPanelController.Request) {
         val panelWidth = minOf(maxHeight * .8f, maxWidth * .85f)
         Surface(
             modifier = Modifier.width(panelWidth).fillMaxHeight().padding(12.dp)
+                // Consume taps inside the card so they don't bubble to the backdrop dismiss handler.
                 .clickable(enabled = true, onClick = {}),
             shape = RoundedCornerShape(20.dp),
             color = Color(0xFF171720), contentColor = Color.White
@@ -133,6 +146,10 @@ fun AlicePanel(request: AssistantPanelController.Request) {
     }
 }
 
+/**
+ * [TextureView] that hands its [SurfaceTexture] to SuperCast's assistant virtual display
+ * and forwards touch gestures while guarding against stale callbacks from destroyed textures.
+ */
 private class AliceVideoView(
     context: Context,
     private val request: AssistantPanelController.Request,
@@ -141,6 +158,7 @@ private class AliceVideoView(
     private val rendered: () -> Unit
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private val main = Handler(Looper.getMainLooper())
+    // Tracks the active SurfaceTexture so async worker results for old textures are ignored.
     @Volatile private var currentTexture: SurfaceTexture? = null
     private var reportedFrame = false
     init { isOpaque = true; surfaceTextureListener = this }
@@ -152,7 +170,15 @@ private class AliceVideoView(
         SuperCast.surfaceLater(Surface(texture)) { surface ->
             if (currentTexture !== texture || !CarAssistantPanel.isCurrent(request)) return@surfaceLater
             val error = SuperCast.openAlicePane(request.paneName, surface, width, height, dpi)
-            DiagLog.i("AlicePanel", request.paneName + " " + width + "x" + height + " launch=" + (error ?: "accepted"))
+            val launchOutcome = when (error) {
+                null -> "accepted"
+                "unavailable" -> "Yandex assistant app unavailable"
+                "display" -> "virtual display creation failed"
+                "helper" -> "SuperCast helper unavailable"
+                else -> "failed ($error)"
+            }
+            val message = "Requested Alice assistant launch on virtual display ($launchOutcome) | pane=${request.paneName} size=${width}x$height dpi=$dpi outcome=${error ?: "accepted"}"
+            if (error == null) DiagLog.i("AlicePanel", message) else DiagLog.w("AlicePanel", message)
             if (error != null) main.post {
                 if (currentTexture === texture && CarAssistantPanel.isCurrent(request)) failed(error)
             }
@@ -173,6 +199,7 @@ private class AliceVideoView(
         }
         return true
     }
+    /** Clears the active texture reference and asks SuperCast to close the assistant pane. */
     fun releasePanel() {
         currentTexture = null
         SuperCast.later { SuperCast.closePane(request.paneName) }

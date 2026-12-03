@@ -78,8 +78,13 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Descriptor for a SuperCast virtual-display pane bound to a phone app. */
 data class CarPane(val name: String, val packageName: String, val label: String)
 
+/**
+ * Hosts up to two side-by-side SuperCast virtual-display panes with a draggable divider,
+ * fullscreen mode, and a collapsible bottom app dock.
+ */
 @Composable
 fun SuperCastScreen(
     panes: List<CarPane>,
@@ -151,9 +156,12 @@ fun SuperCastScreen(
     }
 }
 
+/** Minimum width fraction allowed for either split-screen pane. */
 const val SPLIT_MIN = 0.25f
+/** Maximum width fraction allowed for either split-screen pane. */
 const val SPLIT_MAX = 0.75f
 
+/** Clamps [value] to `[SPLIT_MIN, SPLIT_MAX]` and snaps fractions within 4% of center back to 50/50. */
 fun settleSplit(value: Float): Float {
     val kept = value.coerceIn(SPLIT_MIN, SPLIT_MAX)
     return if (kotlin.math.abs(kept - 0.5f) < 0.04f) 0.5f else kept
@@ -161,6 +169,10 @@ fun settleSplit(value: Float): Float {
 
 private val GRAB = 32.dp
 
+/**
+ * Intercepts horizontal drags near the split divider before child [TextureView] touch forwarding
+ * consumes them, and resets the split to 50/50 on a double-tap on the divider gap.
+ */
 @Composable
 private fun Modifier.splitByDragging(
     two: Boolean,
@@ -283,6 +295,7 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
 
                         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
                             if (resizingNow) {
+                                // Defer resizing the virtual display until the divider drag ends so the hosted app isn't recreated every frame.
                                 waiting = Triple(texture, width, height)
                             } else {
                                 waiting = null
@@ -293,6 +306,7 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
 
                         override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
                             waiting = null
+                            // Detach and release on SuperCast's worker queue after the display stops rendering into the surface.
                             SuperCast.later {
                                 SuperCast.detachPane(pane.name)
                                 texture.release()
@@ -380,6 +394,10 @@ private fun DockHandle(onClick: () -> Unit) {
     }
 }
 
+/**
+ * Binds [texture] to a SuperCast virtual display for [pane] on SuperCast's worker queue.
+ * The temporary [Surface] wrapper is released once [SuperCast.openPane] duplicates/attaches it.
+ */
 private fun open(pane: CarPane, texture: SurfaceTexture, width: Int, height: Int, density: Float) {
     if (width <= 0 || height <= 0) return
     texture.setDefaultBufferSize(width, height)
@@ -391,7 +409,11 @@ private fun open(pane: CarPane, texture: SurfaceTexture, width: Int, height: Int
         } finally {
             surface.release()
         }
-        DiagLog.i("SuperCast", "pane ${pane.name} for ${pane.packageName} is display $display at ${width}x$height")
+        if (display >= 0) {
+            DiagLog.i("SuperCast", "Bound SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${width}x$height dpi=$dpi")
+        } else {
+            DiagLog.w("SuperCast", "Failed to bind SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${width}x$height dpi=$dpi")
+        }
     }
 }
 

@@ -13,6 +13,7 @@ import android.os.SystemClock
 internal class IccoaRememberedCar(context: Context, vehicleProfileId: String = Prefs(context).profileId) {
     private val prefs = context.getSharedPreferences(IccoaVehicleStores.name("iccoa-remembered-car", vehicleProfileId), Context.MODE_PRIVATE)
 
+    /** Persists [peer] metadata for future automatic candidate selection. */
     fun remember(peer: IccoaPeer): Boolean {
         if (!peer.connectable || peer.address.isBlank()) return false
         val edit = prefs.edit().putString("address", peer.address)
@@ -27,6 +28,7 @@ internal class IccoaRememberedCar(context: Context, vehicleProfileId: String = P
     fun clear(): Boolean = prefs.edit().remove("address").remove("name")
         .remove("receiverToken").commit()
 
+    /** Returns true if [peer] matches the saved address, rotating receiver token, or unique hinted name. */
     fun matches(peer: IccoaPeer?, discovered: List<IccoaPeer>): Boolean {
         if (peer == null || !peer.connectable) return false
         val savedAddress = prefs.getString("address", "").orEmpty()
@@ -42,6 +44,7 @@ internal class IccoaRememberedCar(context: Context, vehicleProfileId: String = P
             matching.size == 1 && matching.single().address.equals(peer.address, ignoreCase = true)
     }
 
+    /** Selects the best fresh candidate matching the remembered car from [peers]. */
     fun select(peers: List<IccoaPeer>, scanComplete: Boolean): IccoaPeer? {
         val address = prefs.getString("address", "").orEmpty()
         val token = prefs.getString("receiverToken", "").orEmpty()

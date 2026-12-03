@@ -47,8 +47,17 @@ import app.ft.core.CarProtocol
 import app.ft.ui.car.CarIcons
 import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
+import app.ft.ui.settings.OpenOnConnectSetting
+import app.ft.core.Prefs
+import app.ft.ui.car.tileLabel
+import app.ft.ui.settings.defaultPictureSummary
 import app.ft.ui.settings.SettingsPage
 
+/**
+ * Manages saved car profiles: list overview, profile creation ([NEW_CAR]), and per-car
+ * connection/settings detail view. Profile switching, editing, and deletion are locked while
+ * a projection session ([CarConnection.busy]) is active.
+ */
 @Composable
 fun CarsScreen(
     pad: PaddingValues,
@@ -88,10 +97,13 @@ fun CarsScreen(
             busy = busy,
             failed = failed,
             onDisconnect = { CarConnection.switchOff(context) },
+            defaults = cars.newCarDefaults,
+            onOpenDefaults = { onOpenSettings(SettingsPage.NEW_CAR_DEFAULTS) },
             onCreate = { name, model, protocol, mode ->
                 val id = if (CarConnection.isBusy) null else cars.create(name, model, protocol, mode)
                 failed = id == null
                 if (id != null) onOpen(id)
+                id != null
             }
         )
     } else {
@@ -158,16 +170,14 @@ fun CarsScreen(
                 }
                 item {
                     CarsSection(stringResource(R.string.cars_profile)) {
-                        OptionRow(stringResource(R.string.cars_name), profile.displayName(), enabled = selected) { editName = true }
+                        OptionRow(stringResource(R.string.cars_name), profile.displayName(), enabled = !busy) { editName = true }
                         CarsChoice(
                             title = stringResource(R.string.cars_model),
                             options = CarModel.entries.map { Option(stringResource(it.title)) },
                             chosen = CarModel.entries.indexOf(profile.model),
-                            enabled = selected
+                            enabled = !busy
                         ) { index ->
-                            if (cars.state.value.activeId == profile.id) {
-                                failed = !cars.update(profile.id, profile.name, CarModel.entries[index])
-                            }
+                            if (!CarConnection.isBusy) failed = !cars.update(profile.id, profile.name, CarModel.entries[index])
                         }
                     }
                 }
@@ -177,22 +187,29 @@ fun CarsScreen(
                             title = stringResource(R.string.cars_protocol),
                             options = CarProtocol.entries.map { Option(stringResource(it.title)) },
                             chosen = CarProtocol.entries.indexOf(profile.protocol),
-                            enabled = selected
+                            enabled = !busy
                         ) { index ->
-                            if (cars.state.value.activeId == profile.id) CarConnection.selectProtocol(context, CarProtocol.entries[index])
+                            if (CarConnection.isBusy) return@CarsChoice
+                            val chosen = CarProtocol.entries[index]
+                            if (cars.state.value.activeId == profile.id) {
+                                CarConnection.selectProtocol(context, chosen)
+                            } else {
+                                cars.prefsFor(profile.id)?.carProtocol = chosen
+                            }
                         }
                         if (profile.protocol == CarProtocol.CARLIFE) {
                             CarsChoice(
                                 title = stringResource(R.string.cars_transport),
                                 options = transportOptions(),
                                 chosen = profile.linkMode.coerceIn(0, 2),
-                                enabled = selected
+                                enabled = !busy
                             ) { mode ->
-                                if (cars.state.value.activeId == profile.id) {
-                                    cars.prefsFor(profile.id)?.let { prefs ->
-                                        if (prefs.linkMode != mode) {
-                                            prefs.linkMode = mode
-                                            if (CarLifeService.state.value.running) CarConnection.startAuto(context)
+                                if (CarConnection.isBusy) return@CarsChoice
+                                cars.prefsFor(profile.id)?.let { prefs ->
+                                    if (prefs.linkMode != mode) {
+                                        prefs.linkMode = mode
+                                        if (cars.state.value.activeId == profile.id && CarLifeService.state.value.running) {
+                                            CarConnection.startAuto(context)
                                         }
                                     }
                                 }
@@ -203,22 +220,28 @@ fun CarsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
-                        CarsSwitch(stringResource(R.string.cars_autoconnect), profile.autoConnect, selected) { enabled ->
-                            if (cars.state.value.activeId == profile.id) cars.prefsFor(profile.id)?.autoConnect = enabled
+                        cars.prefsFor(profile.id)?.let { carPrefs ->
+                            OpenOnConnectSetting(carPrefs, enabled = !busy)
+                        }
+                        CarsSwitch(stringResource(R.string.cars_autoconnect), profile.autoConnect, enabled = !busy) { enabled ->
+                            if (!CarConnection.isBusy) cars.prefsFor(profile.id)?.autoConnect = enabled
                         }
                     }
                 }
                 item {
                     CarsSection(stringResource(R.string.cars_settings)) {
-                        carSettingsPages.forEachIndexed { index, page ->
+                        val pages = SettingsPage.forVehicle(profile.protocol)
+                        pages.forEachIndexed { index, page ->
                             OptionRow(
                                 stringResource(page.title),
                                 stringResource(page.about),
-                                enabled = selected
+                                enabled = selected && !busy
                             ) {
-                                if (cars.state.value.activeId == profile.id) onOpenSettings(page)
+                                if (!CarConnection.isBusy && cars.state.value.activeId == profile.id) {
+                                    onOpenSettings(page)
+                                }
                             }
-                            if (index != carSettingsPages.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            if (index != pages.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
                     }
                 }
@@ -226,6 +249,7 @@ fun CarsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(
                             onClick = { deleteId = profile.id },
+                            // Prevent deleting the active profile or the sole remaining profile.
                             enabled = !selected && !busy && state.profiles.size > 1,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(stringResource(R.string.cars_delete)) }
@@ -240,9 +264,9 @@ fun CarsScreen(
         }
     }
 
-    if (editName && profile != null && profile.id == state.activeId) {
+    if (editName && profile != null && !busy) {
         CarNameDialog(profile, onDismiss = { editName = false }) { name ->
-            failed = !cars.update(profile.id, name, profile.model)
+            if (!CarConnection.isBusy) failed = !cars.update(profile.id, name, profile.model)
             editName = false
         }
     }
@@ -289,12 +313,17 @@ private fun CreateCarScreen(
     busy: Boolean,
     failed: Boolean,
     onDisconnect: () -> Unit,
-    onCreate: (String, CarModel, CarProtocol, Int) -> Unit
+    defaults: Prefs,
+    onOpenDefaults: () -> Unit,
+    onCreate: (String, CarModel, CarProtocol, Int) -> Boolean
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf(CarModel.OTHER) }
-    var protocol by rememberSaveable { mutableStateOf(CarProtocol.CARLIFE) }
-    var mode by rememberSaveable { mutableStateOf(0) }
+    var chosenProtocol by rememberSaveable { mutableStateOf<CarProtocol?>(null) }
+    var chosenMode by rememberSaveable { mutableStateOf<Int?>(null) }
+    val protocol = chosenProtocol ?: defaults.carProtocol
+    val mode = chosenMode ?: defaults.linkMode.coerceIn(0, 2)
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -327,9 +356,9 @@ private fun CreateCarScreen(
                     title = stringResource(R.string.cars_protocol),
                     options = CarProtocol.entries.map { Option(stringResource(it.title)) },
                     chosen = CarProtocol.entries.indexOf(protocol)
-                ) { protocol = CarProtocol.entries[it] }
+                ) { chosenProtocol = CarProtocol.entries[it] }
                 if (protocol == CarProtocol.CARLIFE) {
-                    CarsChoice(stringResource(R.string.cars_transport), transportOptions(), mode) { mode = it }
+                    CarsChoice(stringResource(R.string.cars_transport), transportOptions(), mode) { chosenMode = it }
                 } else Text(
                     stringResource(R.string.cars_iccoa_transport),
                     style = MaterialTheme.typography.bodySmall,
@@ -338,7 +367,37 @@ private fun CreateCarScreen(
             }
         }
         item {
-            Button(onClick = { onCreate(name.trim(), model, protocol, mode) }, enabled = name.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
+            CarsSection(stringResource(R.string.settings_car_defaults)) {
+                val launch = defaults.openOnConnect.takeIf { it.isNotEmpty() }?.let { tileLabel(context, it) }
+                    ?: stringResource(R.string.connect_open_none)
+                Text(stringResource(R.string.cars_default_setting, stringResource(R.string.connect_open), launch),
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(defaultPictureSummary(defaults), style = MaterialTheme.typography.bodyMedium)
+                val auto = stringResource(if (defaults.autoConnect) R.string.state_on else R.string.state_off)
+                Text(stringResource(R.string.cars_default_setting, stringResource(R.string.cars_autoconnect), auto),
+                    style = MaterialTheme.typography.bodyMedium)
+                if (protocol == CarProtocol.CARLIFE) {
+                    Text(stringResource(R.string.cars_default_buffer, defaults.carAudioBufferSeconds),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                OutlinedButton(onClick = onOpenDefaults, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.cars_edit_defaults))
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = {
+                    if (onCreate(name.trim(), model, protocol, mode)) {
+                        name = ""
+                        model = CarModel.OTHER
+                        chosenProtocol = null
+                        chosenMode = null
+                    }
+                },
+                enabled = name.isNotBlank() && !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(stringResource(R.string.cars_create))
             }
         }
@@ -388,9 +447,9 @@ private fun OperationError() {
 @Composable
 private fun transportOptions() = (0..2).map { Option(stringResource(transportTitle(it))) }
 
+/** Route sentinel passed as `page` to [CarsScreen] to open the new-car creation form. */
 const val NEW_CAR = "+new"
 
+/** Resolves the legacy default profile name to a localized "My Car" label for display. */
 @Composable
 internal fun CarProfile.displayName(): String = if (id == CarProfiles.LEGACY_ID && name == CarProfiles.DEFAULT_NAME) stringResource(R.string.cars_my_car) else name
-
-private val carSettingsPages = listOf(SettingsPage.CAR, SettingsPage.PICTURE, SettingsPage.SOUND, SettingsPage.CAR_SCREEN, SettingsPage.ANDROID_AUTO)

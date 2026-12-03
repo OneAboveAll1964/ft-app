@@ -18,6 +18,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 
+/**
+ * Draws single-line text vertically centered by its actual glyph ink bounds rather than font
+ * ascent/descent line metrics, avoiding off-center alignment inside compact chips and badges.
+ * Exposes [text] via semantics `contentDescription` for accessibility.
+ */
 @Composable
 fun InkText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
     val measurer = rememberTextMeasurer()
@@ -34,6 +39,7 @@ fun InkText(text: String, style: TextStyle, modifier: Modifier = Modifier, color
             density = density
         )
     }
+    // Measure tight ink bounds across the entire string so glyphs sit centered in the canvas.
     val ink = remember(layout) { layout.getPathForRange(0, text.length).getBounds() }
     val size = with(density) { androidx.compose.ui.unit.DpSize(layout.size.width.toDp(), layout.size.height.toDp()) }
     Canvas(modifier.size(size).semantics { contentDescription = text }) {

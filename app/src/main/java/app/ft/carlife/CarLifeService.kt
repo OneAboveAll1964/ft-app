@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -23,6 +24,9 @@ import android.os.PowerManager
 import android.view.WindowManager
 import app.ft.R
 import app.ft.FTApp
+import app.ft.core.CarCallRoute
+import app.ft.core.MusicBufferHistory
+import app.ft.core.MusicBufferPeak
 import app.ft.core.Prefs
 import app.ft.core.CarConnection
 import app.ft.core.ServiceLaunches
@@ -80,6 +84,9 @@ import app.ft.core.ConnectionPreparation
 import app.ft.core.Lang
 import kotlinx.coroutines.flow.drop
 
+/**
+ * Immutable snapshot of [CarLifeService]'s connection, projection, audio, and UI state.
+ */
 data class CarState(
     val aaPreparation: AaConnectionPreparation.Status? = null,
     val running: Boolean = false,
@@ -112,9 +119,11 @@ data class CarState(
         get() = !btCar.isNullOrBlank() || !carWifi.isNullOrBlank() ||
             wifiDirect || session !is CarLifeSession.State.Idle
 
+    /** Updates the status [step] only if no stronger car connection evidence is already present. */
     fun withBluetoothStep(text: String): CarState =
         if (carFound) this else copy(step = text)
 
+    /** Records or clears the active Bluetooth caller [name] and updates the status step while idle. */
     fun withBluetoothCar(name: String?): CarState = copy(
         btCar = name,
         carWifi = if (name != null) null else carWifi,
@@ -129,6 +138,7 @@ data class CarState(
         return if (!current.carFound) current.copy(step = "Waiting for the car to call over bluetooth") else current
     }
 
+    /** Transitions [session] and [link] and derives the corresponding user-facing [step]. */
     fun withSessionState(state: CarLifeSession.State, via: String): CarState = copy(
         link = via,
         session = state,
@@ -147,6 +157,14 @@ data class CarState(
     )
 }
 
+/**
+ * Foreground service hosting the CarLife protocol lifecycle across Wi-Fi Direct + Bluetooth,
+ * Hotspot, and USB AOA transports.
+ *
+ * Bridges CarLife's video/audio/input channels with FT's car UI ([CarDisplay]), phone mirroring
+ * ([PhoneMirror]), local media playback ([CarPlayer]), voice assistant, gear-shift actions, and
+ * embedded Android Auto projection ([AaHeadUnitService]).
+ */
 class CarLifeService : Service() {
     companion object {
         const val ACTION_WIFI = "app.ft.carlife.WIFI"
@@ -165,7 +183,6 @@ class CarLifeService : Service() {
         private const val VOICE_END = 2
         private const val VOICE_BACKLOG_BYTES = 64_000L
         private const val SOUND_BYTES_PER_SECOND = 192_000
-        private const val MAX_QUEUED_SOUND = SOUND_BYTES_PER_SECOND * 3 / 2
         private const val CATCH_UP_AFTER = SOUND_BYTES_PER_SECOND * 15 / 100
         private const val QUIET_LEVEL = 300
         private const val SOUND_REPORT_MS = 10_000L
@@ -183,56 +200,71 @@ class CarLifeService : Service() {
         private const val GEAR_VOLUME_HOLD_MS = 4_000L
 
         private val _state = MutableStateFlow(CarState())
+        /** Observable snapshot of CarLife connection and projection state. */
         val state: StateFlow<CarState> = _state
         private val _screenKeys = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+        /** Hard keys routed to FT's Compose car UI (`CarScreen`). */
         val screenKeys: SharedFlow<Int> = _screenKeys
         private val _openView = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        /** Navigation target emitted when `openOnConnect` points to an internal FT screen. */
         val openView: SharedFlow<String> = _openView
         @Volatile private var instance: CarLifeService? = null
         private val launches = ServiceLaunches()
+        /** True while the service is running or has an in-flight `startForegroundService` launch. */
         val isBusy: Boolean get() = instance != null || launches.hasPending
 
         fun startWifi(context: Context) = startAuto(context)
 
+        /** Starts [CarLifeService] if the CarLife protocol and auto-connect are enabled. */
         fun startAuto(context: Context) {
             if (FTApp.instance.prefs.carProtocol != CarProtocol.CARLIFE) return
             if (!FTApp.instance.prefs.autoConnect) {
-                DiagLog.i("CarLife", "FT is switched off, nothing starts")
+                DiagLog.i("CarLife", "Auto-connect is switched off, skipping CarLife service startup")
                 return
             }
             send(context, ACTION_AUTO, foreground = true)
         }
 
+        /** Enables auto-connect and starts CarLife discovery/listening. */
         fun switchOn(context: Context) {
             FTApp.instance.prefs.autoConnect = true
             startAuto(context)
         }
 
+        /** Disables auto-connect and stops both CarLife and Android Auto head unit services. */
         fun switchOff(context: Context) {
             FTApp.instance.prefs.autoConnect = false
-            DiagLog.i("CarLife", "FT switched off")
+            DiagLog.i("CarLife", "Auto-connect switched off, stopping CarLife and Android Auto services")
             stop(context)
             AaHeadUnitService.stop(context)
         }
 
+        /** Requests graceful teardown of the running [CarLifeService], if busy. */
         fun stop(context: Context) {
             if (!isBusy) return
             send(context, ACTION_STOP, foreground = false)
         }
 
+        /** Hands an attached Android Open Accessory [accessory] to [CarLifeService] for USB projection. */
         fun useUsb(context: Context, accessory: android.hardware.usb.UsbAccessory) {
             if (FTApp.instance.prefs.carProtocol != CarProtocol.CARLIFE) return
             val intent = Intent(context, CarLifeService::class.java).setAction(ACTION_USB).putExtra(android.hardware.usb.UsbManager.EXTRA_ACCESSORY, accessory)
             launches.dispatch(intent)
             runCatching { context.startForegroundService(intent) }
-                .onFailure { launches.finished(); DiagLog.w("CarLife", "Android would not let FT start for the car's USB (${it.javaClass.simpleName}), open FT to connect") }
+                .onFailure {
+                    launches.finished()
+                    DiagLog.w("CarLife", "Android blocked starting CarLife service in background for USB accessory; open FT to connect | error=${it.javaClass.simpleName} message=${it.message ?: "none"}")
+                }
         }
 
         private fun send(context: Context, action: String, foreground: Boolean) {
             val intent = Intent(context, CarLifeService::class.java).setAction(action)
             launches.dispatch(intent)
             runCatching { if (foreground) context.startForegroundService(intent) else context.startService(intent) }
-                .onFailure { launches.finished(); DiagLog.w("CarLife", "Android would not let FT start right now (${it.javaClass.simpleName}), open FT to connect") }
+                .onFailure {
+                    launches.finished()
+                    DiagLog.w("CarLife", "Android blocked starting CarLife service in background; open FT to connect | action=$action foreground=$foreground error=${it.javaClass.simpleName} message=${it.message ?: "none"}")
+                }
         }
 
         fun soundSoon() {
@@ -254,7 +286,7 @@ class CarLifeService : Service() {
             svc.pendingLaunch = null
             if (_state.value.shareForSound) {
                 svc.soundDeclined = true
-                DiagLog.i("CarLife", "sound stays on the phone for this drive")
+                DiagLog.i("CarLife", "Screen share wait cancelled; audio remains on the phone for this drive")
             }
             _state.update { it.copy(waitingForShare = false, shareForSound = false) }
         }
@@ -280,10 +312,11 @@ class CarLifeService : Service() {
         private fun phoneKey(name: String, action: (FTTouchService) -> Boolean) {
             val svc = FTTouchService.instance
             if (svc == null) {
-                DiagLog.w("CarLife", "phone $name needs FT's accessibility switch on")
+                DiagLog.w("CarLife", "Cannot perform phone navigation action because accessibility service is disabled | action=$name")
                 return
             }
-            if (action(svc)) DiagLog.i("CarLife", "phone $name") else DiagLog.w("CarLife", "the phone did not take $name")
+            if (action(svc)) DiagLog.i("CarLife", "Sent phone navigation action | action=$name")
+            else DiagLog.w("CarLife", "Phone rejected navigation action | action=$name")
         }
     }
 
@@ -291,7 +324,7 @@ class CarLifeService : Service() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preparation = ConnectionPreparation(preparationScope) {
-        AaConnectionPreparation.prepare(this@CarLifeService, prefs) { status ->
+        AaConnectionPreparation.prepare(this@CarLifeService, prefs, this) { status ->
             _state.update { it.copy(aaPreparation = status) }
         }
     }
@@ -302,6 +335,7 @@ class CarLifeService : Service() {
     private var sessionLink: CarLifeLink? = null
     @Volatile private var wifiCommandGroup: Pair<CarFinder, Long>? = null
     private val navigationPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "carAudioBufferSeconds" || key == null) maxQueuedSound = SOUND_BYTES_PER_SECOND * prefs.carAudioBufferSeconds
         if (key == "aaClusterNavigation" || key == null) scope.launch { session?.refreshNavigationPreference() }
         if (key == "carSongInfo" || key == null) scope.launch {
             songInfoSuspended = false
@@ -328,7 +362,9 @@ class CarLifeService : Service() {
     @Volatile private var mode = -1
     private var callWatch: Any? = null
     private var callPoll: Job? = null
-    private var lastAudioMode: Int? = null
+    @Volatile private var lastAudioMode: Int? = null
+    private var callRoute: CarCallRoute? = null
+    private var callRouteDispatcher: kotlinx.coroutines.CoroutineDispatcher? = null
     private var resumePhoneAudio: Pair<MediaProjection, Long>? = null
     @Volatile private var callRecovery: Any? = null
     private var callRecoveryJob: Job? = null
@@ -349,6 +385,8 @@ class CarLifeService : Service() {
     }
     private val launchTicket = java.util.concurrent.atomic.AtomicInteger(0)
     private val outbound = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    @Volatile private var maxQueuedSound = SOUND_BYTES_PER_SECOND * Prefs.DEFAULT_AUDIO_BUFFER_SECONDS
+    private val musicBufferPeak = MusicBufferPeak()
     private val queuedBytes = java.util.concurrent.atomic.AtomicInteger(0)
     private val skippedBytes = java.util.concurrent.atomic.AtomicLong(0)
     private val caughtUpBytes = java.util.concurrent.atomic.AtomicLong(0)
@@ -360,10 +398,16 @@ class CarLifeService : Service() {
         } else {
             outbound.offer(pcm)
             var queued = queuedBytes.addAndGet(pcm.size)
-            while (queued > MAX_QUEUED_SOUND) {
+            val beforeTrim = queued
+            var dropped = 0
+            while (queued > maxQueuedSound) {
                 val old = outbound.poll() ?: break
                 queued = queuedBytes.addAndGet(-old.size)
                 skippedBytes.addAndGet(old.size.toLong())
+                dropped += old.size
+            }
+            if (session?.musicOpen == true || session?.projecting == true) {
+                musicBufferPeak.observe(beforeTrim, dropped, pcm.size)
             }
         }
     }
@@ -391,21 +435,48 @@ class CarLifeService : Service() {
         val cap = VideoPlans.thermalCap(status)
         if (cap == thermalCap) return
         thermalCap = cap
-        DiagLog.i(tag, if (cap > 0) "the phone is getting hot (thermal status $status), sending at most $cap frames a second to cool it"
-            else "the phone has cooled down (thermal status $status), back to the full frame rate")
+        DiagLog.i(
+            tag,
+            if (cap > 0) "Phone thermal status rose, capping projection frame rate to cool down | status=$status(${thermalStatusName(status)}) maxFps=$cap"
+            else "Phone thermal status returned to normal, restoring full projection frame rate | status=$status(${thermalStatusName(status)})"
+        )
         session?.let { s -> if (s.projecting) carDisplay.setFrameRate(VideoPlans.withinCap(s.fps, cap)) }
     }
 
+    private fun thermalStatusName(status: Int): String = when (status) {
+        0 -> "none"
+        1 -> "light"
+        2 -> "moderate"
+        3 -> "severe"
+        4 -> "critical"
+        5 -> "emergency"
+        6 -> "shutdown"
+        else -> "unknown"
+    }
+
+    @Synchronized
+    private fun finishMusicBufferHistory() {
+        val peak = musicBufferPeak.finish()
+        if (peak > 0) {
+            val peakMs = peak * 1000 / SOUND_BYTES_PER_SECOND
+            prefs.musicBufferHistory = MusicBufferHistory.record(prefs.musicBufferHistory, peakMs, System.currentTimeMillis())
+        }
+    }
+
     private fun catchUp(reason: String) {
+        musicBufferPeak.discontinuity()
         var dropped = 0L
         while (true) {
             val old = outbound.poll() ?: break
             queuedBytes.addAndGet(-old.size)
             dropped += old.size
         }
-        if (dropped >= SOUND_BYTES_PER_SECOND / 50) DiagLog.i(tag, "caught up ${dropped * 1000L / SOUND_BYTES_PER_SECOND} ms of waiting sound at $reason")
+        if (dropped >= SOUND_BYTES_PER_SECOND / 50) {
+            DiagLog.i(tag, "Flushed stale queued car audio to catch up | droppedMs=${dropped * 1000L / SOUND_BYTES_PER_SECOND} reason='$reason'")
+        }
     }
 
+    // High-priority daemon thread draining PCM chunks from CarAudioBus into the CarLife media channel.
     private fun startWriter() {
         if (writer?.isAlive == true) return
         writer = Thread {
@@ -415,7 +486,6 @@ class CarLifeService : Service() {
             var slowestWrite = 0L
             var reportedSkip = 0L
             var reportedCatchUp = 0L
-            var lostSeen = skippedBytes.get()
             while (!Thread.currentThread().isInterrupted) {
                 mostQueued = maxOf(mostQueued, queuedBytes.get())
                 val pcm = try {
@@ -426,26 +496,26 @@ class CarLifeService : Service() {
                 if (pcm != null) queuedBytes.addAndGet(-pcm.size)
                 val s = session ?: continue
                 if (pcm == null) {
-                    if (s.mediaIdle()) DiagLog.i(tag, "sound to the car stopped, told the car the music paused")
+                    if (s.mediaIdle()) DiagLog.i(tag, "Car audio stream became idle, notified head unit that media paused")
                     continue
                 }
                 val first = !s.musicOpen
                 val writeAt = System.nanoTime()
                 s.sendAudio(pcm)
                 slowestWrite = maxOf(slowestWrite, (System.nanoTime() - writeAt) / 1_000_000)
-                val lost = skippedBytes.get()
-                if (lost > lostSeen) {
-                    lostSeen = lost
-                    catchUp("the car taking sound again after a long pause")
-                }
-                if (first && s.musicOpen) DiagLog.i(tag, "sound to the car started, told the car the music is playing")
+                if (first && s.musicOpen) DiagLog.i(tag, "Car audio stream started, notified head unit that media is playing")
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - windowAt >= SOUND_REPORT_MS) {
                     val skipped = skippedBytes.get()
                     val caughtUp = caughtUpBytes.get()
-                    DiagLog.i(tag, "sound waited on the phone up to ${mostQueued * 1000L / SOUND_BYTES_PER_SECOND} ms, slowest write ${slowestWrite} ms" +
-                        (if (caughtUp > reportedCatchUp) ", caught up ${(caughtUp - reportedCatchUp) * 1000L / SOUND_BYTES_PER_SECOND} ms on silence" else "") +
-                        if (skipped > reportedSkip) ", dropped ${(skipped - reportedSkip) * 1000L / SOUND_BYTES_PER_SECOND} ms the car was not taking in time" else "")
+                    val queuedMs = mostQueued * 1000L / SOUND_BYTES_PER_SECOND
+                    val caughtUpMs = (caughtUp - reportedCatchUp) * 1000L / SOUND_BYTES_PER_SECOND
+                    val droppedMs = (skipped - reportedSkip) * 1000L / SOUND_BYTES_PER_SECOND
+                    val extras = buildString {
+                        if (caughtUpMs > 0) append(" caughtUpSilenceMs=$caughtUpMs")
+                        if (droppedMs > 0) append(" droppedSlowHeadUnitMs=$droppedMs")
+                    }
+                    DiagLog.i(tag, "Car audio output stats for last 10s | maxQueueMs=$queuedMs slowestWriteMs=$slowestWrite$extras")
                     reportedSkip = skipped
                     reportedCatchUp = caughtUp
                     windowAt = now
@@ -476,6 +546,7 @@ class CarLifeService : Service() {
         voiceOut.offer(VoiceCmd(c.kind, c.rate, c.channels, c.pcm, session?.voiceOutput))
     }
 
+    // High-priority daemon thread draining TTS/voice-prompt commands to the CarLife VR/TTS channel.
     @Synchronized
     private fun startVoiceWriter() {
         if (voiceWriter?.isAlive == true) return
@@ -494,12 +565,12 @@ class CarLifeService : Service() {
                     when (c.kind) {
                         VOICE_START -> {
                             output.begin(c.rate, c.channels)
-                            DiagLog.i(tag, "voice on the car's own voice channel, ${c.rate} Hz")
+                            DiagLog.i(tag, "Started voice prompt playback on car voice channel | rateHz=${c.rate} channels=${c.channels}")
                         }
                         VOICE_DATA -> c.pcm?.let { output.data(it) }
                         else -> {
                             output.end()
-                            DiagLog.i(tag, "voice finished")
+                            DiagLog.i(tag, "Finished voice prompt playback on car voice channel")
                         }
                     }
                 }
@@ -536,7 +607,7 @@ class CarLifeService : Service() {
             { am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) },
             { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, it, 0) },
             { am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) },
-            { DiagLog.w(tag, "phone volume recovery: ${it.message}") })
+            { DiagLog.w(tag, "Failed to restore phone media volume | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") })
     }
     private val savedVolume get() = phoneVolume.saved
     private val app get() = application as FTApp
@@ -595,9 +666,13 @@ class CarLifeService : Service() {
                 wireless.exchange != exchange || !wireless.waitingForAddress || wifiLink?.connected == true) return@launch
             // A request can race group admission or DHCP. Record the approved
             // local state without claiming that the head unit has a stale group.
-            DiagLog.w(tag, "HU_IP_REQUEST without local address: bluetooth=$generation exchange=$exchange " +
-                "approvedGroup=${f.joined} localAddressReady=${_state.value.wifiDirect} " +
-                "peerOrJoin=${wireless.carWifiName?.let { f.inSight(it) } ?: false} preparingRetry=${f.preparingRetry}")
+            DiagLog.w(
+                tag,
+                "Car requested phone IP address before local Wi-Fi Direct address was ready, rechecking existing group | " +
+                    "bluetoothGen=$generation exchange=$exchange approvedGroup=${f.joined} " +
+                    "localAddressReady=${_state.value.wifiDirect} peerInSight=${wireless.carWifiName?.let { f.inSight(it) } ?: false} " +
+                    "preparingRetry=${f.preparingRetry}"
+            )
             f.checkExisting()
         }
     }
@@ -609,6 +684,7 @@ class CarLifeService : Service() {
         CarConnection.lifecycleChanged()
         phoneVolume.restore()
         prefs.registerListener(navigationPreferenceListener)
+        maxQueuedSound = SOUND_BYTES_PER_SECOND * prefs.carAudioBufferSeconds
         CarAudioBus.mixTogether = true
         CarAudioBus.guidance = prefs.guidanceMode
         CarAudioBus.voice = carVoice
@@ -636,7 +712,7 @@ class CarLifeService : Service() {
         progressJob = scope.launch {
             CarPlayer.state.collect { st -> songPosition(st) }
         }
-        carDisplay = CarDisplay(this)
+        carDisplay = CarDisplay(this, framePrefixBytes = CarLifeProtocol.HEAD_STREAM)
         carDisplay.onVideoChanged = { plan -> _state.update { it.copy(video = plan) } }
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, Lang.str(R.string.channel_projection), NotificationManager.IMPORTANCE_LOW))
@@ -651,6 +727,12 @@ class CarLifeService : Service() {
         }
     }
 
+    /**
+     * Dispatches service lifecycle intents: `ACTION_STOP` (graceful goodbye + teardown),
+     * `ACTION_AUDIO` (start MediaProjection audio capture and any pending app launch),
+     * `ACTION_SHARE_DECLINED` (handle quiet-share fallback or user denial),
+     * `ACTION_USB` (attach USB accessory), and `ACTION_AUTO`/`ACTION_WIFI` (start transport).
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         launches.received(intent)
         // Late USB, audio and autostart intents must not override the selected backend.
@@ -687,7 +769,7 @@ class CarLifeService : Service() {
             ACTION_SHARE_DECLINED -> {
                 if (intent.getBooleanExtra("quiet", false)) {
                     quietShareFailed = true
-                    DiagLog.i(tag, "this phone still asks before sharing, FT will ask on the phone from now on")
+                    DiagLog.i(tag, "Silent screen sharing unavailable on this device, falling back to interactive prompt")
                     val pending = pendingLaunch
                     if (pending != null && pending.ticket == launchTicket.get()) {
                         val pkg = pending.pkg
@@ -699,9 +781,10 @@ class CarLifeService : Service() {
                     return START_STICKY
                 }
                 pendingLaunch = null
-                if (_state.value.shareForSound) soundDeclined = true
+                val wasForSound = _state.value.shareForSound
+                if (wasForSound) soundDeclined = true
                 _state.update { it.copy(waitingForShare = false, shareForSound = false, mirrorPackage = "") }
-                DiagLog.i(tag, "screen sharing was declined on the phone")
+                DiagLog.i(tag, "Screen sharing permission was declined by user | shareForSound=$wasForSound")
             }
             ACTION_USB -> {
                 val acc: android.hardware.usb.UsbAccessory? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_ACCESSORY, android.hardware.usb.UsbAccessory::class.java)
@@ -710,13 +793,13 @@ class CarLifeService : Service() {
                     logEnvironment()
                     useUsb(acc)
                 } else {
-                    DiagLog.w(tag, "USB: Android did not pass on the car's accessory")
+                    DiagLog.w(tag, "USB launch intent did not include an accessory extra, falling back to configured transport | mode=$mode(${modeName(mode)})")
                     foreground(note)
                     if (mode == -1) startChosenWay()
                 }
             }
             ACTION_AUTO, ACTION_WIFI, null -> {
-                if (intent == null) DiagLog.i(tag, "Android restarted FT after it was stopped, listening for the car again")
+                if (intent == null) DiagLog.i(tag, "Android restarted CarLife service with null intent, resuming car discovery")
                 logEnvironment()
                 startChosenWay()
             }
@@ -730,18 +813,28 @@ class CarLifeService : Service() {
             val now = android.os.SystemClock.elapsedRealtime()
             if (envLoggedAt < 0 || now - envLoggedAt > 60_000) {
                 envLoggedAt = now
-                DiagLog.i("Env", "connecting via ${wayName(if (mode == 2) 2 else prefs.linkMode)}, what FT sees on this phone:")
+                val activeLinkMode = if (mode == 2) 2 else prefs.linkMode
+                DiagLog.i("Env", "Starting CarLife environment snapshot | linkMode=$activeLinkMode(${wayName(activeLinkMode)})")
                 DiagSnapshot.connectionStart(this@CarLifeService).forEach { DiagLog.i("Env", it) }
             }
         }
     }
 
     private fun wayName(way: Int) = when (way) {
-        1 -> "WiFi + BL"
+        1 -> "Wi-Fi + BT"
         2 -> "USB"
         else -> "Hotspot"
     }
 
+    private fun modeName(m: Int) = when (m) {
+        -1 -> "none"
+        0 -> "Hotspot"
+        1 -> "Wi-Fi + BT"
+        2 -> "USB"
+        else -> "unknown"
+    }
+
+    // Runs optional AA preflight preparation before opening the chosen CarLife transport.
     private fun startChosenWay() {
         preparationScope.launch {
             foreground(note)
@@ -753,9 +846,10 @@ class CarLifeService : Service() {
         listenForTestCable()
         if (mode == 2 && usbLink != null) {
             foreground(note)
-            DiagLog.i(tag, "the car is on the USB cable, staying on it")
+            DiagLog.i(tag, "Car is already connected via USB cable, keeping active USB link | mode=$mode(${modeName(mode)})")
             return
         }
+        // Prefer an already-attached CarLife USB accessory over wireless modes.
         if (cableFirst()) return
         val wanted = when (prefs.linkMode) {
             1 -> 1
@@ -763,7 +857,7 @@ class CarLifeService : Service() {
             else -> 0
         }
         if (mode != -1 && mode != wanted) {
-            DiagLog.i(tag, "switching to ${wayName(wanted)}, the other way is closed")
+            DiagLog.i(tag, "Switching CarLife transport after closing previous link | from=$mode(${modeName(mode)}) to=$wanted(${wayName(wanted)})")
             stopLink()
         }
         if (wanted == 2) {
@@ -806,7 +900,7 @@ class CarLifeService : Service() {
                 override fun onReceive(c: Context, i: Intent) {
                     val granted = i.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     val a = cableCarLife()
-                    DiagLog.i(tag, "USB: the phone ${if (granted) "allowed" else "did not allow"} FT to use the car's cable")
+                    DiagLog.i(tag, "USB accessory permission ${if (granted) "granted, connecting to car" else "denied by user"} | granted=$granted accessoryPresent=${a != null}")
                     if (granted && a != null && prefs.autoConnect) useUsb(a)
                 }
             }
@@ -814,12 +908,13 @@ class CarLifeService : Service() {
                 val f = android.content.IntentFilter(USB_PERMISSION)
                 androidx.core.content.ContextCompat.registerReceiver(this, r, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
                 usbAsk = r
-            }.onFailure { DiagLog.w(tag, "USB: cannot listen for the cable permission: ${it.message}") }
+            }.onFailure { DiagLog.w(tag, "Failed to register USB permission broadcast receiver | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val pi = PendingIntent.getBroadcast(this, 7, Intent(USB_PERMISSION).setPackage(packageName), flags)
-        DiagLog.i(tag, "USB: the car's CarLife is on the cable, asking the phone to let FT use it")
-        runCatching { um.requestPermission(acc, pi) }.onFailure { DiagLog.w(tag, "USB: could not ask for the cable: ${it.message}") }
+        DiagLog.i(tag, "Detected CarLife USB accessory without permission, requesting user approval | accessory='${UsbCar.describe(acc)}'")
+        runCatching { um.requestPermission(acc, pi) }
+            .onFailure { DiagLog.w(tag, "Failed to request USB accessory permission | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private var pendingUsb: android.hardware.usb.UsbAccessory? = null
@@ -838,8 +933,11 @@ class CarLifeService : Service() {
     }
 
     private fun useUsbReady(acc: android.hardware.usb.UsbAccessory) {
-        if (mode == 2 && usbLink != null) DiagLog.i(tag, "USB: the car attached again, starting the cable link over")
-        DiagLog.i(tag, "USB: the car opened CarLife over the cable (${UsbCar.describe(acc)}), using the cable")
+        if (mode == 2 && usbLink != null) {
+            DiagLog.i(tag, "Car USB accessory re-attached, restarting USB link | accessory='${UsbCar.describe(acc)}'")
+        } else {
+            DiagLog.i(tag, "Opening CarLife over USB accessory | accessory='${UsbCar.describe(acc)}'")
+        }
         val um = getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
         startCable(acc, "the car's ${acc.model ?: "CarLife"} over the cable") {
             val pfd = um.openAccessory(acc) ?: return@startCable null
@@ -865,7 +963,7 @@ class CarLifeService : Service() {
         testCable = scope.launch {
             val ss = runCatching { NetUtil.listen(TEST_CABLE_PORT) { true } }.getOrNull() ?: return@launch
             testCableServer = ss
-            DiagLog.i(tag, "USB test cable listening on $TEST_CABLE_PORT")
+            DiagLog.i(tag, "Listening for debug USB test cable connections | port=$TEST_CABLE_PORT")
             try {
                 while (true) {
                     val s = ss.accept()
@@ -875,12 +973,12 @@ class CarLifeService : Service() {
                             runCatching { s.close() }
                             return@launch
                         }
-                        DiagLog.i(tag, "USB: a car came in on the test cable")
+                        DiagLog.i(tag, "Accepted debug USB test cable connection, starting USB link | port=$TEST_CABLE_PORT")
                         startCable(null, "the test cable") { AccessoryLink.Pipe(s.getInputStream(), s.getOutputStream()) { s.close() } }
                     }
                 }
             } catch (t: Throwable) {
-                DiagLog.d(tag, "USB test cable stopped: ${t.message}")
+                DiagLog.d(tag, "Debug USB test cable listener stopped | error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
             } finally {
                 runCatching { ss.close() }
             }
@@ -889,7 +987,7 @@ class CarLifeService : Service() {
 
     private fun usbGone(why: String) {
         if (mode != 2 || usbLink == null) return
-        DiagLog.i(tag, "USB: the cable link ended ($why)")
+        DiagLog.i(tag, "USB accessory link ended, returning to configured transport | reason='$why' autoConnect=${prefs.autoConnect}")
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - usbStartedAt < USB_QUICK_END_MS) usbQuietUntil = now + USB_QUIET_MS
         stopLink()
@@ -921,12 +1019,18 @@ class CarLifeService : Service() {
         val fallback = type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv()
         runCatching { startForeground(NOTIFICATION_ID, built, type) }
             .onFailure { t ->
-                DiagLog.w(tag, "foreground type $type refused (${t.message}), continuing without the microphone type")
+                DiagLog.w(tag, "Android refused foreground service type, retrying without microphone type | refusedType=$type(${foregroundTypeName(type)}) fallbackType=$fallback(${foregroundTypeName(fallback)}) error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
                 runCatching { startForeground(NOTIFICATION_ID, built, fallback) }
             }
         awake()
         _state.update { it.copy(running = true, ip = NetUtil.localIpv4()) }
     }
+
+    private fun foregroundTypeName(type: Int): String = buildList {
+        if (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE != 0) add("connected_device")
+        if (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION != 0) add("media_projection")
+        if (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0) add("microphone")
+    }.joinToString("+").ifEmpty { "none" }
 
     private fun holdWifiSteady() {
         if (wifiLock?.isHeld == true) return
@@ -936,7 +1040,7 @@ class CarLifeService : Service() {
         wifiLock = runCatching { wm.createWifiLock(mode, "FT:car") }.getOrNull()?.also {
             it.setReferenceCounted(false)
             runCatching { it.acquire() }
-                .onSuccess { _ -> DiagLog.i(tag, "holding the wifi radio at low latency for the car") }
+                .onSuccess { _ -> DiagLog.i(tag, "Acquired low-latency Wi-Fi lock for car link | wifiLockMode=$mode") }
         }
     }
 
@@ -1002,13 +1106,13 @@ class CarLifeService : Service() {
         _state.update { it.copy(hotspotClients = list) }
         if (wifiLink?.connected == true) return
         when {
-            list == null -> DiagLog.i(tag, "Hotspot: FT does not see the phone's hotspot running (interfaces: ${NetUtil.apInterfaces(this).ifEmpty { setOf("none reported") }.joinToString()})")
+            list == null -> DiagLog.i(tag, "Phone hotspot does not appear active yet, waiting for AP interface | interfaces='${NetUtil.apInterfaces(this).ifEmpty { setOf("none") }.joinToString()}'")
             list.isEmpty() -> {
-                DiagLog.i(tag, "Hotspot: nothing has joined the phone's hotspot yet")
+                DiagLog.i(tag, "Hotspot is active with no connected clients yet, waiting for head unit")
                 step("Waiting for the car to join the hotspot")
             }
             else -> {
-                DiagLog.i(tag, "Hotspot: ${list.size} device${if (list.size == 1) "" else "s"} on the phone's hotspot: ${list.joinToString()}; FT is calling them directly too")
+                DiagLog.i(tag, "Detected client(s) on phone hotspot, probing them directly | count=${list.size} clients='${list.joinToString()}'")
                 step("Something joined the hotspot (${list.joinToString()}), waiting for it to connect")
             }
         }
@@ -1017,7 +1121,7 @@ class CarLifeService : Service() {
     private fun portBusy(port: Int) {
         busyPorts.add(port)
         val baidu = installed("com.baidu.carlife")
-        DiagLog.w(tag, "port $port is held by another app${if (baidu) ", and Baidu CarLife is installed" else ""}; FT keeps trying, the car cannot reach FT until it is free")
+        DiagLog.w(tag, "CarLife TCP port is already in use, retrying until free | port=$port baiduCarLifeInstalled=$baidu")
         _state.update {
             it.copy(blocked = if (baidu) R.string.blocked_baidu else R.string.blocked_other)
         }
@@ -1025,7 +1129,7 @@ class CarLifeService : Service() {
 
     private fun portBound(port: Int) {
         if (!busyPorts.remove(port) || busyPorts.isNotEmpty()) return
-        DiagLog.i(tag, "CarLife's ports are free again, FT is listening")
+        DiagLog.i(tag, "All CarLife TCP ports are bound and listening | clearedPort=$port")
         _state.update { it.copy(blocked = 0) }
     }
 
@@ -1071,7 +1175,7 @@ class CarLifeService : Service() {
                         }
                     }
                     if (name != null) {
-                        DiagLog.i(tag, "'$name' called over bluetooth")
+                        DiagLog.i(tag, "Car connected over Bluetooth SPP, starting wireless capability exchange | car='$name' address=$address btGen=$generation")
                         wireless.begin()
                     }
                 }
@@ -1111,12 +1215,12 @@ class CarLifeService : Service() {
                 val ip = if (finder?.joined == true) NetUtil.wifiDirectIpv4(p2pIface) else null
                 val up = _state.value.wifiDirect
                 if (ip != null && !up) {
-                    DiagLog.i(tag, "WiFi Direct is up at $ip, picking it up")
+                    DiagLog.i(tag, "Wi-Fi Direct interface acquired IP address, notifying head unit | ip=$ip iface=${p2pIface ?: "unknown"}")
                     _state.update { it.copy(wifiDirect = true, ip = ip, joinTimedOutSeconds = 0) }
                     wireless.wifiDirectReady(ip)
                     updateBeacon()
                 } else if (ip == null && up) {
-                    DiagLog.i(tag, "WiFi Direct is gone")
+                    DiagLog.i(tag, "Wi-Fi Direct IP address lost, clearing ready state | iface=${p2pIface ?: "unknown"}")
                     _state.update { it.copy(wifiDirect = false) }
                     wireless.wifiDirectReady(null)
                     updateBeacon()
@@ -1157,8 +1261,13 @@ class CarLifeService : Service() {
     ) {
         currentCoroutineContext().ensureActive()
         if (finder !== f || wifiLink !== l || f.preparingRetry || wirelessStartupPoint() != point) return
-        DiagLog.w(tag, "wireless startup stalled at ${point.stage}; retry $attempt/${CarLifeStartupWatch.MAX_RETRIES}, " +
-            "group=${f.connectionGeneration} command=${l.commandGeneration} bluetooth=$wirelessBluetoothGeneration exchange=${wireless.exchange}")
+        DiagLog.w(
+            tag,
+            "Wireless startup stalled, triggering stage recovery | " +
+                "stage=${point.stage} attempt=$attempt/${CarLifeStartupWatch.MAX_RETRIES} " +
+                "groupGen=${f.connectionGeneration} cmdGen=${l.commandGeneration} " +
+                "btGen=$wirelessBluetoothGeneration exchange=${wireless.exchange}"
+        )
         when (point.stage) {
             CarLifeStartupWatch.Stage.BLUETOOTH -> withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
@@ -1193,11 +1302,15 @@ class CarLifeService : Service() {
         val called = _state.value.btCar != null || _state.value.carWifi != null
         if ((other ?: 0) != lastOtherWifi) {
             lastOtherWifi = other ?: 0
-            DiagLog.i(tag, if (other != null) "WiFi + BL: the phone is connected to another Wi-Fi on ${DiagSnapshot.band(other)} (${other} MHz); many phones can only join the car's WiFi Direct on that same channel" else "WiFi + BL: the phone is not connected to any other Wi-Fi")
+            DiagLog.i(
+                tag,
+                if (other != null) "Phone is connected to another Wi-Fi network; Wi-Fi Direct may require the same channel | band=${DiagSnapshot.band(other)} freqMhz=$other"
+                else "Phone is not connected to any other Wi-Fi network"
+            )
         }
         if (hotspot && Root.granted && !hotspotStoppedForDirect) {
             hotspotStoppedForDirect = true
-            DiagLog.i(tag, "WiFi + BL: the phone's hotspot is on and blocks WiFi Direct, turning it off with root")
+            DiagLog.i(tag, "Phone hotspot is active and blocks Wi-Fi Direct, turning it off via root")
             Root.stopHotspot()
         }
         val busy = finder?.busyStreak ?: 0
@@ -1211,7 +1324,12 @@ class CarLifeService : Service() {
         if (note == blockerNote) return
         blockerNote = note
         if (note.isEmpty()) return
-        DiagLog.w(tag, "WiFi + BL: $note (hotspot=$hotspot, search refused=$busy, other wifi=${other?.let { DiagSnapshot.band(it) } ?: "none"}, car called=$called, waited ${waited / 1000}s)")
+        DiagLog.w(
+            tag,
+            "Wi-Fi Direct connection blocked: $note | hotspot=$hotspot searchRefused=$busy " +
+                "otherWifi=${other?.let { "${DiagSnapshot.band(it)}(${it}MHz)" } ?: "none"} " +
+                "carCalled=$called waitedSec=${waited / 1000}"
+        )
         step(note)
     }
 
@@ -1237,10 +1355,9 @@ class CarLifeService : Service() {
                 // Main also admits peers/groups/CMD. No working transport can
                 // be admitted between this last check and retiring the socket.
                 if (canRecoverMissingPeer(f, name, generation)) {
-                    DiagLog.w(tag, "WiFi + BL: '$name' is still absent after wireless recovery; reopening the Bluetooth conversation")
+                    DiagLog.w(tag, "Car Wi-Fi Direct peer remained absent after recovery, disconnecting Bluetooth to restart handshake | peer='$name' btGen=$generation waitingForAddress=${wireless.waitingForAddress}")
                     if (wireless.waitingForAddress) {
-                        DiagLog.w(tag, "WiFi + BL: the car requested an IP but no local group or peer appeared; " +
-                            "reopen CarLife on the car and check whether another projection is active")
+                        DiagLog.w(tag, "Car requested IP address but no local group or peer appeared; user should reopen CarLife on head unit | peer='$name' btGen=$generation")
                         _state.update { it.copy(carWifiRecoveryNeeded = true) }
                     }
                     bt.disconnect(generation)
@@ -1253,10 +1370,10 @@ class CarLifeService : Service() {
                     job.ensureActive()
                     if (!canRecoverMissingPeer(f, name, generation)) return@synchronized
                     if (action == WirelessPeerWatch.Action.REARM_WIFI) {
-                        DiagLog.i(tag, "WiFi + BL: '$name' is still absent, asking the car to enable WiFi Direct again")
+                        DiagLog.i(tag, "Car Wi-Fi Direct peer still absent, asking head unit to re-enable Wi-Fi Direct over Bluetooth | peer='$name' btGen=$generation")
                         wireless.begin()
                     } else {
-                        DiagLog.i(tag, "WiFi + BL: '$name' is absent, asking for a fresh name over bluetooth")
+                        DiagLog.i(tag, "Car Wi-Fi Direct peer absent, requesting fresh Wi-Fi Direct target name over Bluetooth | peer='$name' btGen=$generation")
                         wireless.askName()
                     }
                 }
@@ -1265,6 +1382,7 @@ class CarLifeService : Service() {
     }
 
     private fun stopLink() {
+        stopCarCallRoute()
         CarAssistantPanel.close(this)
         stopAndroidAuto("the car link closed")
         mirrorClose()
@@ -1286,6 +1404,7 @@ class CarLifeService : Service() {
         p2pIface = null
         carP2pIp = null
         session?.stop()
+        finishMusicBufferHistory()
         session = null
         sessionLink = null
         wifiCommandGroup = null
@@ -1327,7 +1446,12 @@ class CarLifeService : Service() {
         f.onJoined = { l ->
             wifiCommandGroup = null
             _state.update { it.copy(joinTimedOutSeconds = 0, carWifiRecoveryNeeded = false) }
-            DiagLog.i(tag, "on the car's WiFi Direct group ${l.name.ifBlank { l.groupOwnerIp }} (${l.iface ?: "?"}, car ${if (l.weAreOwner) "joined this phone" else "at " + l.groupOwnerIp})")
+            DiagLog.i(
+                tag,
+                "Joined car Wi-Fi Direct group, resolving local IP address | " +
+                    "group='${l.name.ifBlank { l.groupOwnerIp }}' iface=${l.iface ?: "unknown"} " +
+                    "role=${if (l.weAreOwner) "phone_owner" else "car_owner"} ownerIp=${l.groupOwnerIp}"
+            )
             step("WiFi Direct connected")
             p2pIface = l.iface
             carP2pIp = if (l.weAreOwner) null else l.groupOwnerIp
@@ -1341,10 +1465,10 @@ class CarLifeService : Service() {
                 }
                 val got = ip
                 if (got == null) {
-                    DiagLog.w(tag, "WiFi Direct is up but this phone has no address on it yet")
+                    DiagLog.w(tag, "Wi-Fi Direct group is active but local IPv4 address is not assigned yet | iface=${l.iface ?: "unknown"}")
                     return@launch
                 }
-                DiagLog.i(tag, "this phone is $got on WiFi Direct, calling the car there")
+                DiagLog.i(tag, "Resolved local Wi-Fi Direct IP, sending address and starting discovery beacon | ip=$got iface=${l.iface ?: "unknown"}")
                 _state.update { it.copy(wifiDirect = true, ip = got) }
                 wireless.wifiDirectReady(got)
                 updateBeacon()
@@ -1386,7 +1510,7 @@ class CarLifeService : Service() {
             synchronized(wireless) {
                 job.ensureActive()
                 if (mode != 1 || finder !== f || wifiLink?.connected == true) return@synchronized null
-                DiagLog.i(tag, "preparing a new wireless exchange after WiFi Direct recovery; groupKept=$groupKept bluetoothOpen=${bt.open}")
+                DiagLog.i(tag, "Preparing wireless exchange after Wi-Fi Direct recovery | groupKept=$groupKept btOpen=${bt.open} btGen=$wirelessBluetoothGeneration")
                 if (bt.open) {
                     step("Asking the car again over bluetooth")
                     val pending = wireless.restartAwaitingName(keepIp = groupKept)
@@ -1421,7 +1545,7 @@ class CarLifeService : Service() {
 
     private fun retry() {
         if (mode != 1 || wifiLink?.connected == true) return
-        DiagLog.i(tag, "manual connection retry requested")
+        DiagLog.i(tag, "Manual wireless connection retry requested, restarting P2P discovery | mode=$mode(${modeName(mode)})")
         _state.update { it.copy(joinTimedOutSeconds = 0, carWifiRecoveryNeeded = false) }
         startFinder()
         finder?.retry()
@@ -1474,7 +1598,7 @@ class CarLifeService : Service() {
         }
         val shown = if (mode == 1) R.string.refused_hotspot else R.string.refused_direct
         if (why != null && _state.value.refused != shown) {
-            DiagLog.w(tag, "$why ($iface), refused")
+            DiagLog.w(tag, "$why, refusing connection | iface=${iface.ifBlank { "unknown" }} mode=$mode(${modeName(mode)})")
             _state.update { it.copy(refused = shown) }
         }
         return why
@@ -1510,12 +1634,14 @@ class CarLifeService : Service() {
         if (candidate.address.equals(prefs.carLifeVehicleAddress, true) &&
             found.connectedPeerAddress.equals(prefs.carLifeWifiAddress, true)) return
         if (prefs.confirmCarLifeVehicle(candidate.address, candidate.name, found.connectedPeerAddress, candidate.revision)) {
-            DiagLog.i(tag, "CarLife vehicle confirmed: '${candidate.name}' (${candidate.address})")
+            DiagLog.i(tag, "Confirmed CarLife vehicle identity | name='${candidate.name}' btAddress=${candidate.address} wifiAddress=${found.connectedPeerAddress} revision=${candidate.revision}")
         }
     }
 
+    /** Binds a [CarLifeSession] to the given transport [l] and wires video, audio, touch, gear, and AA callbacks. */
     private fun attachSession(l: CarLifeLink) {
         session?.stop()
+        finishMusicBufferHistory()
         val s = CarLifeSession(this, l, prefs, scope)
         s.fullRateStart = mode != 1
         synchronized(gearSound) {
@@ -1527,6 +1653,8 @@ class CarLifeService : Service() {
         s.allowSongInfo(!songInfoSuspended)
         s.onVideoConfig = { plan -> onVideoConfig(plan) }
         s.onFrameRate = { fps -> carDisplay.setFrameRate(VideoPlans.withinCap(fps, thermalCap)) }
+        s.queuedAudioMs = { (queuedBytes.get() * 1000L / SOUND_BYTES_PER_SECOND).toInt() }
+        s.onVideoBitrate = { bitrate -> if (session === s) carDisplay.setBitrate(bitrate) }
         s.onNeedKeyframe = { carDisplay.requestKeyframe() }
         s.onVideoBack = { carDisplay.wake() }
         s.onProjectionShown = { onGearProjectionShown(s) }
@@ -1544,16 +1672,18 @@ class CarLifeService : Service() {
         s.onMusicControl = { play -> carMusic(play) }
         s.onSongInfo = { songInfoAt = android.os.SystemClock.elapsedRealtime() }
         s.onClosed = { reason ->
+            if (session === s) finishMusicBufferHistory()
             if (l === wifiLink) {
                 wifiCommandGroup = null
                 if (mode == 1) _state.update { it.withWirelessAttemptEnded() }
             }
-            DiagLog.i(tag, "link closed: $reason")
+            DiagLog.i(tag, "CarLife session link closed, resetting active state | link=${l.name} reason='$reason'")
+            // Guard against head units that crash/drop shortly after receiving ID3/album-art metadata.
             val sinceSong = android.os.SystemClock.elapsedRealtime() - songInfoAt
             if (songInfoAt > 0 && sinceSong < 3000 && prefs.carSongInfo) {
                 songInfoSuspended = true
                 s.allowSongInfo(false)
-                DiagLog.w(tag, "the car dropped the connection ${sinceSong}ms after song info; metadata paused until this service stops or the user changes the setting; the saved preference is unchanged")
+                DiagLog.w(tag, "Head unit dropped connection shortly after receiving song metadata, suspending metadata for this session | elapsedMs=$sinceSong prefCarSongInfo=${prefs.carSongInfo}")
             }
             songInfoAt = 0
             carPaused = false
@@ -1575,6 +1705,12 @@ class CarLifeService : Service() {
         stateJob = scope.launch {
             s.state.collect { st ->
                 _state.update { it.withSessionState(st, l.name) }
+                if (st is CarLifeSession.State.Idle) stopCarCallRoute()
+                else if (CarCallRoute.isMessengerMode(lastAudioMode)) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (CarCallRoute.isMessengerMode(lastAudioMode)) preferCarCallRoute()
+                    }
+                }
                 updateBeacon()
                 if (st is CarLifeSession.State.Projecting && !mediaReady) {
                     mediaReady = true
@@ -1592,7 +1728,7 @@ class CarLifeService : Service() {
                 }
                 if (st is CarLifeSession.State.Projecting && prefs.shouldAutoStartAa && !aaAutoLaunched) {
                     aaAutoLaunched = true
-                    DiagLog.i(tag, "auto-starting Android Auto after connection")
+                    DiagLog.i(tag, "Projection started, auto-launching embedded Android Auto")
                     startAndroidAuto()
                 }
                 if (st is CarLifeSession.State.Projecting && !autoOpened) {
@@ -1603,7 +1739,7 @@ class CarLifeService : Service() {
                         try {
                             scope.launch(Dispatchers.IO) {
                                 if (prefs.aaOnly) return@launch
-                                DiagLog.i(tag, "starting the apps-on-the-car helper after connection")
+                                DiagLog.i(tag, "Projection started, launching SuperCast apps helper")
                                 request.start(applicationContext)
                             }.invokeOnCompletion { request.close() }
                         } catch (error: Throwable) {
@@ -1619,12 +1755,12 @@ class CarLifeService : Service() {
 
     private fun onAudioMode(m: Int) {
         if (lastAudioMode != m) {
-            DiagLog.i(tag, "audio mode changed: previous=$lastAudioMode current=$m")
+            val prevDesc = lastAudioMode?.let { "$it(${CarCallRoute.audioModeName(it)})" } ?: "none"
+            DiagLog.i(tag, "Android audio mode changed | previous=$prevDesc current=$m(${CarCallRoute.audioModeName(m)})")
             lastAudioMode = m
+            if (CarCallRoute.isMessengerMode(m)) preferCarCallRoute() else stopCarCallRoute()
         }
-        val calling = m == android.media.AudioManager.MODE_RINGTONE ||
-            m == android.media.AudioManager.MODE_IN_CALL ||
-            m == android.media.AudioManager.MODE_IN_COMMUNICATION
+        val calling = CarCallRoute.isCallMode(m)
         if (calling == CarAudioBus.inCall) return
         if (calling) {
             callRecovery = null
@@ -1632,7 +1768,11 @@ class CarLifeService : Service() {
             resumePhoneAudio = if (audio.active) projection?.let { it to audio.startedAt } else null
         }
         CarAudioBus.inCall = calling
-        DiagLog.i(tag, if (calling) "phone call started, the car's voice channel stays closed until it ends" else "phone call ended")
+        DiagLog.i(
+            tag,
+            if (calling) "Phone call started, keeping car voice channel closed until call ends | audioMode=$m(${CarCallRoute.audioModeName(m)})"
+            else "Phone call ended, resuming normal audio routing | audioMode=$m(${CarCallRoute.audioModeName(m)})"
+        )
         val resume = resumePhoneAudio
         if (!calling && resume != null) {
             resumePhoneAudio = null
@@ -1640,6 +1780,40 @@ class CarLifeService : Service() {
             callRecovery = ticket
             recoverCallAudio(resume, ticket, 0)
         }
+    }
+
+    private fun carCallRouteAllowed(): Boolean =
+        session?.projecting == true || _state.value.session !is CarLifeSession.State.Idle
+
+    private fun ensureCallRoute(): CarCallRoute {
+        callRoute?.let { return it }
+        return CarCallRoute(
+            context = this,
+            prefs = prefs,
+            scope = scope,
+            tag = tag,
+            canRoute = ::carCallRouteAllowed,
+            dispatcher = callRouteDispatcher ?: Dispatchers.Main.immediate
+        ).also { callRoute = it }
+    }
+
+    private fun preferCarCallRoute() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mainExecutor?.execute { preferCarCallRoute() }
+            return
+        }
+        if (!carCallRouteAllowed()) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (!CarCallRoute.isMessengerMode(am.mode)) return
+        ensureCallRoute().start(am)
+    }
+
+    private fun stopCarCallRoute() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mainExecutor?.execute { stopCarCallRoute() }
+            return
+        }
+        callRoute?.stop(getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
     }
 
     private fun recoverCallAudio(resume: Pair<MediaProjection, Long>, ticket: Any, attempt: Int) {
@@ -1665,7 +1839,7 @@ class CarLifeService : Service() {
             val l = android.media.AudioManager.OnModeChangedListener { m -> onAudioMode(m) }
             runCatching { am.addOnModeChangedListener(mainExecutor, l) }
                 .onSuccess { callWatch = l }
-                .onFailure { DiagLog.w(tag, "could not watch the call audio mode, polling instead: ${it.message}") }
+                .onFailure { DiagLog.w(tag, "Audio mode listener failed, falling back to 1s polling | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         }
         if (callWatch == null) {
             callPoll = scope.launch {
@@ -1678,6 +1852,7 @@ class CarLifeService : Service() {
     }
 
     private fun stopWatchingCalls() {
+        stopCarCallRoute()
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (Build.VERSION.SDK_INT >= 31) {
             (callWatch as? android.media.AudioManager.OnModeChangedListener)?.let { runCatching { am.removeOnModeChangedListener(it) } }
@@ -1697,7 +1872,7 @@ class CarLifeService : Service() {
         carDisplay.start(
             plan,
             onConfig = { cfg -> s.videoConfig(cfg) },
-            onFrame = { frame, key -> s.videoFrame(frame, key) }
+            onFrame = s::videoFrameWithHeaderSpace
         ) {
             CarTheme { CarScreen() }
         }
@@ -1713,7 +1888,7 @@ class CarLifeService : Service() {
             if (CarPlayer.playing) {
                 CarPlayer.pause()
                 carPaused = true
-                DiagLog.i(tag, "FT's music paused for the car")
+                DiagLog.i(tag, "Paused FT music player as requested by head unit")
             }
             return
         }
@@ -1721,7 +1896,7 @@ class CarLifeService : Service() {
         carPaused = false
         if (!prefs.aaOnly && CarPlayer.hasTrack && !CarPlayer.playing) {
             CarPlayer.resume()
-            DiagLog.i(tag, "FT's music playing again for the car")
+            DiagLog.i(tag, "Resumed FT music player as requested by head unit")
         }
     }
 
@@ -1739,7 +1914,7 @@ class CarLifeService : Service() {
     private fun sendBluetooth(hex: String) {
         val clean = hex.replace(Regex("[^0-9A-Fa-f]"), "")
         if (clean.length < 2 || clean.length % 2 != 0) {
-            DiagLog.w(tag, "bluetooth send: bad hex '$hex'")
+            DiagLog.w(tag, "Ignored Bluetooth hex send due to invalid hex string | input='$hex'")
             return
         }
         val bytes = ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
@@ -1748,7 +1923,7 @@ class CarLifeService : Service() {
 
     private fun echoBluetooth(on: Boolean) {
         bt.onFrame = if (on) { generation, frame -> bt.send(frame, generation) } else null
-        DiagLog.i(tag, "bluetooth echo ${if (on) "on" else "off"}")
+        DiagLog.i(tag, "Bluetooth loopback echo ${if (on) "enabled" else "disabled"} | echo=$on")
     }
 
     @SuppressLint("MissingPermission")
@@ -1762,20 +1937,24 @@ class CarLifeService : Service() {
         val byName = bonded.firstOrNull { d -> locked.isBlank() && want.isNotEmpty() && runCatching { d.name }.getOrNull()?.contains(want, true) == true }
         val byClass = bonded.filter { d -> locked.isBlank() && runCatching { d.bluetoothClass?.deviceClass }.getOrNull() == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO }
         val device = byAddress ?: byName ?: byClass.singleOrNull()
-        DiagLog.i(tag, "car for Android Auto over bluetooth: " + when {
-            byAddress != null -> "the car that called FT (${byAddress.address})"
-            locked.isNotBlank() -> "none, the confirmed car is not paired"
-            byName != null -> "the paired device named like '$want'"
-            byClass.size == 1 -> "the only paired device that says it is a car"
-            byClass.size > 1 -> "none, ${byClass.size} paired devices say they are cars and FT does not know which one"
-            else -> "none, no paired device says it is a car and FT has not heard from one yet"
-        } + if (prefs.showOtherDevicesInLogs) " (paired: ${bonded.joinToString { d -> "'${runCatching { d.name }.getOrNull() ?: "?"}' class ${runCatching { Integer.toHexString(d.bluetoothClass?.deviceClass ?: 0) }.getOrNull()}" }})" else "")
+        val matchReason = when {
+            byAddress != null -> "matched saved car address (${byAddress.address})"
+            locked.isNotBlank() -> "confirmed car is not paired"
+            byName != null -> "matched saved car name ('$want')"
+            byClass.size == 1 -> "only paired car-class device"
+            byClass.size > 1 -> "ambiguous (${byClass.size} car-class devices paired)"
+            else -> "no matching paired car device"
+        }
+        val pairedDetails = if (prefs.showOtherDevicesInLogs) {
+            " paired=[${bonded.joinToString { d -> "'${runCatching { d.name }.getOrNull() ?: "?"}'(${runCatching { Integer.toHexString(d.bluetoothClass?.deviceClass ?: 0) }.getOrNull()})" }}]"
+        } else ""
+        DiagLog.i(tag, "Resolved Bluetooth device for Android Auto wireless startup: $matchReason | found=${device != null}$pairedDetails")
         if (device == null) {
-            DiagLog.w(tag, "no bonded bluetooth device to hand Android Auto")
+            DiagLog.w(tag, "No bonded Bluetooth device available for Android Auto wireless startup")
             return
         }
         val name = runCatching { device.name }.getOrNull() ?: device.address
-        DiagLog.d(tag, "car bluetooth present as '$name'")
+        DiagLog.d(tag, "Target car Bluetooth device is bonded, triggering Android Auto wireless startup | name='$name'")
         askAndroidAutoToConnect()
     }
 
@@ -1792,8 +1971,8 @@ class CarLifeService : Service() {
             .putExtra("ip_address", "127.0.0.1")
             .putExtra("projection_port", port)
         runCatching { sendBroadcast(i) }
-            .onSuccess { DiagLog.i(tag, "asked Android Auto to project onto FT at 127.0.0.1:$port") }
-            .onFailure { DiagLog.w(tag, "Android Auto would not take the request: ${it.message}") }
+            .onSuccess { DiagLog.i(tag, "Sent wireless startup broadcast to Android Auto | target=127.0.0.1:$port") }
+            .onFailure { DiagLog.w(tag, "Failed to send wireless startup broadcast to Android Auto | port=$port error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private fun matchCarScreen() {
@@ -1808,14 +1987,19 @@ class CarLifeService : Service() {
         if (prefs.aaWidth == size.first && prefs.aaHeight == size.second) return
         prefs.aaWidth = size.first
         prefs.aaHeight = size.second
-        DiagLog.i(tag, "Android Auto will draw at the car's own ${size.first}x${size.second}")
+        DiagLog.i(tag, "Updated Android Auto display resolution to match car screen | width=${size.first} height=${size.second} fps=${size.third}")
     }
 
+    /**
+     * Starts or focuses embedded Android Auto projection onto the car display, launches AA's
+     * head unit server if needed, and observes AA state to show/hide the AA overlay or recover
+     * if AA disconnects while active.
+     */
     private fun startAndroidAuto() {
         if (prefs.aaOnly && _state.value.session is CarLifeSession.State.Projecting) aaAutoLaunched = true
         val pkg = prefs.aaPackage
         if (runCatching { packageManager.getPackageInfo(pkg, 0) }.isFailure) {
-            DiagLog.w(tag, "Android Auto ($pkg) is not installed on this phone")
+            DiagLog.w(tag, "Cannot start Android Auto because package is not installed | package=$pkg")
             return
         }
         mirrorStop()
@@ -1823,7 +2007,7 @@ class CarLifeService : Service() {
         if (AaHeadUnitService.current == null && !AaHeadUnitService.state.value.listening) {
             AaHeadUnitService.start(this, prefs.aaBluetooth)
         }
-        DiagLog.i(tag, "bridging this phone's Android Auto onto the car, waiting for it to start projecting")
+        DiagLog.i(tag, "Starting embedded Android Auto bridge onto car display | package=$pkg")
         aaStartJob?.cancel()
         val reused = AaHeadUnitService.requestVideoFocus(true, "CarLife start")
         aaStartJob = if (reused) null else scope.launch {
@@ -1847,7 +2031,7 @@ class CarLifeService : Service() {
                         delay(2500)
                         if (session != null && AaHeadUnitService.current === session &&
                             session.videoFocus.value == AaVideoFocus.PROJECTED) {
-                            DiagLog.i(tag, "asking Android Auto to pick up where it left off")
+                            DiagLog.i(tag, "Android Auto is streaming, sending media play key to resume playback | key=126(play)")
                             session.sendKey(126)
                         }
                     }
@@ -1856,11 +2040,11 @@ class CarLifeService : Service() {
                     aaReturn?.cancel()
                     aaReturn = null
                     if (s.showProjection && !_state.value.aaOverlay) {
-                        DiagLog.i(tag, "Android Auto is projecting, showing it on the car")
+                        DiagLog.i(tag, "Android Auto started projecting, showing AA overlay on car display")
                         shown = true
                         aaOverlay(true)
                     } else if (!s.showProjection && _state.value.aaOverlay) {
-                        DiagLog.i(tag, "Android Auto yielded video focus, returning to FT without disconnecting")
+                        DiagLog.i(tag, "Android Auto yielded video focus, returning to FT screen while keeping AA connected")
                         aaOverlay(false)
                     }
                 } else if (s.videoFocus == AaVideoFocus.NATIVE) {
@@ -1869,7 +2053,7 @@ class CarLifeService : Service() {
                     if (_state.value.aaOverlay) aaOverlay(false)
                 } else if (shown && aaReturn?.isActive != true) {
                     aaReturn = scope.launch {
-                        DiagLog.i(tag, "Android Auto went quiet, waiting for it to come back")
+                        DiagLog.i(tag, "Android Auto disconnected unexpectedly, retrying startup broadcast")
                         step("Android Auto went quiet, waiting for it")
                         var wait = 1200L
                         repeat(6) {
@@ -1890,6 +2074,11 @@ class CarLifeService : Service() {
 
     private val aaGestureViewport = AaTouchGestureViewport()
 
+    /**
+     * Routes a touch event from the car head unit to the currently active target:
+     * FT's own touch zones/assistant panel first, then Android Auto overlay, then mirrored app
+     * (either virtual car display or letterboxed phone screen), or finally FT's car UI.
+     */
     private fun routeTouch(raw: CarTouch) {
         val st = _state.value
         val (x, y) = carDisplay.toContent(raw.x, raw.y)
@@ -1898,7 +2087,7 @@ class CarLifeService : Service() {
         val assistantTouch = CarAssistantPanel.routesTouch(this, t.action)
         if (t.action == CarTouch.DOWN) {
             touchFt = assistantTouch || CarTouchZones.hit(x, y)
-            DiagLog.i(tag, "car touched ${raw.x},${raw.y} of its picture, ${x},${y} on FT's screen")
+            DiagLog.i(tag, "Car screen touched, routing gesture | raw=${raw.x},${raw.y} display=$x,$y touchFt=$touchFt aaOverlay=${st.aaOverlay} mirroring=${st.mirroring}")
         }
         if (touchFt) {
             aaGestureViewport.reset()
@@ -1940,7 +2129,7 @@ class CarLifeService : Service() {
                     val offY = (h - mirror.height * scale) / 2f
                     if (action == CarTouch.DOWN) {
                         touchBeside = x < offX - BESIDE_SLOP || x > w - offX + BESIDE_SLOP || y < offY - BESIDE_SLOP || y > h - offY + BESIDE_SLOP
-                        if (touchBeside) DiagLog.i(tag, "car touched beside the phone picture, the phone is left alone")
+                        if (touchBeside) DiagLog.i(tag, "Touch landed outside letterboxed phone mirror area, ignoring | display=$x,$y")
                     }
                     if (touchBeside) return
                     svc.inject(action, ((x - offX) / scale).coerceIn(0f, mirror.width - 1f), ((y - offY) / scale).coerceIn(0f, mirror.height - 1f))
@@ -1983,21 +2172,21 @@ class CarLifeService : Service() {
             if (projectionCarriesMusic()) return@launch
             val car = btAudio.theCar(prefs.carBtName, prefs.carLifeVehicleAddress.orEmpty().ifBlank { prefs.carBtAddress }, prefs.carLifeVehicleAddress.orEmpty().isNotBlank()) ?: carBtDevice()
             if (car == null) {
-                DiagLog.i(tag, "FT does not know which paired device is the car, so it cannot wake it over bluetooth")
+                DiagLog.i(tag, "Cannot wake car over Bluetooth because no paired car device is known")
                 return@launch
             }
             val who = try {
                 car.name ?: car.address
             } catch (_: SecurityException) {
-                DiagLog.w(tag, "bluetooth permission was denied; cannot wake the car")
+                DiagLog.w(tag, "Bluetooth permission denied, cannot wake car over Bluetooth")
                 return@launch
             }
             if (btAudio.somethingIsPlaying() != null) {
-                DiagLog.i(tag, "'$who' is already connected over bluetooth")
+                DiagLog.i(tag, "Car is already connected over Bluetooth audio, skipping wake | car='$who'")
                 return@launch
             }
             step("Connecting to '$who' over bluetooth")
-            if (btAudio.askCarToPlay(car)) DiagLog.i(tag, "asked '$who' to connect over bluetooth")
+            if (btAudio.askCarToPlay(car)) DiagLog.i(tag, "Requested car Bluetooth audio connection to wake head unit | car='$who'")
         }
     }
 
@@ -2008,7 +2197,7 @@ class CarLifeService : Service() {
         if (wifiLink?.connected == true) {
             // Refresh identity without reconnecting or regressing the projection status.
             finder?.connectByName(name)
-            DiagLog.i(tag, "already connected to the car, leaving WiFi Direct alone")
+            DiagLog.i(tag, "Already connected over TCP, refreshing peer identity without touching Wi-Fi Direct | peer='$name'")
             return
         }
         step("Joining the car's WiFi Direct '$name'")
@@ -2053,7 +2242,8 @@ class CarLifeService : Service() {
             pending.cancel()
             wheelPending = null
             wheelKey = -1
-            DiagLog.i(tag, "steering wheel ${keyName(mapped)} pressed again after ${android.os.SystemClock.uptimeMillis() - wheelAt} ms, doing the second action instead")
+            val elapsedMs = android.os.SystemClock.uptimeMillis() - wheelAt
+            DiagLog.i(tag, "Steering wheel key double-pressed, running secondary action | key=$mapped(${keyName(mapped)}) elapsedMs=$elapsedMs action=$extra(${wheelActionName(extra)})")
             runWheelAction(extra)
             return
         }
@@ -2071,14 +2261,12 @@ class CarLifeService : Service() {
     private fun openOnConnect() {
         if (prefs.aaOnly) return
         val wanted = prefs.openOnConnect.trim()
-        if (wanted.isEmpty()) return
-        if (prefs.aaAutoStart && wanted == "aa") return
+        if (wanted.isEmpty() || wanted == "aa") return
         scope.launch {
             delay(1500)
             if (prefs.aaOnly) return@launch
-            DiagLog.i(tag, "opening $wanted because the car connected")
+            DiagLog.i(tag, "Auto-opening configured target after car connected | target='$wanted'")
             when {
-                wanted == "aa" -> startAndroidAuto()
                 wanted == "maps" -> launch(prefs.mapsPackage)
                 wanted == "phone" -> phoneScreen()
                 wanted.startsWith("app:") -> launch(wanted.removePrefix("app:"))
@@ -2095,13 +2283,23 @@ class CarLifeService : Service() {
     private var gearLook: Job? = null
     private var gearVolumeHold: Job? = null
     private var gearShown = -1
+    private var lastUnknownGear = -1
     private var gearPausedFt = false
     private var gearVolumeBefore = -1
     private var gearVolumeSet = -1
 
+    /**
+     * Handles vehicle gear-shift events from [CarLifeSession]: debounces transient exits from
+     * Reverse/Park so rapid gear sweeps (e.g. P->R->N->D) do not flap projection or sound.
+     */
     private fun onGear(s: CarLifeSession, gear: Int): Unit = synchronized(gearSound) {
         if (session !== s) return
-        if (gear !in 1..5) DiagLog.w(tag, "the car sent gear $gear, which is not a gear FT knows, so it counts only if it lasts")
+        if (gear !in 1..5 && gear != lastUnknownGear) {
+            lastUnknownGear = gear
+            DiagLog.w(tag, "Head unit sent unrecognized gear code, applying only if sustained | gear=$gear holdMs=$GEAR_HOLD_MS")
+        } else if (gear in 1..5) {
+            lastUnknownGear = -1
+        }
         gearHeld?.cancel()
         gearHeld = null
         if (gear == GearAction.GEAR_REVERSE) {
@@ -2148,7 +2346,7 @@ class CarLifeService : Service() {
             requestGearProjectionReturn(s, firstDelay)
         }
         if (action != GearAction.NONE) {
-            DiagLog.i(tag, "car shifted to ${gearName(gear)}, running the chosen action")
+            DiagLog.i(tag, "Car shifted gear, running configured gear action | gear=$gear(${gearName(gear)}) action=$action(${gearActionName(action)})")
             runGearAction(action)
         }
     }
@@ -2161,7 +2359,7 @@ class CarLifeService : Service() {
                 synchronized(gearSound) {
                     if (!isActive || session !== s) return@launch
                     val queued = s.requestForeground()
-                    DiagLog.i(tag, "gear projection return attempt ${attempt + 1}/$GEAR_RETURN_ATTEMPTS queued=$queued")
+                    DiagLog.i(tag, "Requesting projection foreground return after leaving gear | attempt=${attempt + 1}/$GEAR_RETURN_ATTEMPTS queued=$queued")
                 }
                 delay(GEAR_RETURN_RETRY_MS)
             }
@@ -2169,7 +2367,7 @@ class CarLifeService : Service() {
                 if (!isActive || session !== s) return@launch
                 gearHidProjection = false
                 gearReturn = null
-                DiagLog.w(tag, "the car did not confirm projection return after leaving the gear")
+                DiagLog.w(tag, "Head unit did not confirm projection return after leaving gear | attempts=$GEAR_RETURN_ATTEMPTS")
             }
         }
     }
@@ -2179,7 +2377,7 @@ class CarLifeService : Service() {
         if (gearReturn == null && gearHeld?.isActive != true) return
         gearHidProjection = false
         cancelGearReturn()
-        DiagLog.i(tag, "the car confirmed projection return after leaving the gear")
+        DiagLog.i(tag, "Head unit confirmed projection return after leaving gear")
     }
 
     private fun cancelGearReturn() {
@@ -2198,21 +2396,24 @@ class CarLifeService : Service() {
         if (move.level != before) {
             CarAudioBus.soundLevel = move.level
             gearPhoneVolume(am, move.level)
-            if (move.level < 1f) DiagLog.i(tag, "car in ${gearName(gear)}, sound to the car down to ${(move.level * 100).toInt()}%")
-            else DiagLog.i(tag, "car in ${gearName(gear)}, sound to the car back to normal")
+            if (move.level < 1f) {
+                DiagLog.i(tag, "Ducking car audio volume for gear shift | gear=$gear(${gearName(gear)}) levelPct=${(move.level * 100).toInt()}")
+            } else {
+                DiagLog.i(tag, "Restoring car audio volume to normal after gear shift | gear=$gear(${gearName(gear)})")
+            }
         }
         gearLook?.cancel()
         gearLook = null
         if (sound != GearAction.SOUND_KEEP) {
             gearLook = scope.launch {
                 delay(GEAR_LOOK_MS)
-                DiagLog.i(tag, "car in ${gearName(gear)} for a moment: ${gearSoundReport(am)}")
+                DiagLog.i(tag, "Gear shift audio state settled: ${gearSoundReport(am)} | gear=$gear(${gearName(gear)})")
             }
         }
         if (move.pause) {
             gearPausedFt = ftPlaying
             if (ftPlaying) CarPlayer.pause() else phoneMediaKey(am, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
-            DiagLog.i(tag, "car in ${gearName(gear)}, paused ${if (ftPlaying) "FT's player" else "the app playing on the phone"}")
+            DiagLog.i(tag, "Paused media playback for gear shift | gear=$gear(${gearName(gear)}) target=${if (ftPlaying) "ft_player" else "phone_media"}")
             if (move.level < 1f) {
                 gearSettle = scope.launch {
                     delay(GEAR_SETTLE_MS)
@@ -2220,7 +2421,7 @@ class CarLifeService : Service() {
                         if (gearSound.settle()) {
                             CarAudioBus.soundLevel = 1f
                             gearPhoneVolume(am, 1f)
-                            DiagLog.i(tag, "car in ${gearName(gear)}, paused, sound to the car back to normal")
+                            DiagLog.i(tag, "Restored car audio volume after playback paused in gear | gear=$gear(${gearName(gear)})")
                         }
                     }
                 }
@@ -2232,7 +2433,7 @@ class CarLifeService : Service() {
             } else {
                 phoneMediaKey(am, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
             }
-            DiagLog.i(tag, "car in ${gearName(gear)}, playing again what the gear paused")
+            DiagLog.i(tag, "Resumed media playback paused by previous gear | gear=$gear(${gearName(gear)}) target=${if (gearPausedFt) "ft_player" else "phone_media"}")
         }
     }
 
@@ -2290,7 +2491,7 @@ class CarLifeService : Service() {
                     val now = runCatching { am.getStreamVolume(stream) }.getOrDefault(target)
                     if (now > target) {
                         runCatching { am.setStreamVolume(stream, target, 0) }
-                        if (!said) DiagLog.i(tag, "the car turned the phone's volume back up to $now, FT turned it down to $target again")
+                        if (!said) DiagLog.i(tag, "Head unit raised phone volume during gear duck, lowering back to target | current=$now target=$target")
                         said = true
                     }
                 }
@@ -2302,7 +2503,7 @@ class CarLifeService : Service() {
         runCatching {
             am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key))
             am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key))
-        }.onFailure { DiagLog.w(tag, "could not pass ${keyName(key)} to the phone: ${it.message}") }.isSuccess
+        }.onFailure { DiagLog.w(tag, "Failed to dispatch media key to phone | key=$key(${keyName(key)}) error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }.isSuccess
 
     private fun gearForget() = synchronized(gearSound) {
         gearSettle?.cancel()
@@ -2315,6 +2516,7 @@ class CarLifeService : Service() {
         gearVolumeHold?.cancel()
         gearVolumeHold = null
         gearShown = -1
+        lastUnknownGear = -1
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (gearSound.level < 1f) {
             CarAudioBus.soundLevel = 1f
@@ -2325,7 +2527,27 @@ class CarLifeService : Service() {
     }
 
     private fun gearName(gear: Int): String = when (gear) {
-        1 -> "neutral"; 2 -> "park"; 3 -> "drive"; 4 -> "low"; 5 -> "reverse"; else -> "gear $gear"
+        1 -> "neutral"; 2 -> "park"; 3 -> "drive"; 4 -> "low"; 5 -> "reverse"; else -> "unknown"
+    }
+
+    private fun gearActionName(action: Int): String = when (action) {
+        GearAction.NONE -> "none"
+        GearAction.CAR_SCREEN -> "car_screen"
+        GearAction.FT_HOME -> "ft_home"
+        GearAction.MAPS -> "maps"
+        GearAction.ANDROID_AUTO -> "android_auto"
+        else -> "unknown"
+    }
+
+    private fun wheelActionName(action: Int): String = when (action) {
+        WheelAction.NONE -> "none"
+        WheelAction.ANDROID_AUTO -> "android_auto"
+        WheelAction.CAR_HOME -> "car_home"
+        WheelAction.MAPS -> "maps"
+        WheelAction.PHONE_SCREEN -> "phone_screen"
+        WheelAction.PLAY_PAUSE -> "play_pause"
+        WheelAction.VOICE -> "voice"
+        else -> "unknown"
     }
 
     private fun runGearAction(action: Int) {
@@ -2360,24 +2582,24 @@ class CarLifeService : Service() {
                 when {
                     aa == null -> Unit
                     mapped in AA_KEYS -> {
-                        DiagLog.i(tag, "steering wheel key $key sent to Android Auto as ${keyName(mapped)}")
+                        DiagLog.i(tag, "Forwarded steering wheel key to Android Auto | rawKey=$key mappedKey=$mapped(${keyName(mapped)})")
                         aa.sendKey(mapped)
                         if (mapped == 87 || mapped == 88) catchUp(keyName(mapped))
                     }
-                    else -> DiagLog.w(tag, "steering wheel key $key has no Android Auto action yet")
+                    else -> DiagLog.w(tag, "Steering wheel key has no Android Auto mapping, ignoring | rawKey=$key mappedKey=$mapped(${keyName(mapped)})")
                 }
             }
             st.mirroring -> when (mapped) {
                 4 -> FTTouchService.instance?.back()
                 3 -> mirrorStop()
                 in MEDIA_KEYS -> mediaKey(mapped)
-                else -> DiagLog.i(tag, "steering wheel key $key ignored while mirroring")
+                else -> DiagLog.i(tag, "Ignored steering wheel key while mirroring phone | rawKey=$key mappedKey=$mapped(${keyName(mapped)})")
             }
             prefs.aaOnly -> Unit
             else -> when (mapped) {
                 in MEDIA_KEYS -> mediaKey(mapped)
                 3, 4 -> _screenKeys.tryEmit(mapped)
-                else -> DiagLog.i(tag, "steering wheel key $key has nothing to do on FT's screen")
+                else -> DiagLog.i(tag, "Ignored steering wheel key with no FT screen action | rawKey=$key mappedKey=$mapped(${keyName(mapped)})")
             }
         }
     }
@@ -2392,10 +2614,10 @@ class CarLifeService : Service() {
                 87 -> CarPlayer.next()
                 88 -> CarPlayer.previous()
             }
-            DiagLog.i(tag, "steering wheel ${keyName(key)} for FT's player")
+            DiagLog.i(tag, "Handled steering wheel media key on FT player | key=$key(${keyName(key)})")
             return
         }
-        if (phoneMediaKey(am, key)) DiagLog.i(tag, "steering wheel ${keyName(key)} sent to the app playing on the phone")
+        if (phoneMediaKey(am, key)) DiagLog.i(tag, "Forwarded steering wheel media key to active phone app | key=$key(${keyName(key)})")
     }
 
     private fun aaOverlay(on: Boolean) {
@@ -2403,7 +2625,7 @@ class CarLifeService : Service() {
         if (on) mirrorStop()
         _state.update { it.copy(aaOverlay = on) }
         carDisplay.setFrameRateCap(if (on) prefs.aaFps else 0)
-        DiagLog.i(tag, "android auto overlay ${if (on) "on" else "off"}")
+        DiagLog.i(tag, "Android Auto overlay ${if (on) "shown" else "hidden"} on car display | aaOverlay=$on")
     }
 
     private fun launch(pkg: String) {
@@ -2412,7 +2634,7 @@ class CarLifeService : Service() {
         soundLater {
             val intent = packageManager.getLaunchIntentForPackage(pkg)
             if (intent == null) {
-                DiagLog.w(tag, "no launcher for $pkg")
+                DiagLog.w(tag, "Cannot launch app because package has no launch intent | package=$pkg")
                 return@soundLater
             }
             launchIntent(intent, pkg, ticket = ticket)
@@ -2422,7 +2644,7 @@ class CarLifeService : Service() {
     private fun carHome(gear: Int? = null) {
         val s = session
         if (s == null || !mediaReady) {
-            DiagLog.i(tag, "no car connected to send to its own screen")
+            DiagLog.i(tag, "Cannot switch to car native screen because no car session is active")
             return
         }
         scope.launch(Dispatchers.Main) {
@@ -2452,10 +2674,14 @@ class CarLifeService : Service() {
         }
     }
 
+    /**
+     * Launches [intent] either on a car-sized VirtualDisplay (via [ActivityOptions.setLaunchDisplayId])
+     * or by mirroring the phone's default display, requesting [MediaProjection] permission first if needed.
+     */
     private fun launchIntent(intent: Intent, pkg: String, phone: Boolean = intent.hasCategory(Intent.CATEGORY_HOME), ticket: Int = launchTicket.get()) {
         if (prefs.aaOnly) return
         if (ticket != launchTicket.get()) {
-            DiagLog.i(tag, "$pkg was not opened because something else was chosen on the car first")
+            DiagLog.i(tag, "Skipped delayed app launch because a newer launch replaced it | package=$pkg ticket=$ticket currentTicket=${launchTicket.get()}")
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
@@ -2479,7 +2705,7 @@ class CarLifeService : Service() {
             return
         }
         if (ticket != launchTicket.get()) {
-            DiagLog.i(tag, "$pkg was not opened because something else was chosen on the car first")
+            DiagLog.i(tag, "Skipped delayed app launch because a newer launch replaced it | package=$pkg ticket=$ticket currentTicket=${launchTicket.get()}")
             return
         }
         var placed = false
@@ -2489,17 +2715,17 @@ class CarLifeService : Service() {
                 startActivity(intent, options.toBundle())
                 true
             }.getOrElse { t ->
-                DiagLog.w(tag, "$pkg would not open on the car display (${t.javaClass.simpleName}: ${t.message}), mirroring the phone instead")
+                DiagLog.w(tag, "Failed to launch app on virtual car display, falling back to phone screen mirror | package=$pkg displayId=${mirror.displayId} error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
                 false
             }
             if (!placed) {
-                DiagLog.w(tag, "this phone will not let FT place apps on a car-sized display; turn 'Car-sized apps' off in Settings to mirror instead")
+                DiagLog.w(tag, "Device blocked placing app on virtual car display; turn off 'Car-sized apps' in Settings to mirror instead | package=$pkg")
             }
         }
         if (!placed) {
-            runCatching { startActivity(intent) }.onFailure { DiagLog.e(tag, "launch failed", it) }
+            runCatching { startActivity(intent) }.onFailure { DiagLog.e(tag, "Failed to launch app activity | package=$pkg", it) }
         }
-        DiagLog.i(tag, "launched $pkg on ${if (mirror.ownDisplay) "the car display" else "the phone, mirrored"}")
+        DiagLog.i(tag, "Launched app for projection | package=$pkg target=${if (mirror.ownDisplay) "car_virtual_display" else "phone_mirror"}")
         mirrorStart(pkg, ticket)
     }
 
@@ -2519,19 +2745,23 @@ class CarLifeService : Service() {
                 try {
                     if (surface != null) mirror.show(surface) else mirror.hide()
                 } catch (t: Throwable) {
-                    DiagLog.e(tag, "mirror surface failed", t)
+                    DiagLog.e(tag, "Failed to attach or update mirror surface", t)
                 }
             }
         }
     }
 
+    /**
+     * Obtains or reuses the active [MediaProjection] under [projectionLock], elevating the
+     * foreground service type with `MEDIA_PROJECTION` before calling `getMediaProjection`.
+     */
     private fun ensureProjection(reason: () -> String, quiet: Boolean = false): MediaProjection? {
         return synchronized(projectionLock) {
             projection?.let { return it }
             val code = app.mirrorResultCode
             val data = app.mirrorData
             if (code == 0 || data == null) {
-                if (!quiet) DiagLog.i(tag, "screen sharing has not been allowed yet")
+                if (!quiet) DiagLog.i(tag, "Screen sharing permission not granted yet")
                 return null
             }
             try {
@@ -2540,7 +2770,7 @@ class CarLifeService : Service() {
                 val mp = mpm.getMediaProjection(code, data)
                 forgetGrant(data)
                 if (mp == null) {
-                    DiagLog.w(tag, "media projection unavailable")
+                    DiagLog.w(tag, "MediaProjection returned null, clearing mirror grant")
                     app.mirrorGranted.value = false
                     return null
                 }
@@ -2548,10 +2778,10 @@ class CarLifeService : Service() {
                     override fun onStop() {
                         soundLater {
                             if (projection !== mp) {
-                                DiagLog.d(tag, "an older screen share ended, the current one keeps running")
+                                DiagLog.d(tag, "Superseded MediaProjection stopped; keeping active projection")
                                 return@soundLater
                             }
-                            DiagLog.i(tag, "screen sharing ended")
+                            DiagLog.i(tag, "Active MediaProjection stopped, closing mirror and audio capture")
                             projection = null
                             app.mirrorGranted.value = false
                             audio.stop()
@@ -2567,7 +2797,7 @@ class CarLifeService : Service() {
                 if (previous != null && previous !== mp) runCatching { previous.stop() }
                 mp
             } catch (t: Throwable) {
-                DiagLog.e(tag, "could not start screen sharing", t)
+                DiagLog.e(tag, "Failed to create MediaProjection for screen sharing", t)
                 forgetGrant(data)
                 app.mirrorGranted.value = false
                 null
@@ -2583,7 +2813,7 @@ class CarLifeService : Service() {
 
     private fun soundLater(block: () -> Unit) {
         runCatching { soundQueue.execute { runCatching { block() }.onFailure { DiagLog.e(tag, "a step of the car sound failed", it) } } }
-            .onFailure { DiagLog.d(tag, "the car sound queue has closed, a late sound step was skipped") }
+            .onFailure { DiagLog.d(tag, "Car sound queue is shut down, skipping late audio task") }
     }
 
     private fun soundToCar() = soundLater { startAudioToCar() }
@@ -2594,7 +2824,7 @@ class CarLifeService : Service() {
         if (audio.active) return AudioStart.RUNNING
         if (carPlaysOurSound()) return AudioStart.SKIPPED
         if (!canRecord()) {
-            DiagLog.w(tag, "no microphone permission, the car will get picture without sound")
+            DiagLog.w(tag, "Microphone permission missing, projecting video without captured phone audio")
             return AudioStart.SKIPPED
         }
         val mp = ensureProjection({ Lang.str(R.string.note_sound) }, quiet = true) ?: return AudioStart.SKIPPED
@@ -2618,7 +2848,7 @@ class CarLifeService : Service() {
             }
             restorePhone()
             audio.stop()
-            DiagLog.i(tag, "'$who' is already playing this phone's sound over bluetooth, so FT will not send it again")
+            DiagLog.i(tag, "Phone audio is already playing over Bluetooth, skipping CarLife audio stream | device='$who'")
             return true
         }
         val car = btAudio.theCar(prefs.carBtName, prefs.carLifeVehicleAddress.orEmpty().ifBlank { prefs.carBtAddress }, prefs.carLifeVehicleAddress.orEmpty().isNotBlank())
@@ -2626,17 +2856,17 @@ class CarLifeService : Service() {
             restorePhone()
             return true
         }
-        DiagLog.i(tag, "nothing is taking this phone's sound over bluetooth, FT will stream it to the car instead")
+        DiagLog.i(tag, "No Bluetooth audio device is taking phone audio, streaming audio over CarLife")
         return false
     }
 
     private fun silencePhone() {
         if (!prefs.muteWhileProjecting || savedVolume >= 0) return
-        if (phoneVolume.mute()) DiagLog.i(tag, "phone speaker silenced, sound plays on the car only (phone volume was $savedVolume)")
+        if (phoneVolume.mute()) DiagLog.i(tag, "Muted phone speaker so audio plays only on car | savedVolume=$savedVolume")
     }
 
     private fun restorePhone() {
-        if (phoneVolume.restore()) DiagLog.i(tag, "phone speaker volume recovered; any user change was kept")
+        if (phoneVolume.restore()) DiagLog.i(tag, "Restored phone speaker volume while preserving user changes")
     }
 
     private fun canShareQuietly() = !quietShareFailed && QuietShare.allowed(this)
@@ -2647,20 +2877,22 @@ class CarLifeService : Service() {
         quietShareAt = now
         runCatching {
             ShareActivity.request(this, quiet = true)
-        }.onFailure { DiagLog.w(tag, "could not start screen sharing quietly: ${it.message}") }
+        }.onFailure { DiagLog.w(tag, "Failed to start silent screen sharing request | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private fun askForScreenShare() {
-        DiagLog.i(tag, "asking on the phone for screen sharing, the car is waiting")
+        DiagLog.i(tag, "Prompting user on phone for screen sharing permission while car waits")
         runCatching {
             ShareActivity.request(this)
-        }.onFailure { DiagLog.w(tag, "could not open FT to ask for screen sharing: ${it.message}") }
+        }.onFailure { DiagLog.w(tag, "Failed to open screen sharing prompt activity | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     fun volume(up: Boolean) = soundLater {
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         if (savedVolume >= 0) {
-            if (phoneVolume.adjust(up)) DiagLog.i(tag, "phone volume for when you disconnect: $savedVolume (use the car's own volume for the car)")
+            if (phoneVolume.adjust(up)) {
+                DiagLog.i(tag, "Adjusted saved phone disconnect volume (use head unit volume for car) | direction=${if (up) "up" else "down"} savedVolume=$savedVolume")
+            }
             return@soundLater
         }
         am.adjustStreamVolume(
@@ -2692,7 +2924,7 @@ class CarLifeService : Service() {
             if (!ok && Build.VERSION.SDK_INT >= 34) releaseProjection()
             ok
         } catch (t: Throwable) {
-            DiagLog.e(tag, "mirror start failed", t)
+            DiagLog.e(tag, "Failed to open phone mirror display | package=$pkg ownDisplay=$ownDisplay", t)
             if (Build.VERSION.SDK_INT >= 34) releaseProjection()
             false
         }
@@ -2705,7 +2937,7 @@ class CarLifeService : Service() {
         val was = mirror.active
         mirror.hide()
         if (_state.value.mirroring) _state.update { it.copy(mirroring = false, mirrorPackage = "") }
-        if (was) DiagLog.i(tag, "mirror stopped")
+        if (was) DiagLog.i(tag, "Stopped phone screen mirroring")
     }
 
     private fun mirrorClose() {
@@ -2714,7 +2946,7 @@ class CarLifeService : Service() {
         restoreRotation()
         soundLater {
             if (releaseProjection()) {
-                DiagLog.i(tag, "screen sharing released, allow it again on the phone for the next drive")
+                DiagLog.i(tag, "Released MediaProjection screen sharing grant; next drive will re-acquire")
             }
         }
     }
@@ -2753,7 +2985,7 @@ class CarLifeService : Service() {
         CarAudioBus.clear(CarAudioBus.LANE_SPEECH)
         CarAudioBus.clear(CarAudioBus.LANE_SYSTEM)
         if (wasRunning) AaHeadUnitService.stop(this)
-        DiagLog.i(tag, "Android Auto stopped because $reason")
+        DiagLog.i(tag, "Stopped embedded Android Auto bridge | reason='$reason'")
     }
 
     private fun teardown() {
@@ -2798,10 +3030,17 @@ class CarLifeService : Service() {
         if (CarPlayer.toCar == want) return
         if (!want && CarPlayer.playing) {
             CarPlayer.pause()
-            DiagLog.i(tag, "the car is gone, FT's music is paused instead of moving to the phone speaker")
+            DiagLog.i(tag, "Car link disconnected, pausing FT player instead of switching to phone speaker")
         }
         CarPlayer.toCar = want
-        DiagLog.i(tag, if (want) "FT's player plays on the car" else if (overBluetooth) "FT's player plays over bluetooth" else "FT's player plays on the phone")
+        DiagLog.i(
+            tag,
+            when {
+                want -> "Routed FT music player output to CarLife audio channel"
+                overBluetooth -> "Routed FT music player output to Bluetooth audio"
+                else -> "Routed FT music player output to phone speaker"
+            }
+        )
     }
 
     private val placeholderCover: ByteArray? by lazy {
@@ -2819,7 +3058,7 @@ class CarLifeService : Service() {
         if (AaHeadUnitService.music.value.let { it.playing && it.track != null }) return
         val st = CarPlayer.state.value
         runCatching { s.sendSong(t.title, t.artist, t.album, art, t.durationMs, st.count, t.id.toString()) }
-            .onFailure { DiagLog.w(tag, "could not tell the car the song: ${it.message}") }
+            .onFailure { DiagLog.w(tag, "Failed to send current track metadata to head unit | track='${t.title}' error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private fun songPosition(st: CarPlayer.State) {
@@ -2859,16 +3098,16 @@ class CarLifeService : Service() {
         if (phoneSoundOverBluetooth() && btAudio.ready() && btAudio.somethingIsPlaying() != null) return
         if (!canRecord()) return
         if (projection != null || (app.mirrorResultCode != 0 && app.mirrorData != null)) {
-            DiagLog.i(tag, "$why, sending its sound to the car")
+            DiagLog.i(tag, "Routing phone audio to car using existing screen share | reason='$why'")
             soundToCar()
             return
         }
         if (canShareQuietly()) {
-            DiagLog.i(tag, "$why, sharing its sound with the car without asking")
+            DiagLog.i(tag, "Starting silent screen share to route phone audio to car | reason='$why'")
             shareQuietly()
             return
         }
-        DiagLog.i(tag, "$why sound the car cannot hear yet, asking on the phone")
+        DiagLog.i(tag, "Prompting for screen share on phone to route audio to car | reason='$why'")
         _state.update { it.copy(waitingForShare = true, shareForSound = true, mirrorPackage = "") }
         askForScreenShare()
     }
@@ -2894,7 +3133,7 @@ class CarLifeService : Service() {
         )
         if (!blocked) return
         blockedSoundNoticed = true
-        DiagLog.i(tag, "the phone is playing but the car hears silence: that app does not let its sound be shared")
+        DiagLog.i(tag, "Phone is playing media but captured car audio is silent; app blocks audio capture")
         notice(R.string.notice_sound_blocked)
     }
 
@@ -2947,20 +3186,20 @@ class CarLifeService : Service() {
 
     private fun rotate() {
         if (!android.provider.Settings.System.canWrite(this)) {
-            DiagLog.i(tag, "turning the phone needs 'Modify system settings' for FT, asking on the phone")
+            DiagLog.i(tag, "Requesting 'Modify system settings' permission to rotate phone for mirroring")
             runCatching {
                 startActivity(
                     Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
-            }.onFailure { DiagLog.w(tag, "could not open the setting: ${it.message}") }
+            }.onFailure { DiagLog.w(tag, "Failed to open system settings permission screen | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
             val back = _state.value.mirrorPackage
             rotateJob?.cancel()
             rotateJob = scope.launch {
                 repeat(120) {
                     delay(1000)
                     if (android.provider.Settings.System.canWrite(this@CarLifeService)) {
-                        DiagLog.i(tag, "FT may turn the phone now")
+                        DiagLog.i(tag, "Write settings permission granted, rotating phone for mirroring")
                         turnPhone()
                         if (back.isNotBlank() && _state.value.mirroring) {
                             packageManager.getLaunchIntentForPackage(back)?.let { i ->
@@ -2989,10 +3228,10 @@ class CarLifeService : Service() {
             val next = if (upright) android.view.Surface.ROTATION_90 else android.view.Surface.ROTATION_0
             android.provider.Settings.System.putInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0)
             android.provider.Settings.System.putInt(cr, android.provider.Settings.System.USER_ROTATION, next)
-            DiagLog.i(tag, "asked the phone to turn to ${if (upright) "landscape" else "portrait"}")
+            DiagLog.i(tag, "Requested phone orientation change for mirroring | target=${if (upright) "landscape" else "portrait"}")
             turnJob?.cancel()
             turnJob = scope.launch { watchTheTurn(was) }
-        }.onFailure { DiagLog.w(tag, "could not turn the phone: ${it.message}") }
+        }.onFailure { DiagLog.w(tag, "Failed to change phone orientation | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private suspend fun watchTheTurn(was: Pair<Int, Int>?) {
@@ -3000,12 +3239,12 @@ class CarLifeService : Service() {
             delay(100)
             val now = phoneSize()
             if (now != null && now != was) {
-                DiagLog.i(tag, "phone turned to ${if (now.first > now.second) "landscape" else "portrait"}")
+                DiagLog.i(tag, "Phone orientation changed for mirroring | orientation=${if (now.first > now.second) "landscape" else "portrait"} width=${now.first} height=${now.second}")
                 mirror.resize(now.first, now.second)
                 return
             }
         }
-        DiagLog.w(tag, "the phone would not turn: the app on its screen only works one way up")
+        DiagLog.w(tag, "Phone did not rotate after orientation change; foreground app locks orientation")
     }
 
     private fun restoreRotation() {
@@ -3019,7 +3258,7 @@ class CarLifeService : Service() {
             val cr = contentResolver
             android.provider.Settings.System.putInt(cr, android.provider.Settings.System.USER_ROTATION, user)
             android.provider.Settings.System.putInt(cr, android.provider.Settings.System.ACCELEROMETER_ROTATION, auto)
-            DiagLog.i(tag, "phone rotation set back the way it was")
+            DiagLog.i(tag, "Restored original phone orientation settings | autoRotate=$auto userRotation=$user")
         }
     }
 
@@ -3041,13 +3280,13 @@ class CarLifeService : Service() {
                     "android.hardware.usb.action.USB_STATE" -> {
                         val ex = i.extras
                         val flags = ex?.keySet()?.sorted()?.filter { ex.getBoolean(it, false) }.orEmpty()
-                        val line = "connected=${ex?.getBoolean("connected") == true} configured=${ex?.getBoolean("configured") == true} on: ${flags.joinToString().ifBlank { "nothing" }}"
+                        val line = "connected=${ex?.getBoolean("connected") == true} configured=${ex?.getBoolean("configured") == true} activeFlags=[${flags.joinToString().ifBlank { "none" }}]"
                         if (line == lastUsb) return
                         lastUsb = line
-                        DiagLog.i("USB", "usb $line")
+                        DiagLog.i("USB", "USB state broadcast changed | $line")
                     }
                     android.hardware.usb.UsbManager.ACTION_USB_ACCESSORY_DETACHED -> {
-                        DiagLog.i("USB", "usb accessory detached: ${usbAccessory(i)}")
+                        DiagLog.i("USB", "USB accessory detached | accessory='${usbAccessory(i)}'")
                         val detached = accessoryFrom(i)
                         if (pendingUsb != null && pendingUsb == detached) {
                             pendingUsb = null
@@ -3057,7 +3296,7 @@ class CarLifeService : Service() {
                         if (mode == 2 && usbLink != null) usbGone("the cable was unplugged")
                     }
                     android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED, android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED ->
-                        DiagLog.i("USB", "usb device ${if (i.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) "attached" else "detached"}")
+                        DiagLog.i("USB", "USB host device ${if (i.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) "attached" else "detached"}")
                 }
             }
         }
@@ -3070,9 +3309,13 @@ class CarLifeService : Service() {
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED) else registerReceiver(r, f)
             usbWatch = r
-        }.onFailure { DiagLog.w(tag, "cannot watch usb: ${it.message}") }
+        }.onFailure { DiagLog.w(tag, "Failed to register USB broadcast receiver | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         val um = getSystemService(Context.USB_SERVICE) as? android.hardware.usb.UsbManager
-        runCatching { um?.accessoryList?.forEach { a -> DiagLog.i("USB", "usb accessory present: ${a.manufacturer} ${a.model} ${a.version} ${a.description}") } }
+        runCatching {
+            um?.accessoryList?.forEach { a ->
+                DiagLog.i("USB", "USB accessory already attached at startup | manufacturer='${a.manufacturer}' model='${a.model}' version='${a.version}' description='${a.description}'")
+            }
+        }
     }
 
     private fun accessoryFrom(i: Intent): android.hardware.usb.UsbAccessory? =
@@ -3111,7 +3354,7 @@ class CarLifeService : Service() {
                     else -> "connecting"
                 }
                 val aa = if (st.aaOverlay) "on the car" else if (AaHeadUnitService.current != null) "starting" else "off"
-                DiagLog.i("CarBT", "bluetooth $what for '$who' $state (CarLife $carLife, Android Auto $aa)")
+                DiagLog.i("CarBT", "Car Bluetooth $what profile $state | device='$who' carLifeState=$carLife aaState=$aa")
             }
         }
         val f = android.content.IntentFilter().apply {
@@ -3121,7 +3364,7 @@ class CarLifeService : Service() {
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED) else registerReceiver(r, f)
             btWatch = r
-        }.onFailure { DiagLog.w(tag, "cannot watch the car's bluetooth audio: ${it.message}") }
+        }.onFailure { DiagLog.w(tag, "Failed to register car Bluetooth audio receiver | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
     private fun notification(text: String): Notification {

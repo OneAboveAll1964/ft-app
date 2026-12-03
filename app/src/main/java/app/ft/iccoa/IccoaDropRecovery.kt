@@ -10,11 +10,15 @@ package app.ft.iccoa
  * stop the episode. Never retry a secret or change the ICCOA handshake.
  */
 internal class IccoaDropRecovery {
-    companion object { const val MAX_ATTEMPTS = 3 }
+    companion object {
+        /** Maximum automatic connection/reconnection attempts permitted per recovery episode. */
+        const val MAX_ATTEMPTS = 3
+    }
 
     private var recovering = false
     private var attempts = 0
 
+    /** Whether a bounded drop-recovery episode is currently active. */
     val active: Boolean get() = recovering
 
     /**
@@ -26,6 +30,7 @@ internal class IccoaDropRecovery {
     fun onInitialRememberedCarAutoSelect(): Int {
         if (!recovering) {
             recovering = true
+            // Initial remembered-car selection counts as attempt 1 of MAX_ATTEMPTS.
             attempts = 1
         }
         return attempts
@@ -60,9 +65,14 @@ internal class IccoaDropRecovery {
 
     /** Completed projection, a PIN prompt, or manual action ends a retry episode. */
     fun onConnected() = clear()
+
+    /** Stops recovery when the head unit requires manual PIN entry. */
     fun onPinRequired() = clear()
+
+    /** Stops recovery when the user explicitly initiates or cancels connection handling. */
     fun onExplicitOwnerRequest() = clear()
 
+    /** Resets episode tracking so no further automatic retries occur until re-authorized. */
     private fun clear() {
         recovering = false
         attempts = 0

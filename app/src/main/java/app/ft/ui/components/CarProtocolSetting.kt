@@ -7,6 +7,12 @@ import app.ft.R
 import app.ft.core.CarConnection
 import app.ft.core.CarProtocol
 
+/**
+ * Renders the car projection protocol selector (Baidu CarLife vs. ICCOA) using [PickSetting]
+ * and delegates protocol switches to [CarConnection.selectProtocol].
+ *
+ * @return The currently active [CarProtocol].
+ */
 @Composable
 internal fun CarProtocolSetting(): CarProtocol {
     val context = LocalContext.current

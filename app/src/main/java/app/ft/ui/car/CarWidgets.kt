@@ -37,11 +37,16 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Renders the configured status chips (weather, battery, speed, GPS coordinates, heading,
+ * and next calendar event) in a wrapping row on the car launcher sidebar.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CarWidgets(style: CarStyle, modifier: Modifier = Modifier, preview: Boolean = false) {
     if (style.widgets.isEmpty()) return
     val vehicle by VehicleTelemetry.current.collectAsState()
+    // Tick every second so telemetry freshness and "STALE Xs" age labels update live.
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) { delay(1_000); value = System.currentTimeMillis() }
     }
@@ -164,6 +169,7 @@ private fun time(millis: Long, clock24: Boolean, am: String, pm: String): String
     return String.format(Locale.US, "%d:%02d %s", if (hour % 12 == 0) 12 else hour % 12, minute, half)
 }
 
+/** Maps WMO weather interpretation codes from [CarInfo] to car status icons. */
 private fun weatherIcon(code: Int): ImageVector = when (code) {
     0, 1 -> CarIcons.Sunny
     45, 48, 2, 3 -> CarIcons.Cloud

@@ -23,13 +23,17 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         private set
     private var timestamp = 0L
 
+    /** Stores the codec-specific H.264 config (SPS/PPS) normalized to Annex B start codes. */
     fun configure(bytes: ByteArray) { config = annexB(bytes) }
 
+    /** Muxes an H.264 access unit (prepending SPS/PPS on keyframes if absent) and flushes as RTP/TS. */
     fun video(bytes: ByteArray, key: Boolean, ptsUs: Long) {
+        // Convert microseconds to 90 kHz 33-bit MPEG-TS PTS clock.
         val pts = ptsUs * 90 / 1000 and 0x1ffffffffL
         val accessUnit = annexB(bytes)
         val prefix = if (key && !hasNal(accessUnit, 7)) config else empty
         begin(pts)
+        // Re-emit PAT (PID 0) and PMT (PID 4096) at least every 1 s (90000 ticks) or on PTS wrap/reset.
         if (tablesAt == Long.MIN_VALUE || pts < tablesAt || pts - tablesAt >= 90000) {
             append(psi(0, section(byteArrayOf(0, 0xb0.toByte(), 13, 0, 1, 0xc1.toByte(), 0, 0, 0, 1, 0xf0.toByte(), 0))))
             append(psi(4096, section(byteArrayOf(2, 0xb0.toByte(), 23, 0, 1, 0xc1.toByte(), 0, 0,
@@ -41,6 +45,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         finish()
     }
 
+    /** Wraps raw AAC-LC frame bytes in a 7-byte ADTS header and flushes as RTP/TS. */
     fun audio(aac: ByteArray, ptsUs: Long) {
         require(aac.size in 1..8184)
         val size = aac.size + 7
@@ -54,6 +59,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         finish()
     }
 
+    /** Updates the reusable 14-byte PES header with stream ID, length (0 = unbounded video), and 33-bit PTS. */
     private fun pes(id: Int, size: Int, pts: Long) {
         val length = if (id == 0xe0 && size + 8 > 65535) 0 else size + 8
         pesHeader[3] = id.toByte()
@@ -74,6 +80,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         var offset = 0
         while (offset < size) {
             val first = offset == 0
+            // Carry a 42-bit PCR in the adaptation field of the first TS packet of each video frame.
             val pcr = first && id == 0xe0
             val payload = minOf(size - offset, if (pcr) 176 else 184)
             val adaptation = 184 - payload
@@ -115,6 +122,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         }
     }
 
+    /** Wraps a PSI [section] in a single 188-byte TS packet with pointer_field=0. */
     private fun psi(pid: Int, section: ByteArray) = ByteArray(188) { 0xff.toByte() }.apply {
         this[0] = 0x47; this[1] = ((pid ushr 8) or 0x40).toByte(); this[2] = pid.toByte()
         this[3] = (0x10 or next(pid)).toByte(); this[4] = 0
@@ -136,6 +144,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
         packetCount++
     }
 
+    /** Writes up to 7 TS packets inside one RFC 4571 length-prefixed RTP PT 33 packet. */
     private fun flushPacket(last: Boolean) {
         if (packetCount == 0) return
         val size = 12 + packetCount * 188
@@ -154,6 +163,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
     }
 
     companion object {
+        /** Appends the 4-byte MPEG-2 CRC-32/MPEG-2 checksum to a PSI table [data] section. */
         internal fun section(data: ByteArray): ByteArray {
             var crc = -1
             data.forEach { byte ->
@@ -163,6 +173,7 @@ internal class IccoaTsMuxer(private val output: OutputStream) {
             return data + ByteBuffer.allocate(4).putInt(crc).array()
         }
 
+        /** Converts length-prefixed AVCC NALUs to Annex B start codes if not already Annex B. */
         internal fun annexB(data: ByteArray): ByteArray {
             if (data.isEmpty()) return data
             if (startCode(data, 0) != 0) return data

@@ -29,11 +29,17 @@ internal class IccoaInputServer(
         } catch (e: Exception) { server.close(); throw e }
     }
 
+    /** TCP port bound by this UIBC listener. */
     val localPort: Int get() = server.localPort
 
+    /**
+     * Accept loop that handles one UIBC connection at a time from [peer], discarding
+     * connections from any other source address until [close] is called.
+     */
     fun run() {
         while (!closed) {
             val socket = server.accept()
+            // Reject stray connections not originating from the authenticated WFD peer.
             if (socket.inetAddress != peer) { socket.close(); continue }
             synchronized(lock) {
                 if (closed) { socket.close(); return }
@@ -51,6 +57,7 @@ internal class IccoaInputServer(
         }
     }
 
+    /** Closes the listening socket and any active UIBC client socket atomically. */
     override fun close() {
         val socket = synchronized(lock) {
             closed = true
@@ -63,15 +70,21 @@ internal class IccoaInputServer(
 
 /** Strict packet boundaries distinguish an unused/finished UIBC lane from a truncated packet. */
 internal object IccoaInputReader {
+    /**
+     * Reads UIBC input events from [input] into [json], auto-detecting encrypted vs plaintext
+     * framing from the first 4 bytes, and calls [IccoaInputJson.finish] on clean EOF.
+     */
     fun read(input: InputStream, decrypt: (ByteArray) -> ByteArray, json: IccoaInputJson,
              log: (String) -> Unit = {}) {
         val stream = DataInputStream(input)
         fun prefix(): ByteArray? {
             val first = stream.read()
             if (first < 0) return null
+            // Read the remaining 3 bytes after confirming we are not at a clean stream boundary.
             return ByteArray(4).also { it[0] = first.toByte(); stream.readFully(it, 1, 3) }
         }
         var head = prefix() ?: return
+        // Encrypted packets begin with a 4-byte big-endian IV length of 12; plaintext starts with JSON.
         if (ByteBuffer.wrap(head).int == 12) {
             log("UIBC mode=encrypted")
             while (true) {
@@ -102,6 +115,8 @@ internal object IccoaInputReader {
 /** A complete UIBC lane can close independently; release held fingers before reconnecting. */
 internal class IccoaInputGesture(private val release: () -> Unit = {}) {
     private var active = false
+
+    /** Tracks touch DOWN (`0`) / UP (`1`) transitions so [finish] knows if a gesture is open. */
     fun accept(action: Int) {
         when (action and 255) {
             0 -> active = true
@@ -109,6 +124,8 @@ internal class IccoaInputGesture(private val release: () -> Unit = {}) {
             // CANCEL is not consistently supported by the projection backends yet.
         }
     }
+
+    /** Synthesizes [release] if the UIBC stream ended while a touch gesture was still active. */
     fun finish() {
         if (active) {
             active = false

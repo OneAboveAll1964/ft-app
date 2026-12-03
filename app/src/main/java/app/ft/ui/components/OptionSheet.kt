@@ -51,8 +51,19 @@ import androidx.compose.ui.unit.dp
 import app.ft.ui.theme.Localized
 import kotlinx.coroutines.launch
 
+/**
+ * Selectable item model displayed by [OptionSheet] and [PickSetting].
+ *
+ * @property label Primary display title.
+ * @property detail Optional secondary description shown below [label].
+ * @property icon Optional leading icon rendered beside the radio indicator.
+ */
 data class Option(val label: String, val detail: String? = null, val icon: ImageVector? = null)
 
+/**
+ * Clickable setting row showing [title], the selected [value], optional [detail], and a trailing
+ * chevron arrow.
+ */
 @Composable
 fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
@@ -82,6 +93,9 @@ fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detai
     }
 }
 
+/**
+ * Setting row paired with a modal [OptionSheet] picker for selecting one item from [options].
+ */
 @Composable
 fun PickSetting(title: String, options: List<Option>, chosen: Int, modifier: Modifier = Modifier, about: String? = null, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -93,6 +107,10 @@ fun PickSetting(title: String, options: List<Option>, chosen: Int, modifier: Mod
     }
 }
 
+/**
+ * Modal bottom sheet presenting a single-choice radio list of [options]. Animates sheet dismissal
+ * before invoking [onPick] and [onDismiss].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OptionSheet(
@@ -105,6 +123,7 @@ fun OptionSheet(
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    // Hide the sheet cleanly before mutating caller state and removing the sheet from composition.
     fun close(after: () -> Unit) {
         scope.launch { sheet.hide() }.invokeOnCompletion {
             after()
@@ -154,9 +173,13 @@ fun OptionSheet(
     }
 }
 
+/**
+ * Reusable modal bottom sheet hosting a scrollable [LazyColumn] and an optional trailing [footer].
+ * Supplies a `close` helper to [content] that hides the sheet before running an action and [onDismiss].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListSheet(title: String, onDismiss: () -> Unit, footer: (@Composable () -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.(close: (() -> Unit) -> Unit) -> Unit) {
+fun ListSheet(title: String, onDismiss: () -> Unit, header: (@Composable () -> Unit)? = null, footer: (@Composable () -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.(close: (() -> Unit) -> Unit) -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val close: (() -> Unit) -> Unit = { after ->
@@ -170,6 +193,7 @@ fun ListSheet(title: String, onDismiss: () -> Unit, footer: (@Composable () -> U
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.size(8.dp))
+                header?.invoke()
                 Box(Modifier.weight(1f, fill = false)) {
                     LazyColumn(Modifier.fillMaxWidth()) { content(close) }
                 }
@@ -181,6 +205,12 @@ fun ListSheet(title: String, onDismiss: () -> Unit, footer: (@Composable () -> U
     }
 }
 
+/**
+ * Multi-select modal sheet for picking which installed apps (excluding FT itself) are included
+ * in SuperCast filtering. Commits [picked] via [onChange] when the sheet is dismissed.
+ *
+ * @param chosen Currently selected package names; an empty set means all apps.
+ */
 @Composable
 fun AppChecklist(chosen: Set<String>, onDismiss: () -> Unit, onChange: (Set<String>) -> Unit) {
     val context = LocalContext.current

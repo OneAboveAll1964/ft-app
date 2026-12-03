@@ -24,7 +24,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 object CarConnection {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableBusy = MutableStateFlow(false)
+    /** Observable busy state aggregated across all projection and mirroring backends. */
     val busy: StateFlow<Boolean> = mutableBusy.asStateFlow()
+    /** True if any car protocol, Android Auto bridge, or SuperCast session is active or connecting. */
     val isBusy: Boolean get() = CarLifeService.isBusy || IccoaService.isBusy ||
         AaHeadUnitService.isBusy || SuperCast.isBusy
 
@@ -33,6 +35,7 @@ object CarConnection {
     /** Called at dispatch, creation and after teardown, including failed starts. */
     internal fun lifecycleChanged() {
         val nowBusy = isBusy
+        // Detect busy -> idle transitions to trigger post-drive auto-backup once per session.
         val driveEnded = previouslyBusy && !nowBusy
         previouslyBusy = nowBusy
         mutableBusy.value = nowBusy
@@ -43,6 +46,7 @@ object CarConnection {
         }
     }
 
+    /** Starts the configured car protocol backend if auto-connect is enabled. */
     fun startAuto(context: Context) {
         val prefs = FTApp.instance.prefs
         if (!prefs.autoConnect) return
@@ -58,11 +62,13 @@ object CarConnection {
         }
     }
 
+    /** Enables auto-connect and immediately starts the selected protocol backend. */
     fun switchOn(context: Context) {
         FTApp.instance.prefs.autoConnect = true
         startAuto(context)
     }
 
+    /** Disables auto-connect and stops every active projection, AA, and SuperCast service. */
     fun switchOff(context: Context) {
         FTApp.instance.prefs.autoConnect = false
         AaServerLifecycle.invalidatePendingStarts()
@@ -102,7 +108,11 @@ object CarConnection {
         if (CarLifeService.state.value.running) CarLifeService.stop(context)
         IccoaService.stop(context)
         if (AaHeadUnitService.running) AaHeadUnitService.stop(context)
-        DiagLog.i("Connection", "Selected ${protocol.id}; restart=$wasOn")
+        DiagLog.i(
+            "Connection",
+            if (wasOn) "Switched car protocol to ${protocol.name}; restarting active connection | protocol=${protocol.id} restart=true"
+            else "Switched car protocol to ${protocol.name}; staying idle until started | protocol=${protocol.id} restart=false"
+        )
         if (wasOn) switchOn(context)
     }
 

@@ -11,6 +11,9 @@ import app.ft.core.Pcm16Gain
 import app.ft.ui.components.Option
 import app.ft.ui.components.PickSetting
 
+/**
+ * Picker for the ICCOA microphone PCM16 gain factor, clamped to [Pcm16Gain.MIN]..[Pcm16Gain.MAX].
+ */
 @Composable
 internal fun IccoaMicrophoneGainSetting(initial: Int, onChange: (Int) -> Unit) {
     var gain by remember(initial) { mutableIntStateOf(Pcm16Gain.clamp(initial)) }

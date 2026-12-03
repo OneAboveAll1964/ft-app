@@ -17,6 +17,7 @@ import javax.crypto.SecretKey
 internal class IccoaTrustedPin(context: Context, vehicleProfileId: String = Prefs(context).profileId) {
     private val storage = context.getSharedPreferences(IccoaVehicleStores.name("iccoa-trusted-reconnect-v1", vehicleProfileId), Context.MODE_PRIVATE)
 
+    /** Decrypts and returns the remembered 6-digit PIN bound to [profileId] and [carName], or null. */
     fun load(profileId: String, carName: String): String? {
         if (carName.isBlank()) return null
         val sealed = storage.getString("sealed", null) ?: return null
@@ -26,6 +27,7 @@ internal class IccoaTrustedPin(context: Context, vehicleProfileId: String = Pref
         }.getOrNull()
     }
 
+    /** Seals and persists a 6-digit [pin] bound to [profileId] and [carName]. */
     fun save(profileId: String, carName: String, pin: String): Boolean {
         if (carName.isBlank() || !pin.matches(Regex("[0-9]{6}"))) return false
         return runCatching {
@@ -35,12 +37,15 @@ internal class IccoaTrustedPin(context: Context, vehicleProfileId: String = Pref
         }.getOrDefault(false)
     }
 
+    /** Removes any stored encrypted PIN from SharedPreferences. */
     fun clear() { storage.edit().remove("sealed").commit() }
 
+    /** Constructs AAD tying the ciphertext to [profileId] and normalized [carName]. */
     private fun binding(profileId: String, carName: String): ByteArray =
         ("FT_ICCOA_PIN_V1|" + profileId + "|" + carName.trim().lowercase(Locale.ROOT))
             .toByteArray(Charsets.UTF_8)
 
+    /** Looks up or lazily generates the 256-bit AES-GCM key in AndroidKeyStore. */
     private fun key(createIfAbsent: Boolean): SecretKey? {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (store.containsAlias(ALIAS))

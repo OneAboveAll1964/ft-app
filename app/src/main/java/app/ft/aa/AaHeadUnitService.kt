@@ -36,6 +36,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import app.ft.core.Lang
 
+/** Observable UI snapshot of the Android Auto head-unit service and active session. */
 data class AaState(
     val listening: Boolean = false,
     val port: Int = 0,
@@ -48,9 +49,18 @@ data class AaState(
     val display: AaDisplayConfig? = null,
     val videoFocus: AaVideoFocus = AaVideoFocus.PROJECTED
 ) {
+    /** True when an AA session is connected and holds projected video focus. */
     val showProjection: Boolean get() = connected && videoFocus == AaVideoFocus.PROJECTED
 }
 
+/**
+ * Foreground Android service implementing an Android Auto head-unit endpoint.
+ *
+ * Accepts incoming wireless TCP connections (optionally advertised via [AaBluetoothAdvertiser])
+ * and also dials the local Android Auto developer head-unit server on loopback (`127.0.0.1`)
+ * with exponential backoff via [AaReconnect]. Only one [AaSession] is active at a time,
+ * guarded by [AaConnectionOwner].
+ */
 class AaHeadUnitService : Service() {
     companion object {
         const val ACTION_START = "app.ft.aa.START"
@@ -89,6 +99,7 @@ class AaHeadUnitService : Service() {
         @Volatile var onCarMicWanted: ((Boolean) -> Unit)? = null
         @Volatile var onNavigation: ((app.ft.core.NavigationInfo) -> Unit)? = null
 
+        /** Starts the head-unit foreground service when auto-connect is enabled in preferences. */
         fun start(context: Context, bluetooth: Boolean) {
             if (!FTApp.instance.prefs.autoConnect) {
                 DiagLog.i("AA", "FT is switched off, Android Auto is not started")
@@ -98,9 +109,10 @@ class AaHeadUnitService : Service() {
                 .putExtra(EXTRA_BLUETOOTH, bluetooth)
             launches.dispatch(intent)
             runCatching { context.startForegroundService(intent) }
-                .onFailure { launches.finished(); DiagLog.w("AA", "Android would not let FT start Android Auto right now (${it.javaClass.simpleName})") }
+                .onFailure { launches.finished(); DiagLog.w("AA", "Android blocked starting the Android Auto head-unit foreground service | error=${it.javaClass.simpleName}") }
         }
 
+        /** Forwards car-side 16 kHz PCM audio into the active [AaSession], if any. */
         fun feedCarMicrophone(pcm: ByteArray) {
             current?.feedCarMicrophone(pcm)
         }
@@ -111,6 +123,7 @@ class AaHeadUnitService : Service() {
             return current?.requestVideoFocus(projected, source) == true
         }
 
+        /** Requests an orderly shutdown of any active session and stops the service. */
         fun stop(context: Context) {
             disconnectHelp.stop()
             if (!isBusy) return
@@ -169,6 +182,8 @@ class AaHeadUnitService : Service() {
         if (canRecord) {
             val withMic = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            // Starting with MICROPHONE type fails when launched from background on newer Android
+            // versions; fall back to CONNECTED_DEVICE alone and mark micReady=false.
             if (runCatching { startForeground(NOTIFICATION_ID, note, withMic) }.isSuccess) {
                 micReady = true
                 return
@@ -176,9 +191,10 @@ class AaHeadUnitService : Service() {
         }
         micReady = false
         runCatching { startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
-            .onFailure { DiagLog.w(tag, "could not keep the head unit in the foreground: ${it.message}") }
+            .onFailure { DiagLog.w(tag, "Could not promote Android Auto head-unit service to foreground | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
     }
 
+    /** Starts the TCP listener, optional Bluetooth wireless advertiser, and local AA self-server dialer. */
     private fun listen(bluetooth: Boolean) {
         if (decoder != null) return
         val port = prefs.aaPort
@@ -190,7 +206,7 @@ class AaHeadUnitService : Service() {
             AaVideoSink.surface.collect { s -> dec.setSurface(s) }
         }
         if (bluetooth && bt == null) {
-            DiagLog.i(tag, "advertising the Android Auto wireless service so it can find this head unit")
+            DiagLog.i(tag, "Advertising Android Auto wireless service over Bluetooth and hotspot so the phone can find this head unit | port=$port")
             val advertiser = AaBluetoothAdvertiser(this, port).also { it.start(scope) }
             bt = advertiser
             scope.launch { advertiser.status.collect { s -> connections.withRun(run) { _state.update { it.copy(bluetooth = s) } } } }
@@ -206,18 +222,19 @@ class AaHeadUnitService : Service() {
                     ss.close()
                     return@launch
                 }
-                DiagLog.i(tag, "head unit waiting for Android Auto on tcp:$port")
+                DiagLog.i(tag, "Head-unit TCP server listening for Android Auto connections | port=$port")
                 while (isActive) {
                     val s = ss.accept()
                     s.tcpNoDelay = true
                     s.keepAlive = true
-                    DiagLog.i(tag, "Android Auto connected from ${s.inetAddress.hostAddress}")
+                    DiagLog.i(tag, "Accepted incoming Android Auto TCP connection | remote=${s.inetAddress.hostAddress} port=${s.port}")
+                    // Obtain an idle generation token so concurrent inbound/loopback accepts race cleanly.
                     val token = connections.idleGeneration(run)
                     if (token == null) s.close() else onPhone(s, dec, token, false)
                 }
             } catch (t: Throwable) {
                 connections.withRun(run) {
-                    if (server != null) DiagLog.w(tag, "head unit port closed: ${t.message}")
+                    if (server != null) DiagLog.w(tag, "Head-unit TCP server stopped listening | port=$port error=${t.javaClass.simpleName} message=${t.message ?: "none"}")
                     _state.update { it.copy(listening = false) }
                 }
             }
@@ -238,20 +255,23 @@ class AaHeadUnitService : Service() {
                     if (s != null) {
                         if (onPhone(s, dec, token, true)) moaned = false
                     } else {
+                        // Ask AaKeep to nudge the local AA head-unit server if it is not yet listening.
                         AaKeep.poke(this@AaHeadUnitService)
                         if (!moaned) {
-                            DiagLog.d(tag, "Android Auto's head unit server is off; FT will connect as soon as it is switched on")
+                            DiagLog.d(tag, "Local Android Auto head-unit server is not listening yet; FT will connect once it starts | selfPort=${prefs.aaSelfPort}")
                             moaned = true
                         }
                     }
                     s != null
                 } else {
+                    // Already connected; pause active probing until release() calls reconnect.wake().
                     true
                 }
             }
         }
     }
 
+    /** Attempts to promote socket [s] to the active [AaSession] using generation [token]; closes [s] if rejected. */
     private fun onPhone(s: Socket, dec: AaVideoDecoder, token: Long, selfServer: Boolean): Boolean {
         val accepted = runCatching {
             connections.attach(token, create = {
@@ -262,8 +282,10 @@ class AaHeadUnitService : Service() {
                 val sessionScope = CoroutineScope(scope.coroutineContext + sessionJob)
                 lateinit var session: AaSession
                 session = AaSession(this, s.getInputStream(), s.getOutputStream(), prefs, sessionScope, dec, videoFocusOwner) { reason ->
-                    val details = "#$id $source ${SystemClock.elapsedRealtime() - since}ms: $reason; ${phoneState()}"
-                    DiagLog.i(tag, "phone session over: $details")
+                    val elapsedMs = SystemClock.elapsedRealtime() - since
+                    val state = phoneState()
+                    val details = "session=$id source=$source elapsedMs=$elapsedMs $state reason=$reason"
+                    DiagLog.i(tag, "Android Auto session ended ($reason) | session=$id source=$source elapsedMs=$elapsedMs $state")
                     runCatching { s.close() }
                     sessionJob.cancel()
                     connections.release(session) { enabled ->
@@ -282,7 +304,7 @@ class AaHeadUnitService : Service() {
                         connections.withCurrent(session) {
                             _state.update { it.copy(phase = p, display = session.displayConfig) }
                             if (p == AaSession.Phase.STREAMING) {
-                                DiagLog.i(tag, "session #$id streaming after ${SystemClock.elapsedRealtime() - since}ms ($source)")
+                                DiagLog.i(tag, "Android Auto session is now streaming video | session=$id source=$source elapsedMs=${SystemClock.elapsedRealtime() - since}")
                                 updateNotification(Lang.str(R.string.note_aa_streaming))
                             }
                         }
@@ -296,7 +318,7 @@ class AaHeadUnitService : Service() {
                         connections.withCurrent(session) { _state.update { it.copy(videoFocus = focus) } }
                     }
                 }
-                DiagLog.i(tag, "session #$id connected ($source); ${phoneState()}")
+                DiagLog.i(tag, "Android Auto session connected; starting protocol handshake | session=$id source=$source ${phoneState()}")
                 session
             }) { session ->
                 current = session
@@ -304,11 +326,11 @@ class AaHeadUnitService : Service() {
                 session.start()
             }
         }.getOrElse {
-            DiagLog.w(tag, "could not attach Android Auto: ${it.javaClass.simpleName} ${it.message}")
+            DiagLog.w(tag, "Could not attach incoming Android Auto socket to a session | selfServer=$selfServer error=${it.javaClass.simpleName} message=${it.message ?: "none"}")
             false
         }
         if (!accepted) {
-            DiagLog.d(tag, "discarded a redundant or stopped Android Auto connection")
+            DiagLog.d(tag, "Discarded redundant or already-stopped Android Auto connection | selfServer=$selfServer")
             runCatching { s.close() }
         }
         return accepted

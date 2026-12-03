@@ -318,6 +318,23 @@ class CarLifeServiceAudioTest {
         verify(manager).setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0)
     }
 
+    @Test fun messengerCallRestoresCaptureAndStaysAllowedWhileSessionPausedForCamera() {
+        mode(AudioManager.MODE_IN_COMMUNICATION)
+        assertTrue(CarAudioBus.inCall)
+        mode(AudioManager.MODE_NORMAL)
+        assertFalse(CarAudioBus.inCall)
+        assertEquals(1, queue.tasks.size)
+        `when`(audio.active).thenReturn(false)
+        queue.runAll()
+        verify(audio).start(projection)
+
+        `when`(session.projecting).thenReturn(false)
+        state.value = CarState(session = CarLifeSession.State.Negotiated("wifi", 800, 480, 30))
+        assertEquals(true, invoke("carCallRouteAllowed"))
+        state.value = CarState(session = CarLifeSession.State.Idle)
+        assertEquals(false, invoke("carCallRouteAllowed"))
+    }
+
     private fun mode(value: Int) = CarLifeService::class.java.getDeclaredMethod("onAudioMode", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(service, value)
     private fun invoke(name: String) = CarLifeService::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(service)
     private fun set(name: String, value: Any?) = CarLifeService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)

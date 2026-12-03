@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import app.ft.core.DiagLog
 import app.ft.core.Root
 
+/**
+ * Root-backed helper for inspecting and toggling Android Auto's built-in developer head unit server
+ * (`DeveloperHeadUnitNetworkService`) without interacting with its UI.
+ */
 object AaServer {
     private const val TAG = "AA"
     const val PACKAGE = "com.google.android.projection.gearhead"
@@ -35,7 +39,7 @@ object AaServer {
                 }
             }
         }
-        DiagLog.i(TAG, "Android Auto's known head unit service could not be started directly")
+        DiagLog.i(TAG, "Could not start Android Auto head-unit server directly via root | service=${KNOWN.substringAfterLast('.')}")
         return false
     }
 
@@ -69,6 +73,7 @@ object AaServer {
         return false
     }
 
+    /** Queries Gearhead's manifest components (including disabled ones) for head-unit-related parts. */
     private fun look(context: Context): List<Part> {
         val wanted = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or PackageManager.MATCH_DISABLED_COMPONENTS
@@ -87,5 +92,6 @@ object AaServer {
         return lower.contains("headunit") || lower.contains("head_unit")
     }
 
+    /** Returns component class names in Android Auto related to the head unit server, for diagnostics. */
     fun parts(context: Context): List<String> = look(context).map { it.name }
 }

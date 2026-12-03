@@ -11,6 +11,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Negotiated WFD video stream and RTP/TCP target parameters from the head unit. */
 internal data class IccoaVideoConfig(
     val host: String, val width: Int = 2764, val height: Int = 1426,
     val fps: Int = 30, val rtpPort: Int = 19000
@@ -51,11 +52,14 @@ internal class IccoaRtsp(
         keepaliveSent = null
     }
 
+    /** Runs the blocking WFD RTSP M1-M16 handshake, control loop, and heartbeat timers until closed. */
     fun run() {
         try {
             socket.soTimeout = 30000
+            // M1: initiate WFD capability negotiation by announcing org.wfa.wfd1.0.
             request("OPTIONS * RTSP/1.0", "M1", extra = "Require: org.wfa.wfd1.0\r\n")
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+            // Watchdog: fail if an in-flight M16 keepalive receives no response within 10 s.
             timer.scheduleAtFixedRate({
                 runCatching {
                     val now = System.nanoTime()
@@ -65,6 +69,7 @@ internal class IccoaRtsp(
                     }
                 }.onFailure { failed("RTSP: ${it.javaClass.simpleName}", IccoaFailurePolicy.channel(it)) }
             }, 1, 1, TimeUnit.SECONDS)
+            // Keepalive sender: emit M16 GET_PARAMETER every 20 s of inactivity once PLAY starts.
             timer.scheduleAtFixedRate({
                 runCatching {
                     val due = synchronized(heartbeatLock) {
@@ -83,6 +88,7 @@ internal class IccoaRtsp(
                     val kind = pending.remove(cseq) ?: continue
                     require(message.first.split(' ').getOrNull(1) == "200") { "RTSP rejected $kind" }
                     when (kind) {
+                        // M3 -> M4 -> M5: parse HU display/RTP capabilities, push source params, trigger SETUP.
                         "M3" -> {
                             config = capabilities(config, message.body)
                             request("SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0", "M4", parameters())
@@ -97,6 +103,7 @@ internal class IccoaRtsp(
                         response(cseq, extra = "Public: org.wfa.wfd1.0, SETUP, TEARDOWN, PLAY, PAUSE, GET_PARAMETER, SET_PARAMETER\r\n")
                         if (!asked) {
                             asked = true
+                            // Query HU sink capabilities once after its initial OPTIONS request.
                             request("GET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0", "M3",
                                 listOf("wfd_video_formats", "wfd_audio_codecs", "wfd_client_rtp_ports", "wfd_content_protection",
                                     "wfd_display_edid", "wfd_uibc_capability", "wfd_coupled_sink", "wfd_standby_resume_capability",
@@ -115,6 +122,7 @@ internal class IccoaRtsp(
                     "PLAY" -> {
                         check(setup) { "PLAY before SETUP" }
                         response(cseq, extra = "Session: 1\r\n")
+                        // Disable blocking socket read timeout once streaming; M16 keepalive monitors liveness.
                         socket.soTimeout = 0
                         synchronized(heartbeatLock) {
                             if (keepaliveSent == null) keepaliveDue = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
@@ -129,7 +137,7 @@ internal class IccoaRtsp(
                     "SET_PARAMETER" -> {
                         if (message.body.contains("ovm_control_capability", ignoreCase = true)) {
                             // OEM OVM control port is not yet independently verified; never fake it.
-                            app.ft.core.DiagLog.w("ICCOA", "OEM OVM requested; no verified local OVM service/port")
+                            app.ft.core.DiagLog.w("ICCOA", "Car requested OEM OVM control capability, skipping unverified local service | param=ovm_control_capability")
                         }
                         response(cseq)
                         if (message.body.contains("wfd_idr_request")) onKeyframe()
@@ -158,6 +166,7 @@ internal class IccoaRtsp(
     @Synchronized private fun response(cseq: Int, body: String? = null, extra: String = "", status: String = "200 OK") =
         write("RTSP/1.0 $status", cseq, body, extra)
 
+    /** Sends an RTSP request or response guarded by a 10 s write-stall watchdog. */
     private fun write(first: String, cseq: Int, body: String?, extra: String) {
         val bytes = body?.toByteArray(Charsets.ISO_8859_1)
         val header = "$first\r\nCSeq: $cseq\r\n$extra" +
@@ -189,6 +198,7 @@ internal class IccoaRtsp(
         return true
     }
 
+    /** Parsed RTSP request or response message with lowercased header keys. */
     internal data class Message(val first: String, val headers: Map<String, String>, val body: String)
     companion object {
         private const val VIDEO = "wfd_video_formats: 28 00 01 01 ffffffff ffffffff ffffffff 00 0000 0000 00 none none"
@@ -196,6 +206,7 @@ internal class IccoaRtsp(
         // These fields have comma-list syntax. Singleton fields must remain unambiguous.
         private val LIST_HEADERS = setOf("public", "allow", "require", "proxy-require", "supported", "unsupported")
 
+        /** Extracts display resolution/fps and RTP/TCP port from an M3 GET_PARAMETER response body. */
         internal fun capabilities(base: IccoaVideoConfig, text: String): IccoaVideoConfig {
             var config = base
             Regex("display=(\\d+):(\\d+);dpi=(\\d+);fps=(\\d+)").find(text)?.groupValues?.let {
@@ -208,6 +219,7 @@ internal class IccoaRtsp(
             return config
         }
 
+        /** Reads one bounded RTSP message (max 8 KiB line, 64 headers, 64 KiB body) from [input]. */
         internal fun read(input: DataInputStream): Message {
             fun line(): String {
                 val bytes = ByteArrayOutputStream()

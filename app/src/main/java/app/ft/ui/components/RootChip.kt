@@ -42,6 +42,10 @@ import app.ft.R
 
 private val RootGreen = Color(0xFF1E8E52)
 
+/**
+ * Observes [Root.stateFlow] and re-probes root access on [Dispatchers.IO] whenever the screen
+ * resumes, returning `true` when root access is currently granted.
+ */
 @Composable
 fun rememberRootGranted(): Boolean {
     val state by Root.stateFlow.collectAsState()
@@ -51,6 +55,10 @@ fun rememberRootGranted(): Boolean {
     return state == Root.State.GRANTED
 }
 
+/**
+ * Status pill displayed when root access is granted. Tapping opens [RootSheet] to explain
+ * which automated capabilities use root privileges.
+ */
 @Composable
 fun RootChip() {
     if (!rememberRootGranted()) return
@@ -73,6 +81,9 @@ fun RootChip() {
     if (open) RootSheet { open = false }
 }
 
+/**
+ * Modal bottom sheet listing the system-level features unlocked when root is granted.
+ */
 @Composable
 private fun RootSheet(onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)

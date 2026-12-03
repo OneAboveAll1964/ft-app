@@ -77,6 +77,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 
+/**
+ * Polls whether Android Auto's head unit server is currently listening on the configured local port
+ * every 2 seconds while the screen is resumed.
+ *
+ * @return `true` if running, `false` if stopped, or `null` before the initial probe completes.
+ */
 @Composable
 fun rememberAaServerOn(): Boolean? {
     val port = FTApp.instance.prefs.aaSelfPort
@@ -94,6 +100,10 @@ fun rememberAaServerOn(): Boolean? {
     return on
 }
 
+/**
+ * Tracks whether [AaStarterAccessibilityService] is enabled in system Accessibility settings,
+ * polling every 2 seconds while resumed and re-checking when its connection state changes.
+ */
 @Composable
 fun rememberAaStarterEnabled(): Boolean {
     val context = LocalContext.current
@@ -112,6 +122,7 @@ fun rememberAaStarterEnabled(): Boolean {
     return enabled
 }
 
+/** Maps an [AaSwitch.Result] failure code to a localized user-facing string resource. */
 private fun AaSwitch.Result.message(): Int = when (this) {
     AaSwitch.Result.LOCKED -> R.string.aa_prepare_locked
     AaSwitch.Result.NO_HELPER -> R.string.aa_prepare_no_helper
@@ -125,6 +136,14 @@ private fun AaSwitch.Result.message(): Int = when (this) {
     else -> R.string.aa_switch_failed
 }
 
+/**
+ * Displays Android Auto head unit server status and controls for starting it automatically
+ * (via root or the accessibility starter helper) or manually via [ServerHelpSheet].
+ *
+ * @param serverOn Current head unit server state, or `null` while probing.
+ * @param ownCopy Whether FT installed its own managed copy of Android Auto.
+ * @param framed Whether to wrap the content in a rounded card [Surface].
+ */
 @Composable
 fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
     val context = LocalContext.current
@@ -157,6 +176,7 @@ fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
                 else -> R.string.aa_let_ft_body
             }))
         }
+        // Offer the accessibility helper setup if not rooted, or as a fallback when root start failed.
         if (!on && !helper && (!root || failure != null)) {
             FilledTonalButton(
                 onClick = openStarterSettings,
@@ -191,6 +211,10 @@ fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
     if (help) ServerHelpSheet(serverOn) { help = false }
 }
 
+/**
+ * Card or inline prompt displayed when Android Auto is not installed on the device,
+ * offering a shortcut to install it from the app store.
+ */
 @Composable
 fun AaMissing(framed: Boolean = true) {
     val context = LocalContext.current
@@ -207,6 +231,10 @@ private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/**
+ * Places two action buttons side by side when both fit comfortably in equal half-width columns,
+ * or stacks them vertically when localized labels would otherwise wrap or ellipsize.
+ */
 @Composable
 private fun ButtonPair(first: String, onFirst: () -> Unit, second: String, onSecond: () -> Unit) {
     val measurer = rememberTextMeasurer()
@@ -218,6 +246,7 @@ private fun ButtonPair(first: String, onFirst: () -> Unit, second: String, onSec
             with(density) { maxOf(measurer.measure(first, style).size.width, measurer.measure(second, style).size.width).toDp() }
         }
         val pad = PaddingValues(horizontal = side, vertical = 10.dp)
+        // Check against half of available width minus the 8.dp inter-button gap.
         if (widest + side * 2 + 2.dp <= (maxWidth - 8.dp) / 2) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = onFirst, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(first, maxLines = 1) }
@@ -232,6 +261,7 @@ private fun ButtonPair(first: String, onFirst: () -> Unit, second: String, onSec
     }
 }
 
+/** Container card (when [framed] is true) or flat block with a header title and optional [StatusChip]. */
 @Composable
 private fun OptionCard(
     title: String,
@@ -279,6 +309,10 @@ private fun StatusChip(status: String, active: Boolean) {
     }
 }
 
+/**
+ * Interactive 4-step modal bottom sheet walking the user through enabling Android Auto's
+ * Developer mode and starting its head unit server manually.
+ */
 @Composable
 fun ServerHelpSheet(serverOn: Boolean?, onDismiss: () -> Unit) {
     MaterialTheme(motionScheme = SheetMotion) {
@@ -370,6 +404,10 @@ private fun HelpPage(page: Int, icon: ImageBitmap?, shotMax: Dp) {
     }
 }
 
+/**
+ * Subcomposes all [count] pager pages offscreen with unbounded height to measure the tallest page,
+ * then invokes [content] with that fixed height so swiping pages never resizes the bottom sheet.
+ */
 @Composable
 private fun TallestPage(count: Int, page: @Composable (Int) -> Unit, content: @Composable (Dp) -> Unit) {
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
@@ -383,6 +421,7 @@ private fun TallestPage(count: Int, page: @Composable (Int) -> Unit, content: @C
     }
 }
 
+/** Animated pill-dot page indicator for [ServerHelpSheet]. */
 @Composable
 private fun Dots(count: Int, current: Int, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -399,6 +438,7 @@ private fun Dots(count: Int, current: Int, modifier: Modifier) {
     }
 }
 
+/** Loads Android Auto's launcher icon asynchronously on [Dispatchers.IO], returning `null` if unavailable. */
 @Composable
 private fun rememberAaIcon(): ImageBitmap? {
     val context = LocalContext.current

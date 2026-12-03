@@ -1,5 +1,9 @@
 package app.ft.projection
 
+/**
+ * Resolved video projection parameters separating virtual display geometry ([contentWidth]x[contentHeight])
+ * from encoded H.264 stream geometry ([streamWidth]x[streamHeight]) and rate-control settings.
+ */
 data class VideoPlan(
     val contentWidth: Int,
     val contentHeight: Int,
@@ -13,6 +17,10 @@ data class VideoPlan(
     val allowVbrFallback: Boolean = false
 )
 
+/**
+ * Computes stream resolution, frame rate, bitrate, thermal throttling caps, and SoC-specific
+ * MediaCodec parameters for Baidu CarLife/projection head units.
+ */
 object VideoPlans {
     const val SIZE_BAIDU = 0
     const val SIZE_CAR = 1
@@ -23,6 +31,7 @@ object VideoPlans {
     const val UNASKED_FPS = 30
     const val UNASKED_AFTER_MS = 8_000L
 
+    /** Builds a clamped [VideoPlan] from head-unit dimensions, user overrides, and protocol hints. */
     fun plan(
         carWidth: Int,
         carHeight: Int,
@@ -49,6 +58,7 @@ object VideoPlans {
             (if (bitrate > 0) bitrate else baiduBitrate(sw)).coerceIn(300_000, 40_000_000), qpFloor.coerceIn(0, 51))
     }
 
+    /** Picks standard Baidu CarLife stream dimensions, using ultrawide presets when `aspect >= 2.3`. */
     fun baiduSize(carWidth: Int, carHeight: Int, newVehicle: Boolean): Pair<Int, Int> {
         val wide = newVehicle && carHeight > 0 && carWidth.toFloat() / carHeight >= 2.3f
         return when {
@@ -61,6 +71,7 @@ object VideoPlans {
         }
     }
 
+    /** Returns the default target bitrate (bps) scaled to the selected [streamWidth] tier. */
     fun baiduBitrate(streamWidth: Int): Int = when {
         streamWidth <= 768 -> 1_150_000
         streamWidth <= 848 -> 1_280_000
@@ -69,12 +80,18 @@ object VideoPlans {
         else -> 3_840_000
     }
 
+    /** Computes the initial FPS honoring [forced] override, head-unit [asked] rate, and [floor]. */
     fun startFps(asked: Int, forced: Int, floor: Int, unaskedStart: Int = START_FPS): Int {
         if (forced > 0) return forced.coerceIn(1, 60)
+        // Treat values <= 2 as "unspecified" by the head unit.
         val base = if (asked > 2) asked else unaskedStart
         return maxOf(base, floor).coerceIn(1, 60)
     }
 
+    /**
+     * Evaluates a runtime FPS update requested by the head unit, returning the new FPS or `null`
+     * if [asked] is out of the negotiable `3..30` range.
+     */
     fun rateChange(asked: Int, forced: Int, floor: Int, current: Int): Int? {
         if (asked !in 3..30) return null
         if (forced > 0) return forced.coerceIn(1, 60)
@@ -82,22 +99,30 @@ object VideoPlans {
         return maxOf(asked, floor).coerceIn(1, 60)
     }
 
+    /** Maps Android thermal status to an FPS ceiling (`0` means no thermal cap). */
     fun thermalCap(status: Int): Int = when {
         status >= android.os.PowerManager.THERMAL_STATUS_CRITICAL -> 20
         status >= android.os.PowerManager.THERMAL_STATUS_SEVERE -> 24
         else -> 0
     }
 
+    /** Clamps [fps] to [cap] when [cap] is positive. */
     fun withinCap(fps: Int, cap: Int): Int = if (cap > 0) minOf(fps, cap) else fps
 
+    /** Returns an upgraded FPS ([UNASKED_FPS]) when the head unit never asked for a rate, or `null` if unnecessary. */
     fun unaskedRate(forced: Int, floor: Int, current: Int): Int? {
         if (forced > 0) return null
         val f = maxOf(UNASKED_FPS, floor).coerceIn(1, 60)
         return if (f > current) f else null
     }
 
+    /** Identifies newer CarLife protocol vehicles (v4.x or v3.2) that support 1080p/ultrawide streams. */
     fun newVehicle(major: Int, minor: Int): Boolean = major == 4 || (major == 3 && minor == 2)
 
+    /**
+     * Returns vendor/SoC-specific [android.media.MediaFormat] integer keys to bound QP and latency
+     * across MediaTek, Qualcomm, and Exynos encoders.
+     */
     fun encoderKeys(hardware: String, socModel: String, sdk: Int, brand: String, board: String, qpFloor: Int = 0): Map<String, Int> {
         val out = LinkedHashMap<String, Int>()
         val hw = hardware.uppercase()

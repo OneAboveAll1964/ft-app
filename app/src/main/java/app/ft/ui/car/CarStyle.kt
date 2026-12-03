@@ -35,6 +35,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/**
+ * Snapshot of car-display theme, layout, widget, and day/night appearance preferences.
+ */
 data class CarStyle(
     val background: String = DEFAULT_BACKGROUND,
     val accent: Int = DEFAULT_ACCENT,
@@ -61,9 +64,12 @@ data class CarStyle(
 ) {
     private val dark: Boolean get() = dayNight && night
 
+    /** Active background key, switching to [nightBackground] when auto day/night is in night mode. */
     val backgroundNow: String get() = if (dark && nightBackground.isNotEmpty()) nightBackground else background
+    /** Active accent ARGB color, switching to [nightAccent] when auto day/night is in night mode. */
     val accentNow: Int get() = if (dark && nightAccent != 0) nightAccent else accent
     val accentColor: Color get() = Color(accentNow)
+    // Pure black/graphite backgrounds need light translucent cards rather than dark ones for contrast.
     val cardColor: Color get() = if (backgroundNow in LIGHT_CARDS) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.3f)
 
     companion object {
@@ -115,17 +121,24 @@ data class CarStyle(
             raw.split(',').map { it.trim() }.filter { it.isNotEmpty() && (it in BUILT_IN_TILES || it.startsWith("app:")) }
                 .take(MAX_TILES)
 
+        /** Chooses an automatic column count: single row up to 3 tiles, balanced two-row grid for 4-8. */
         fun columns(count: Int): Int = if (count <= 3) count.coerceAtLeast(1) else (count + 1) / 2
 
+        /** Returns the two-stop gradient colors for [name], falling back to the default background. */
         fun gradient(name: String): List<Color> =
             BACKGROUNDS.firstOrNull { it.first == name }?.second ?: BACKGROUNDS.first().second
     }
 }
 
+/**
+ * Holds the reactive [CarStyle] state flow and manages profile-scoped custom background photos
+ * and sunset/sunrise day-night polling.
+ */
 object CarStyles {
     private val _current = MutableStateFlow(CarStyle())
     val current: StateFlow<CarStyle> = _current
 
+    /** Returns the custom background JPEG file for [profileId] after validating against path traversal. */
     fun photoFile(context: Context, profileId: String = FTApp.instance.prefs.profileId): File {
         require(profileId == Prefs.LEGACY_ID || runCatching {
             java.util.UUID.fromString(profileId).toString() == profileId
@@ -133,6 +146,7 @@ object CarStyles {
         return File(context.filesDir, if (profileId == Prefs.LEGACY_ID) "car_background.jpg" else "car_background_$profileId.jpg")
     }
 
+    /** Rebuilds [current] from the active profile's preferences and background photo timestamp. */
     fun reload() {
         val p = FTApp.instance.prefs
         val photo = photoFile(FTApp.instance)
@@ -162,6 +176,7 @@ object CarStyles {
         )
     }
 
+    /** Computes whether it is currently night using the last known coordinates (or solar fallback). */
     fun nightNow(p: Prefs, millis: Long = System.currentTimeMillis()): Boolean {
         if (!p.carDayNight) return false
         val latitude = p.lastLatitude.toDouble()
@@ -170,6 +185,7 @@ object CarStyles {
         return SunTimes.nightAt(position, millis)
     }
 
+    /** Polls [nightNow] every minute on [scope] to flip day/night styling automatically. */
     fun watchDayNight(scope: CoroutineScope) {
         scope.launch {
             while (true) {
@@ -184,6 +200,7 @@ object CarStyles {
         }
     }
 
+    /** Decodes [uri] subsampled to <= 2560px on each side and saves it as the profile's JPEG backdrop. */
     fun savePhoto(context: Context, uri: Uri, profileId: String = FTApp.instance.prefs.profileId): Boolean = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -197,6 +214,7 @@ object CarStyles {
     }.getOrDefault(false)
 }
 
+/** Derives a car dark [ColorScheme] tinted by [accent], adapting `onPrimary` for bright accents. */
 fun carScheme(base: ColorScheme, accent: Color): ColorScheme = base.copy(
     primary = accent,
     onPrimary = if (accent.luminance() > 0.45f) Color(0xFF0B1D2A) else Color.White,
@@ -210,10 +228,16 @@ fun carScheme(base: ColorScheme, accent: Color): ColorScheme = base.copy(
     onSurface = Color.White
 )
 
+/** Card background color supplied by the active [CarStyle]. */
 val LocalCarCard = staticCompositionLocalOf { Color.Black.copy(alpha = 0.3f) }
 
+/** Horizontal padding applied to top header rows so they clear the floating return pill. */
 val LocalPillRow = androidx.compose.runtime.compositionLocalOf { androidx.compose.foundation.layout.PaddingValues(0.dp) }
 
+/**
+ * Returns horizontal padding for top-bar rows when the return pill sits in the top-left (`0`)
+ * or top-right (`1`) corner so header titles and controls don't collide with it.
+ */
 fun pillRowInset(corner: Int, space: androidx.compose.ui.unit.Dp): androidx.compose.foundation.layout.PaddingValues {
     val top = corner == 0 || corner == 1
     if (!top) return androidx.compose.foundation.layout.PaddingValues(0.dp)
@@ -224,6 +248,7 @@ fun pillRowInset(corner: Int, space: androidx.compose.ui.unit.Dp): androidx.comp
     )
 }
 
+/** Renders the configured car backdrop: built-in artwork, custom photo, or gradient. */
 @Composable
 fun CarBackground(style: CarStyle, modifier: Modifier = Modifier) {
     val picture = CarStyle.picture(style.backgroundNow)

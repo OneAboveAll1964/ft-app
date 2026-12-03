@@ -36,6 +36,14 @@ class CarLifeCryptoTest {
         assertArrayEquals(plain, aes.doFinal(encrypted))
         assertArrayEquals(plain, crypto.decryptIn(encrypted))
 
+        for (size in listOf(1, 15, 16, 17, 64)) {
+            val body = ByteArray(size) { it.toByte() }
+            val prefix = CarLifeProtocol.HEAD_STREAM
+            val packet = crypto.encryptOut(ByteArray(prefix) + body, prefix)
+            CarLifeFraming.putStreamHeader(packet, CarLifeProtocol.VIDEO_DATA, 42)
+            assertArrayEquals(CarLifeFraming.stream(CarLifeProtocol.VIDEO_DATA, crypto.encryptOut(body), 42), packet)
+        }
+
         crypto.reset()
         assertFalse(crypto.enableOutgoing())
         assertFalse(crypto.active)

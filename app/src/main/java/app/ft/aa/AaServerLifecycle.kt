@@ -23,6 +23,8 @@ internal object AaServerLifecycle {
     @Volatile private var stopping: Deferred<Boolean>? = null
     private var startedPort: Int? = null
 
+    val startGeneration: Long get() = generation.get()
+
     fun invalidatePendingStarts() {
         generation.incrementAndGet()
     }
@@ -31,9 +33,9 @@ internal object AaServerLifecycle {
         context: Context,
         port: Int,
         requireAutoConnect: Boolean = false,
-        profileId: String = FTApp.instance.prefs.profileId
+        profileId: String = FTApp.instance.prefs.profileId,
+        requestedGeneration: Long = startGeneration
     ): AaSwitch.Result {
-        val requestedGeneration = generation.get()
         stopping?.await()
         return withContext(Dispatchers.IO) {
             commands.withLock {

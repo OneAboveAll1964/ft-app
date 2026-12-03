@@ -3,11 +3,19 @@ package app.ft.aa
 import app.ft.core.NavigationInfo
 import app.ft.core.ProtoReader
 
+/**
+ * Stateful decoder for Android Auto turn-by-turn navigation messages on `CH_NAVIGATION`.
+ *
+ * Supports both modern (`NAV_STATE` / `NAV_CURRENT_POSITION`) and legacy
+ * (`NAV_NEXT_TURN` / `NAV_DISTANCE`) message schemas; once modern messages are observed,
+ * legacy turn/distance updates are ignored so mixed streams stay consistent.
+ */
 class AaNavigation {
     private var info = NavigationInfo()
     private var modern = false
     private var ended = false
 
+    /** Resets navigation state and schema tracking for a fresh session. */
     fun reset(): NavigationInfo {
         info = NavigationInfo()
         modern = false
@@ -15,10 +23,15 @@ class AaNavigation {
         return info
     }
 
+    /**
+     * Parses a navigation channel message ([id], [payload]) and returns the updated
+     * [NavigationInfo], or `null` if the message is ignored, unsupported, or invalid.
+     */
     fun accept(id: Int, payload: ByteArray): NavigationInfo? {
         val r = ProtoReader(payload)
         when (id) {
             AaProtocol.NAV_STATUS -> when (r.int(1, -1)) {
+                // 0 = inactive, 2 = stopped; 1 = active (preserve state), 3 = rerouting/new leg.
                 0, 2 -> { info = NavigationInfo(); ended = true }
                 1 -> { ended = false; info = info.copy(active = true) }
                 3 -> { ended = false; info = NavigationInfo(active = true) }
@@ -36,6 +49,7 @@ class AaNavigation {
                 val type = maneuver?.int(1, -1) ?: 0
                 if (type < 0) return null
                 modern = true
+                // Road name may be placed in step field 2 (road) or field 4 (destination/cue).
                 val road = step.message(2)?.string(1)
                     ?: step.message(4)?.string(1) ?: ""
                 setTurn(type, road, maneuver?.int(2)?.coerceAtLeast(0) ?: 0)
@@ -51,6 +65,7 @@ class AaNavigation {
             }
             AaProtocol.NAV_NEXT_TURN -> {
                 if (modern || ended || !r.has(3)) return null
+                // Map legacy turn side (field 2: 1 = left) + maneuver code (field 3) to modern codes.
                 val left = r.int(2) == 1
                 val type = when (r.int(3, -1)) {
                     0 -> 0; 1 -> 1; 2 -> 2
@@ -79,6 +94,7 @@ class AaNavigation {
 
     private fun setTurn(type: Int, road: String, exit: Int) {
         val changed = type != info.maneuver || road != info.road || exit != info.exit
+        // Clear stale distance/ETA when advancing to a different maneuver.
         info = info.copy(active = true, maneuver = type, road = road, exit = exit,
             distanceMeters = if (changed) null else info.distanceMeters,
             timeSeconds = if (changed) 0 else info.timeSeconds)

@@ -2,7 +2,12 @@ package app.ft.carlife
 
 import app.ft.core.ProtoWriter
 
-/** Owned by one protocol incarnation; all operations run on the voice writer. */
+/**
+ * Manages the CarLife TTS/guidance audio stream (`CH_TTS`) and its coordination with
+ * navigation module status on the command channel.
+ *
+ * Owned by one protocol incarnation; all operations run on the voice writer.
+ */
 internal class CarLifeVoice(
     private val now: () -> Long,
     private val current: () -> Boolean,
@@ -13,6 +18,10 @@ internal class CarLifeVoice(
     private var format: Pair<Int, Int>? = null
     private var endAt: Long? = null
 
+    /**
+     * Opens or reuses a TTS stream at [rate] Hz and [channels] (16-bit PCM).
+     * Reuses the existing stream if the normalized format matches, or closes the prior stream first.
+     */
     fun begin(rate: Int, channels: Int) {
         if (!current()) return
         tick()
@@ -21,6 +30,7 @@ internal class CarLifeVoice(
         if (format == next) return
         if (format != null) finish()
         if (!current()) return
+        // Over wireless links, signal navigation focus before TTS_INIT so the HU ducks media first.
         if (wireless) navigation(true)
         // A reset can release a blocked navigation write. Never start the old
         // phrase on the replacement connection after that wait.
@@ -31,6 +41,7 @@ internal class CarLifeVoice(
         if (!wireless && current()) navigation(true)
     }
 
+    /** Sends a PCM guidance audio chunk on the active TTS stream, canceling any pending idle close. */
     fun data(pcm: ByteArray) {
         if (!current() || format == null) return
         tick()
@@ -39,6 +50,10 @@ internal class CarLifeVoice(
         send(CarLifeProtocol.TTS_DATA, pcm)
     }
 
+    /**
+     * Signals the end of a spoken utterance. On wireless links, delays closing for 1.5 s so
+     * back-to-back prompts stay in one stream without toggling car audio ducking.
+     */
     fun end() {
         if (!current() || format == null) return
         if (wireless) {
@@ -46,6 +61,7 @@ internal class CarLifeVoice(
         } else finish()
     }
 
+    /** Closes the TTS stream once the wireless grace deadline [endAt] expires. */
     fun tick() {
         val deadline = endAt ?: return
         if (now() >= deadline) finish()

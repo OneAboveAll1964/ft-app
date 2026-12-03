@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
+import app.ft.ui.cars.title
+import app.ft.ui.cars.displayName
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -72,6 +74,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ft.carlife.QuietShare
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import app.ft.carlife.JoinWatch
 import app.ft.carlife.GearAction
 import app.ft.carlife.WheelAction
 import app.ft.ui.components.AaMissing
@@ -88,9 +91,11 @@ import app.ft.aa.AaStarterAccessibilityService
 import app.ft.core.CarAudioBus
 import app.ft.core.CarVoiceAssistant
 import app.ft.core.Links
+import app.ft.core.MusicBufferHistory
 import app.ft.core.Prefs
 import app.ft.core.VoiceAssistant
 import app.ft.core.CarProtocol
+import app.ft.ui.components.rememberCarProtocol
 import app.ft.ui.components.CarProtocolSetting
 import app.ft.ui.components.BluetoothCallsSetting
 import app.ft.projection.VideoPlans
@@ -103,41 +108,64 @@ import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
-enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int) {
+/** Top-level destinations in the Settings navigation hierarchy. */
+enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int, val showsProfile: Boolean = false, private val carLifeOnly: Boolean = false) {
+    NEW_CAR_DEFAULTS(R.string.settings_car_defaults, R.string.settings_car_defaults_about),
     LOOK(R.string.settings_look_title, R.string.settings_look_about),
-    CAR_SCREEN(R.string.settings_car_screen_title, R.string.settings_car_screen_about),
-    PICTURE(R.string.settings_picture_title, R.string.settings_picture_about),
-    SOUND(R.string.settings_sound_title, R.string.settings_sound_about),
-    CAR(R.string.settings_car_title, R.string.settings_car_about),
-    ANDROID_AUTO(R.string.settings_aa_title, R.string.settings_aa_about),
-    SUPERCAST(R.string.settings_supercast_title, R.string.settings_supercast_about),
-    ADVANCED(R.string.settings_advanced_title, R.string.settings_advanced_about),
-    BACKUP(R.string.settings_backup_title, R.string.settings_backup_about),
-    ABOUT(R.string.settings_about_title, R.string.settings_about_about)
+    AA_SETUP(R.string.settings_aa_setup_title, R.string.aa_server_option),
+    ADVANCED(R.string.settings_advanced_title, R.string.settings_diagnostics_about),
+    BACKUP(R.string.settings_backup_title, R.string.backup_about),
+    ABOUT(R.string.settings_about_title, R.string.settings_about_about),
+    CAR(R.string.settings_car_title, R.string.settings_car_about, true),
+    CONTROLS(R.string.settings_controls, R.string.controls_about, true, true),
+    PICTURE(R.string.settings_picture_title, R.string.settings_picture_about, true),
+    SOUND(R.string.settings_sound_title, R.string.settings_sound_about, true),
+    CAR_SCREEN(R.string.settings_car_screen_title, R.string.settings_car_screen_about, true),
+    ANDROID_AUTO(R.string.settings_aa_title, R.string.settings_aa_about, true),
+    SUPERCAST(R.string.settings_supercast_title, R.string.settings_supercast_about, true),
+    PORTS(R.string.settings_ports_title, R.string.settings_advanced_about, true, true),
+    CAR_BACKUP(R.string.settings_backup_title, R.string.settings_backup_about, true);
+
+    companion object {
+        fun forVehicle(protocol: CarProtocol) = entries.filter {
+            it.showsProfile && (!it.carLifeOnly || protocol == CarProtocol.CARLIFE)
+        }
+    }
 }
 
 private fun SettingsPage.icon(): ImageVector = when (this) {
+    SettingsPage.NEW_CAR_DEFAULTS -> CarIcons.Car
     SettingsPage.LOOK -> CarIcons.Tune
     SettingsPage.CAR_SCREEN -> CarIcons.Apps
     SettingsPage.PICTURE -> CarIcons.Tune
     SettingsPage.SOUND -> CarIcons.Music
+    SettingsPage.CONTROLS -> CarIcons.Car
     SettingsPage.CAR -> Icons.Filled.Share
-    SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
+    SettingsPage.AA_SETUP, SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
     SettingsPage.SUPERCAST -> CarIcons.Apps
-    SettingsPage.ADVANCED -> Icons.Filled.Build
-    SettingsPage.BACKUP -> Icons.Filled.Share
+    SettingsPage.PORTS, SettingsPage.ADVANCED -> Icons.Filled.Build
+    SettingsPage.CAR_BACKUP, SettingsPage.BACKUP -> Icons.Filled.Share
     SettingsPage.ABOUT -> Icons.Filled.Info
 }
 
+/**
+ * Root settings screen. Renders either the categorized settings index when [page] is null,
+ * the Car Screen customizer with a sticky live preview header, or the selected sub-page.
+ */
 @Composable
-fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPage) -> Unit) {
+fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolean, onScope: (Boolean) -> Unit, onOpen: (SettingsPage) -> Unit) {
     val modern = LocalModernPhoneUi.current
-    val root = rememberRootGranted()
+    val defaults = FTApp.instance.cars.newCarDefaults
+    var defaultProtocol by remember(defaults) { mutableStateOf(defaults.carProtocol) }
+    val protocol = rememberCarProtocol()
+    val profiles by FTApp.instance.cars.state.collectAsStateWithLifecycle()
+    val vehicle = profiles.profiles.firstOrNull { it.id == profiles.activeId }
     val carPage = page == SettingsPage.CAR_SCREEN
     val preview = rememberCarPreviewState()
     val list = remember(page) { LazyListState() }
     val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     LazyColumn(
+        // Apply top scaffold padding on the container for CAR_SCREEN so the sticky preview pins right below the top bar.
         if (carPage) Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()) else Modifier.fillMaxSize(),
         state = list,
         contentPadding = PaddingValues(
@@ -150,11 +178,18 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
     ) {
         when {
             page == null -> {
-                items(listOf(
-                    listOf(SettingsPage.LOOK, SettingsPage.CAR_SCREEN, SettingsPage.PICTURE, SettingsPage.SOUND),
-                    listOf(SettingsPage.CAR, SettingsPage.ANDROID_AUTO, SettingsPage.SUPERCAST),
-                    listOf(SettingsPage.ADVANCED, SettingsPage.BACKUP) + if (app.ft.BuildConfig.PLAY) listOf(SettingsPage.ABOUT) else emptyList()
-                )) { pages ->
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !vehicleScope, onClick = { onScope(false) },
+                            label = { Text(stringResource(R.string.settings_general)) })
+                        if (vehicle != null) FilterChip(selected = vehicleScope, onClick = { onScope(true) },
+                            label = { Text(vehicle.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    }
+                }
+                item {
+                    val pages = if (vehicleScope) SettingsPage.forVehicle(protocol) else SettingsPage.entries.filter {
+                        !it.showsProfile && (it != SettingsPage.ABOUT || app.ft.BuildConfig.PLAY)
+                    }
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(
@@ -172,6 +207,59 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
                 }
                 item { MadeBy() }
             }
+            page == SettingsPage.NEW_CAR_DEFAULTS -> {
+                item {
+                    Group {
+                        Text(stringResource(R.string.settings_car_defaults_about), style = MaterialTheme.typography.bodyMedium)
+                        TemplateSectionTitle(R.string.cars_connection)
+                        PickSetting(
+                            stringResource(R.string.cars_protocol),
+                            CarProtocol.entries.map { Option(stringResource(it.title)) },
+                            CarProtocol.entries.indexOf(defaultProtocol)
+                        ) { index ->
+                            defaultProtocol = CarProtocol.entries[index]
+                            defaults.carProtocol = defaultProtocol
+                        }
+                        if (defaultProtocol == CarProtocol.CARLIFE) {
+                            var mode by remember { mutableIntStateOf(defaults.linkMode) }
+                            PickSetting(
+                                stringResource(R.string.cars_transport),
+                                (0..2).map { Option(stringResource(app.ft.ui.cars.transportTitle(it))) },
+                                mode.coerceIn(0, 2)
+                            ) { mode = it; defaults.linkMode = it }
+                        }
+                        BoolSetting(stringResource(R.string.cars_autoconnect), defaults.autoConnect) { defaults.autoConnect = it }
+                        BoolSetting(stringResource(R.string.car_bt_reconnect), defaults.carBtReconnect,
+                            detail = stringResource(R.string.car_bt_reconnect_about)) { defaults.carBtReconnect = it }
+                        OpenOnConnectSetting(defaults)
+                        AaPreparationSetting(defaults)
+                    }
+                }
+                item {
+                    Group {
+                        TemplateSectionTitle(R.string.settings_picture_title)
+                        PictureSettings(defaults, showSession = false)
+                    }
+                }
+                item {
+                    Group {
+                        TemplateSectionTitle(R.string.settings_sound_title)
+                        SoundSettings(defaults, defaultProtocol, showSession = false)
+                    }
+                }
+                item {
+                    Group {
+                        TemplateSectionTitle(R.string.settings_aa_title)
+                        AndroidAutoSettings(defaults, active = false)
+                    }
+                }
+                if (defaultProtocol == CarProtocol.CARLIFE) item {
+                    Group {
+                        TemplateSectionTitle(R.string.settings_controls)
+                        ControlSettings(defaults)
+                    }
+                }
+            }
             carPage -> {
                 stickyHeader(key = "preview") { CarPreviewHeader(preview, pinned) }
                 item(key = "colours") { Group { CarColourSettings(preview) } }
@@ -182,7 +270,6 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, onOpen: (SettingsPag
                 item(key = "connect") { Group { CarConnectSettings() } }
             }
             else -> {
-                if (page == SettingsPage.ANDROID_AUTO) item { Group { AaSetup(FTApp.instance.prefs, root) } }
                 item { Group { PageContent(page) } }
             }
         }
@@ -221,11 +308,7 @@ private fun MadeBy() {
         }) {
             Text(stringResource(R.string.made_by, "OneAboveAll1964"), style = MaterialTheme.typography.titleSmall)
         }
-        Text(
-            stringResource(R.string.about_development_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        app.ft.ui.play.ContributorCredit()
         if (version.isNotBlank() && app.ft.BuildConfig.PLAY) {
             // Google Play builds update only through Play, so the version does not link to other downloads.
             Text("FT $version", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(8.dp))
@@ -239,7 +322,7 @@ private fun MadeBy() {
 
 
 @Composable
-private fun AaSetup(p: Prefs, root: Boolean) {
+private fun AaSetup(p: Prefs) {
     val context = LocalContext.current
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -249,7 +332,7 @@ private fun AaSetup(p: Prefs, root: Boolean) {
     val installed = remember(resumed) { AaInstaller.installed(context) }
     val ownCopy = remember(resumed) { AaInstaller.weInstalledIt(context) }
     val serverOn = rememberAaServerOn()
-    if (!root) {
+    if (!rememberRootGranted()) {
         if (installed) AaStart(serverOn, ownCopy, framed = false) else AaMissing(framed = false)
     }
 
@@ -319,18 +402,11 @@ private fun AaCommandSettings(p: Prefs) {
 private fun PageContent(page: SettingsPage) {
     val p = FTApp.instance.prefs
     when (page) {
+        SettingsPage.NEW_CAR_DEFAULTS -> Unit
         SettingsPage.LOOK -> LookSettings()
         SettingsPage.CAR_SCREEN -> Unit
         SettingsPage.PICTURE -> PictureSettings()
-        SettingsPage.SOUND -> {
-            GuidanceSetting()
-            BoolSetting(stringResource(R.string.sound_bluetooth), p.soundOverBluetooth) { p.soundOverBluetooth = it }
-            BoolSetting(stringResource(R.string.sound_silence_phone), p.muteWhileProjecting) { p.muteWhileProjecting = it }
-            Text(stringResource(R.string.sound_music_section), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-            BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
-            BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
-            QuietShareSetting()
-        }
+        SettingsPage.SOUND -> SoundSettings(p, rememberCarProtocol())
         SettingsPage.CAR -> {
             val protocol = CarProtocolSetting()
             AaPreparationSetting()
@@ -347,57 +423,22 @@ private fun PageContent(page: SettingsPage) {
                 TextSetting(stringResource(R.string.car_p2p_label), p.carP2pName) { p.carP2pName = it }
                 TextSetting(stringResource(R.string.car_bt_label), p.carBtName) { p.carBtName = it }
                 TextSetting(stringResource(R.string.car_pin_label), p.carWpsPin) { p.carWpsPin = it }
-                CarJoinTimeoutSetting(p.carJoinTimeoutSeconds) { p.carJoinTimeoutSeconds = it }
+                SecondsSetting(
+                    title = stringResource(R.string.car_join_timeout),
+                    about = stringResource(R.string.car_join_timeout_about),
+                    inputLabel = stringResource(R.string.car_join_timeout_input),
+                    initial = p.carJoinTimeoutSeconds,
+                    presets = JoinWatch.TIMEOUT_SECONDS,
+                    range = JoinWatch.MIN_TIMEOUT_SECONDS..JoinWatch.MAX_TIMEOUT_SECONDS
+                ) { p.carJoinTimeoutSeconds = it }
                 BoolSetting(stringResource(R.string.car_p2p_auto_role), p.carP2pAutoRole,
                     detail = stringResource(R.string.car_p2p_auto_role_about)) { p.carP2pAutoRole = it }
                 BoolSetting(stringResource(R.string.car_p2p_phone_group), p.carP2pPhoneGroup,
                     detail = stringResource(R.string.car_p2p_phone_group_about)) { p.carP2pPhoneGroup = it }
-                BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
-                Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                Text(
-                    stringResource(R.string.wheel_about),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                WheelSetting(stringResource(R.string.wheel_next_again), p.wheelLongNext) { p.wheelLongNext = it }
-                WheelSetting(stringResource(R.string.wheel_prev_again), p.wheelLongPrev) { p.wheelLongPrev = it }
-                Text(stringResource(R.string.gear_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                Text(
-                    stringResource(R.string.gear_about),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                GearSetting(stringResource(R.string.gear_reverse), p.gearReverse) { p.gearReverse = it }
-                GearSoundSetting(stringResource(R.string.gear_reverse_sound), p.gearReverseSound, p.gearReverseLevel, { p.gearReverseSound = it }) { p.gearReverseLevel = it }
-                GearSetting(stringResource(R.string.gear_park), p.gearPark) { p.gearPark = it }
-                GearSoundSetting(stringResource(R.string.gear_park_sound), p.gearParkSound, p.gearParkLevel, { p.gearParkSound = it }) { p.gearParkLevel = it }
             }
         }
-        SettingsPage.ANDROID_AUTO -> {
-            AaPhoneScreenSetting(p)
-            BoolSetting(stringResource(R.string.aa_cluster_navigation), p.aaClusterNavigation,
-                detail = stringResource(R.string.aa_cluster_navigation_body)) { p.aaClusterNavigation = it }
-            BoolSetting(stringResource(R.string.aa_driving_restrictions), p.aaDrivingRestrictions,
-                detail = stringResource(R.string.aa_driving_restrictions_body)) { p.aaDrivingRestrictions = it }
-            BoolSetting(stringResource(R.string.aa_show_return_button), p.aaShowReturnButton) {
-                p.aaShowReturnButton = it
-                CarStyles.reload()
-            }
-            Text(stringResource(R.string.aa_show_return_button_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            BoolSetting(stringResource(R.string.aa_match_car), p.aaMatchCar) { p.aaMatchCar = it }
-            BoolSetting(stringResource(R.string.aa_controls_left), p.aaControlsLeft) { p.aaControlsLeft = it }
-            IntSetting(stringResource(R.string.aa_port), p.aaPort) { p.aaPort = it }
-            IntSetting(stringResource(R.string.aa_width), p.aaWidth) { p.aaWidth = it }
-            IntSetting(stringResource(R.string.aa_height), p.aaHeight) { p.aaHeight = it }
-            var fps by remember { mutableIntStateOf(p.aaFps) }
-            PickSetting(
-                stringResource(R.string.aa_fps),
-                listOf(Option("30"), Option("60")),
-                if (fps == 60) 1 else 0
-            ) { index -> fps = if (index == 1) 60 else 30; p.aaFps = fps }
-            Text(stringResource(R.string.aa_fps_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            IntSetting(stringResource(R.string.aa_density), p.aaDensity) { p.aaDensity = it }
-        }
+        SettingsPage.CONTROLS -> ControlSettings(p)
+        SettingsPage.ANDROID_AUTO -> AndroidAutoSettings(p)
         SettingsPage.ADVANCED -> {
             BoolSetting(
                 stringResource(R.string.show_other_devices_logs),
@@ -409,6 +450,9 @@ private fun PageContent(page: SettingsPage) {
                 p.vehicleCoordinateLogging,
                 detail = stringResource(R.string.vehicle_coordinate_log_about)
             ) { p.vehicleCoordinateLogging = it }
+            QuietShareSetting()
+        }
+        SettingsPage.PORTS -> {
             Text(stringResource(R.string.adv_ports), style = MaterialTheme.typography.labelLarge)
             IntSetting(stringResource(R.string.adv_command), p.cmdPort) { p.cmdPort = it }
             IntSetting(stringResource(R.string.adv_video), p.videoPort) { p.videoPort = it }
@@ -418,11 +462,17 @@ private fun PageContent(page: SettingsPage) {
             IntSetting(stringResource(R.string.adv_touch), p.touchPort) { p.touchPort = it }
         }
         SettingsPage.SUPERCAST -> SuperCastSettings()
+        SettingsPage.AA_SETUP -> AaSetup(p)
+        SettingsPage.CAR_BACKUP -> VehicleBackupSettings()
         SettingsPage.BACKUP -> BackupSettings()
         SettingsPage.ABOUT -> app.ft.ui.play.AboutSettings()
     }
 }
 
+/**
+ * Displays the currently remembered CarLife head-unit (name and MAC/address) and offers
+ * a confirmation dialog to forget it and stop the active CarLife service.
+ */
 @Composable
 private fun RememberedCarSetting() {
     val p = FTApp.instance.prefs
@@ -472,8 +522,109 @@ private val GUIDANCE = listOf(
 )
 
 @Composable
-private fun GuidanceSetting() {
-    val p = FTApp.instance.prefs
+private fun TemplateSectionTitle(@StringRes title: Int) {
+    Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+private fun SoundSettings(p: Prefs, protocol: CarProtocol, showSession: Boolean = true) {
+    GuidanceSetting(p, showSession)
+    BoolSetting(stringResource(R.string.sound_bluetooth), p.soundOverBluetooth) { p.soundOverBluetooth = it }
+    BoolSetting(stringResource(R.string.sound_silence_phone), p.muteWhileProjecting) { p.muteWhileProjecting = it }
+    Text(stringResource(R.string.sound_music_section), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    if (protocol == CarProtocol.CARLIFE) {
+        val about = stringResource(R.string.car_audio_buffer_about)
+        val advice = if (showSession) MusicBufferAdvice(p) else null
+        SecondsSetting(
+            title = stringResource(R.string.car_audio_buffer),
+            about = if (advice == null) about else "$about\n$advice",
+            inputLabel = stringResource(R.string.car_audio_buffer_input),
+            initial = p.carAudioBufferSeconds,
+            presets = Prefs.AUDIO_BUFFER_SECONDS,
+            range = Prefs.AUDIO_BUFFER_RANGE
+        ) { p.carAudioBufferSeconds = it }
+    } else if (!showSession) {
+        IccoaMicrophoneGainSetting(p.iccoaMicGain) { p.iccoaMicGain = it }
+    }
+    BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
+    BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
+}
+
+@Composable
+private fun MusicBufferAdvice(p: Prefs): String {
+    var history by remember(p) { mutableStateOf(p.musicBufferHistory) }
+    DisposableEffect(p) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "musicBufferHistory" || key == null) history = p.musicBufferHistory
+        }
+        p.registerListener(listener)
+        onDispose { p.unregisterListener(listener) }
+    }
+    val recommended = MusicBufferHistory.recommendation(history, System.currentTimeMillis())
+    return when (recommended) {
+        null -> stringResource(R.string.car_audio_buffer_no_history)
+        MusicBufferHistory.aboveMaximum -> stringResource(R.string.car_audio_buffer_max, Prefs.AUDIO_BUFFER_SECONDS.last())
+        else -> stringResource(R.string.car_audio_buffer_advice, recommended)
+    }
+}
+
+@Composable
+private fun ControlSettings(p: Prefs) {
+    BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
+    Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        stringResource(R.string.wheel_about),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    WheelSetting(stringResource(R.string.wheel_next_again), p.wheelLongNext) { p.wheelLongNext = it }
+    WheelSetting(stringResource(R.string.wheel_prev_again), p.wheelLongPrev) { p.wheelLongPrev = it }
+    Text(stringResource(R.string.gear_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        stringResource(R.string.gear_about),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    GearSetting(stringResource(R.string.gear_reverse), p.gearReverse) { p.gearReverse = it }
+    GearSoundSetting(stringResource(R.string.gear_reverse_sound), p.gearReverseSound, p.gearReverseLevel, { p.gearReverseSound = it }) { p.gearReverseLevel = it }
+    GearSetting(stringResource(R.string.gear_park), p.gearPark) { p.gearPark = it }
+    GearSoundSetting(stringResource(R.string.gear_park_sound), p.gearParkSound, p.gearParkLevel, { p.gearParkSound = it }) { p.gearParkLevel = it }
+}
+
+@Composable
+private fun AndroidAutoSettings(p: Prefs, active: Boolean = true) {
+    if (active) {
+        AaPhoneScreenSetting(p)
+    } else {
+        BoolSetting(stringResource(R.string.aa_phone_screen_off), p.aaPhoneScreenOff,
+            stringResource(R.string.aa_phone_screen_off_body)) { p.aaPhoneScreenOff = it }
+    }
+    BoolSetting(stringResource(R.string.aa_cluster_navigation), p.aaClusterNavigation,
+        detail = stringResource(R.string.aa_cluster_navigation_body)) { p.aaClusterNavigation = it }
+    BoolSetting(stringResource(R.string.aa_driving_restrictions), p.aaDrivingRestrictions,
+        detail = stringResource(R.string.aa_driving_restrictions_body)) { p.aaDrivingRestrictions = it }
+    BoolSetting(stringResource(R.string.aa_show_return_button), p.aaShowReturnButton) {
+        p.aaShowReturnButton = it
+        if (active) CarStyles.reload()
+    }
+    Text(stringResource(R.string.aa_show_return_button_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    BoolSetting(stringResource(R.string.aa_match_car), p.aaMatchCar) { p.aaMatchCar = it }
+    BoolSetting(stringResource(R.string.aa_controls_left), p.aaControlsLeft) { p.aaControlsLeft = it }
+    IntSetting(stringResource(R.string.aa_port), p.aaPort) { p.aaPort = it }
+    IntSetting(stringResource(R.string.aa_width), p.aaWidth) { p.aaWidth = it }
+    IntSetting(stringResource(R.string.aa_height), p.aaHeight) { p.aaHeight = it }
+    var fps by remember { mutableIntStateOf(p.aaFps) }
+    PickSetting(
+        stringResource(R.string.aa_fps),
+        listOf(Option("30"), Option("60")),
+        if (fps == 60) 1 else 0
+    ) { index -> fps = if (index == 1) 60 else 30; p.aaFps = fps }
+    Text(stringResource(R.string.aa_fps_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    IntSetting(stringResource(R.string.aa_density), p.aaDensity) { p.aaDensity = it }
+}
+
+@Composable
+private fun GuidanceSetting(p: Prefs, active: Boolean) {
     var mode by remember { mutableIntStateOf(p.guidanceMode) }
     val chosen = GUIDANCE.indexOfFirst { it.first == mode }.coerceAtLeast(0)
     PickSetting(
@@ -484,11 +635,15 @@ private fun GuidanceSetting() {
         val value = GUIDANCE[index].first
         mode = value
         p.guidanceMode = value
-        CarAudioBus.guidance = value
+        if (active) CarAudioBus.guidance = value
     }
     Text(stringResource(GUIDANCE[chosen].third), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/**
+ * Shows and toggles `QuietShare` (Android's `PROJECT_MEDIA` AppOp), letting the user copy or
+ * share the ADB command to grant or revoke silent screen-capture permission.
+ */
 @Composable
 private fun QuietShareSetting() {
     val context = LocalContext.current
@@ -500,6 +655,7 @@ private fun QuietShareSetting() {
     var allowed by remember { mutableStateOf(QuietShare.allowed(context)) }
     LaunchedEffect(resumed) { allowed = QuietShare.allowed(context) }
     DisposableEffect(Unit) {
+        // Watch AppOps changes live so granting QuietShare via ADB updates the badge immediately.
         val ops = context.getSystemService(AppOpsManager::class.java)
         val watch = AppOpsManager.OnOpChangedListener { _, _ -> allowed = QuietShare.allowed(context) }
         runCatching { ops?.startWatchingMode(QuietShare.OP, context.packageName, watch) }
@@ -573,6 +729,7 @@ private fun TextSetting(label: String, initial: String, onChange: (String) -> Un
     )
 }
 
+/** Reusable toggle row backed by a Material3 [Switch]. */
 @Composable
 internal fun BoolSetting(label: String, initial: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
     var on by remember { mutableStateOf(initial) }
@@ -587,8 +744,7 @@ internal fun BoolSetting(label: String, initial: Boolean, detail: String? = null
 }
 
 @Composable
-private fun AaPreparationSetting() {
-    val prefs = FTApp.instance.prefs
+private fun AaPreparationSetting(prefs: Prefs = FTApp.instance.prefs) {
     val context = LocalContext.current
     var enabled by remember(prefs.profileId) { mutableStateOf(prefs.aaPrepareBeforeConnect) }
     val root = rememberRootGranted()
@@ -617,15 +773,30 @@ private val SIZE_CHOICES = listOf(
     VideoPlans.SIZE_CUSTOM to R.string.picture_size_custom
 )
 
+@Composable
+internal fun defaultPictureSummary(p: Prefs): String {
+    val size = if (p.videoSize == VideoPlans.SIZE_CUSTOM) {
+        stringResource(R.string.cars_default_picture_size, p.videoWidth, p.videoHeight)
+    } else {
+        stringResource(SIZE_CHOICES.firstOrNull { it.first == p.videoSize }?.second ?: R.string.picture_size_car)
+    }
+    val fps = if (p.videoFps == 0) stringResource(R.string.choice_auto) else p.videoFps.toString()
+    return stringResource(R.string.cars_default_picture, size, fps)
+}
+
 private val FPS_CHOICES = listOf(0 to "", 15 to "15", 20 to "20", 24 to "24", 30 to "30")
 
 private val RATE_CHOICES = listOf(2_000_000 to "2", 2_560_000 to "2.56", 3_000_000 to "3", 3_840_000 to "3.84", 5_000_000 to "5")
 
 private val FLOOR_CHOICES = listOf(0 to "", 18 to "18", 22 to "22", 26 to "26")
 
+/**
+ * CarLife video-encoding settings (resolution, FPS, bitrate, QP floor, density, power saving)
+ * plus a status card comparing the live projecting stream against the saved profile.
+ */
 @Composable
-private fun PictureSettings() {
-    val p = FTApp.instance.prefs
+private fun PictureSettings(p: Prefs = FTApp.instance.prefs, showSession: Boolean = true) {
+    // Incrementing rev forces remembered field states to re-read from Prefs after Reset.
     var rev by remember { mutableIntStateOf(0) }
     var size by remember(rev) { mutableIntStateOf(p.videoSize) }
     var fps by remember(rev) { mutableIntStateOf(p.videoFps) }
@@ -633,18 +804,20 @@ private fun PictureSettings() {
     var floor by remember(rev) { mutableIntStateOf(p.videoQpFloor) }
     var savePower by remember(rev) { mutableStateOf(p.encoderSavePower) }
     var saved by remember { mutableStateOf(p.savedVideoProfile) }
-    DisposableEffect(p) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "savedVideoProfile") saved = p.savedVideoProfile
+    if (showSession) {
+        DisposableEffect(p) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "savedVideoProfile") saved = p.savedVideoProfile
+            }
+            p.registerListener(listener)
+            onDispose { p.unregisterListener(listener) }
         }
-        p.registerListener(listener)
-        onDispose { p.unregisterListener(listener) }
+        val car by CarLifeService.state.collectAsStateWithLifecycle()
+        VideoStatus(car.video.takeIf { car.session is CarLifeSession.State.Projecting },
+            saved?.takeIf { it.settingsKey == p.videoSettingsKey })
     }
-    val car by CarLifeService.state.collectAsStateWithLifecycle()
-    VideoStatus(car.video.takeIf { car.session is CarLifeSession.State.Projecting },
-        saved?.takeIf { it.settingsKey == p.videoSettingsKey })
     val defaults = size == VideoPlans.SIZE_CAR && fps == 0 && rate == VideoPlans.DEFAULT_BITRATE && p.videoMinFps == 0 && floor == DEFAULT_FLOOR && !savePower
-    Text(
+    if (showSession) Text(
         stringResource(if (defaults) R.string.picture_defaults_body else R.string.picture_changed_body),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant

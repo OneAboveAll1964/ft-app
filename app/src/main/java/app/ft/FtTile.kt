@@ -19,6 +19,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/**
+ * Android Quick Settings tile that toggles [CarConnection] auto-connect
+ * and reflects the current CarLife / ICCOA session state.
+ */
 class FtTile : TileService() {
     private var scope: CoroutineScope? = null
 
@@ -39,15 +43,16 @@ class FtTile : TileService() {
     override fun onClick() {
         val on = FTApp.instance.prefs.autoConnect
         if (on) {
-            DiagLog.i(TAG, "switched off from the quick settings")
+            DiagLog.i(TAG, "Auto-connect switched off from Quick Settings, stopping connection service")
             CarConnection.switchOff(applicationContext)
         } else {
-            DiagLog.i(TAG, "switched on from the quick settings")
+            DiagLog.i(TAG, "Auto-connect switched on from Quick Settings, starting connection service")
             CarConnection.switchOn(applicationContext)
         }
         draw()
     }
 
+    /** Updates the Quick Settings tile icon, state, and localized status subtitle. */
     private fun draw() {
         val tile = qsTile ?: return
         val on = FTApp.instance.prefs.autoConnect
@@ -71,6 +76,9 @@ class FtTile : TileService() {
     companion object {
         private const val TAG = "Tile"
 
+        /**
+         * Prompts the user (on Android 13+) to pin this tile to their Quick Settings shade.
+         */
         fun offer(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
             val bar = context.getSystemService(android.app.StatusBarManager::class.java) ?: return
@@ -80,9 +88,22 @@ class FtTile : TileService() {
                     Lang.str(R.string.app_name),
                     Icon.createWithResource(context, R.drawable.ic_tile_ft),
                     { it.run() },
-                    { DiagLog.i(TAG, "quick settings answered $it") }
+                    { DiagLog.i(TAG, "Quick Settings tile add prompt completed (${tileAddResultText(it)}) | result=$it") }
                 )
-            }.onFailure { DiagLog.w(TAG, "could not ask to add the quick settings button: ${it.message}") }
+            }.onFailure { DiagLog.w(TAG, "Failed to request adding Quick Settings tile | error=${it.javaClass.simpleName} message=${it.message ?: "unknown"}") }
+        }
+
+        private fun tileAddResultText(result: Int): String = when (result) {
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "not added"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "already added"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "added"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_MISMATCHED_PACKAGE -> "mismatched package"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_REQUEST_IN_PROGRESS -> "request in progress"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_BAD_COMPONENT -> "bad component"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_NOT_CURRENT_USER -> "not current user"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_APP_NOT_IN_FOREGROUND -> "app not in foreground"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE -> "no status bar service"
+            else -> "unknown"
         }
     }
 }

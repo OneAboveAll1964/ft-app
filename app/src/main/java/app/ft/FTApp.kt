@@ -14,14 +14,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import app.ft.core.Lang
 import app.ft.core.Looks
 
+/**
+ * Application entry point holding global preferences, vehicle profiles,
+ * an app-wide coroutine scope, and MediaProjection screen-mirroring consent state.
+ */
 class FTApp : Application() {
+    /** Active vehicle profile preferences; updated whenever the user switches cars. */
     lateinit var prefs: Prefs
         private set
+    /** Manager for saved vehicle profiles and active-profile selection. */
     lateinit var cars: CarProfiles
         private set
+    /** Application-scoped coroutine scope backed by a [SupervisorJob] so child failures stay isolated. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Result code returned by Android's MediaProjection consent prompt. */
     @Volatile var mirrorResultCode: Int = 0
+    /** Token Intent returned by Android's MediaProjection consent prompt. */
     @Volatile var mirrorData: Intent? = null
+    /** Emits `true` once screen-mirroring consent has been granted for this process. */
     val mirrorGranted = MutableStateFlow(false)
 
     override fun onCreate() {
@@ -32,6 +42,7 @@ class FTApp : Application() {
         Looks.init(prefs)
         app.ft.core.PhoneStyle.init(prefs)
         DiagLog.attach(getExternalFilesDir("logs"))
+        // Log uncaught exceptions to DiagLog before delegating to the system handler.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { DiagLog.crash(thread, error) }
@@ -51,9 +62,11 @@ class FTApp : Application() {
                 app.ft.ui.car.CarStyles.photoFile(this, id).delete()
             })
         app.ft.ui.car.CarStyles.watchDayNight(scope)
-        DiagLog.i("App", "FT ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""} ready")
-        DiagLog.i("App", "phone ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (${android.os.Build.DEVICE}), Android ${android.os.Build.VERSION.RELEASE} SDK ${android.os.Build.VERSION.SDK_INT}, " +
-            "chip ${if (android.os.Build.VERSION.SDK_INT >= 31) "${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL}" else android.os.Build.HARDWARE}, build ${android.os.Build.DISPLAY}")
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+        val chip = if (android.os.Build.VERSION.SDK_INT >= 31) "${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL}" else android.os.Build.HARDWARE
+        DiagLog.i("App", "FT application ready | version=$version")
+        DiagLog.i("App", "Device environment identified | manufacturer=${android.os.Build.MANUFACTURER} model=${android.os.Build.MODEL} device=${android.os.Build.DEVICE} android=${android.os.Build.VERSION.RELEASE} sdk=${android.os.Build.VERSION.SDK_INT} chip=$chip build=${android.os.Build.DISPLAY}")
+        // Defer disk/root initialization off the main thread during app startup.
         scope.launch(Dispatchers.IO) {
             app.ft.aa.AaInstaller.forgetOldCopy(this@FTApp)
             if (app.ft.core.Root.ensure()) app.ft.core.RootPrep.grants(this@FTApp)
@@ -62,6 +75,7 @@ class FTApp : Application() {
     }
 
     companion object {
+        /** Singleton [FTApp] instance initialized in [onCreate]. */
         lateinit var instance: FTApp
             private set
     }

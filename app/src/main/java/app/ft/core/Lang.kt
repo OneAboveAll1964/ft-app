@@ -15,6 +15,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
+/**
+ * Supported UI languages with their persisted preference [key] and BCP-47 [tag].
+ *
+ * RTL languages append `-u-nu-latn` so numbers render with Latin/Western digits
+ * consistently across dashboards and telemetry readouts.
+ */
 enum class Language(val key: String, val tag: String?) {
     SYSTEM("", null),
     ENGLISH("en", "en"),
@@ -24,41 +30,55 @@ enum class Language(val key: String, val tag: String?) {
     RUSSIAN("ru", "ru");
 
     companion object {
+        /** Resolves a persisted language [key], falling back to [SYSTEM] if unknown. */
         fun of(key: String): Language = entries.firstOrNull { it.key == key } ?: SYSTEM
     }
 }
 
+/** Manages the active app [Language], RTL layout direction, and localized [Context] wrapping. */
 object Lang {
     private val _current = MutableStateFlow(Language.SYSTEM)
     val current: StateFlow<Language> = _current
 
+    /** Loads the saved language preference into [current]. */
     fun init(prefs: Prefs) {
         _current.value = Language.of(prefs.language)
     }
 
+    /** Persists [language] and updates [current] immediately. */
     fun set(language: Language) {
         FTApp.instance.prefs.language = language.key
         _current.value = language
     }
 
+    /** Returns the [Locale] for [language], or the system's primary locale for [Language.SYSTEM]. */
     fun locale(language: Language = current.value): Locale =
         language.tag?.let { Locale.forLanguageTag(it) } ?: Resources.getSystem().configuration.locales[0]
 
+    /** Returns whether [language] uses right-to-left layout direction. */
     fun rtl(language: Language = current.value): Boolean = when (language) {
         Language.ARABIC, Language.SORANI, Language.BADINI -> true
         Language.ENGLISH, Language.RUSSIAN -> false
         Language.SYSTEM -> TextUtils.getLayoutDirectionFromLocale(locale(language)) == View.LAYOUT_DIRECTION_RTL
     }
 
+    /**
+     * Wraps [base] with a [Configuration] overridden to [language].
+     *
+     * Returns [base] unchanged when [Language.SYSTEM] is selected.
+     */
     fun wrap(base: Context, language: Language = current.value, config: Configuration? = null): Context {
         if (language == Language.SYSTEM) return base
         val c = Configuration(config ?: base.resources.configuration)
         val loc = locale(language)
         c.setLocales(LocaleList(loc))
+        // Force layout direction using well-known locales because some dialects (e.g. ckb/kmr)
+        // are not recognized as RTL by all Android framework versions.
         c.setLayoutDirection(if (rtl(language)) Locale("ar") else Locale.ENGLISH)
         return Localized(base, base.createConfigurationContext(c).resources)
     }
 
+    /** Formats string resource [id] using the active app language. */
     fun str(@StringRes id: Int, vararg args: Any): String = wrap(FTApp.instance).getString(id, *args)
 
     private class Localized(base: Context, private val res: Resources) : ContextWrapper(base) {
@@ -66,6 +86,7 @@ object Lang {
     }
 }
 
+/** Manages the app's light/dark theme preference and syncs it with [UiModeManager] on Android 12+. */
 object Looks {
     const val AUTO = 0
     const val LIGHT = 1
@@ -74,10 +95,12 @@ object Looks {
     private val _mode = MutableStateFlow(AUTO)
     val mode: StateFlow<Int> = _mode
 
+    /** Loads the persisted theme mode, clamping invalid values into [AUTO]..[DARK]. */
     fun init(prefs: Prefs) {
         _mode.value = prefs.themeMode.coerceIn(AUTO, DARK)
     }
 
+    /** Persists [mode], emits it on [mode], and updates the system application night mode on API 31+. */
     fun set(mode: Int) {
         FTApp.instance.prefs.themeMode = mode
         _mode.value = mode
@@ -92,6 +115,7 @@ object Looks {
         }
     }
 
+    /** Resolves whether dark theme should be rendered given [mode] and [systemDark]. */
     fun dark(mode: Int, systemDark: Boolean): Boolean = when (mode) {
         LIGHT -> false
         DARK -> true

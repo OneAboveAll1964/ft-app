@@ -3,9 +3,20 @@ package app.ft.aa
 import app.ft.core.CarProtocol
 import app.ft.core.VehicleLocation
 
+/**
+ * Computes Android Auto driving-status restriction flags from live vehicle speed.
+ *
+ * Keeps the last speed-derived state when telemetry is temporarily missing or stale so brief
+ * sensor gaps do not flicker restrictions off mid-drive.
+ */
 internal class AaDrivingStatus {
+    // Last status inferred from a fresh speed reading; preserved across stale/absent updates.
     private var statusFromSpeed = UNRESTRICTED
 
+    /**
+     * Updates the cached speed state from [vehicle] if a fresh sample for [protocol] is present,
+     * and returns the AA driving-status bitmask (or [UNRESTRICTED] if [restrictionsEnabled] is false).
+     */
     fun update(protocol: CarProtocol, vehicle: VehicleLocation?, nowMs: Long, restrictionsEnabled: Boolean): Int {
         statusFromSpeed = fromSpeed(protocol, vehicle, nowMs) ?: statusFromSpeed
         return if (restrictionsEnabled) statusFromSpeed else UNRESTRICTED
@@ -23,6 +34,7 @@ internal class AaDrivingStatus {
 
     private companion object {
         const val UNRESTRICTED = 0
+        // AA DrivingStatus bitmask flags applied when the vehicle is in motion.
         const val NO_VIDEO = 1
         const val NO_KEYBOARD = 2
         const val NO_CONFIG = 8

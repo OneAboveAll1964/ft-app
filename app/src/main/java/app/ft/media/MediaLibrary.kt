@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
+/** Metadata for an audio or video item queried from Android's [MediaStore]. */
 data class Track(
     val id: Long,
     val uri: Uri,
@@ -29,14 +30,20 @@ data class Track(
     val video: Boolean = false
 )
 
+/** Metadata for a music album queried from [MediaStore.Audio.Albums]. */
 data class Album(val id: Long, val title: String, val artist: String, val songs: Int) {
     val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, id)
 }
 
+/**
+ * Queries local music, albums, videos, and thumbnails from [MediaStore] with an in-memory
+ * 32 MiB artwork cache and background prefetching.
+ */
 object MediaLibrary {
     private val art = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    // Negative cache of "$uri@$size" keys that failed thumbnail loading so scrolling doesn't retry them.
     private val missing = HashSet<String>()
     private val loader = Executors.newFixedThreadPool(4) { r ->
         Thread({
@@ -61,11 +68,13 @@ object MediaLibrary {
 
     private val chatFolders = listOf("whatsapp", "telegram")
 
+    /** Returns `true` if [relativePath] belongs to a messaging app folder (WhatsApp/Telegram). */
     fun chatAudio(relativePath: String?): Boolean {
         val p = relativePath?.lowercase() ?: return false
         return chatFolders.any { p.contains(it) }
     }
 
+    /** Queries up to 5,000 music tracks from [MediaStore], optionally filtering out [chatAudio]. */
     suspend fun songs(context: Context, hideChats: Boolean = FTApp.instance.prefs.hideChatAudio): List<Track> = withContext(Dispatchers.IO) {
         val out = ArrayList<Track>()
         val cols = arrayOf(
@@ -93,11 +102,12 @@ object MediaLibrary {
                     )
                 }
             }
-        }.onFailure { DiagLog.w("Media", "could not read music: ${it.message}") }
+        }.onFailure { DiagLog.w("Media", "Failed to query music tracks from MediaStore | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         lastSongs = out
         out
     }
 
+    /** Queries up to 2,000 albums from [MediaStore], optionally filtered to [keep] album IDs. */
     suspend fun albums(context: Context, keep: Set<Long>? = null): List<Album> = withContext(Dispatchers.IO) {
         val out = ArrayList<Album>()
         val cols = arrayOf(
@@ -119,11 +129,12 @@ object MediaLibrary {
                     )
                 }
             }
-        }.onFailure { DiagLog.w("Media", "could not read albums: ${it.message}") }
+        }.onFailure { DiagLog.w("Media", "Failed to query music albums from MediaStore | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         if (keep != null) lastAlbums = out
         out
     }
 
+    /** Queries up to 2,000 video tracks from [MediaStore] ordered newest-first. */
     suspend fun videos(context: Context): List<Track> = withContext(Dispatchers.IO) {
         val out = ArrayList<Track>()
         val cols = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.TITLE, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DURATION)
@@ -146,11 +157,12 @@ object MediaLibrary {
                     )
                 }
             }
-        }.onFailure { DiagLog.w("Media", "could not read videos: ${it.message}") }
+        }.onFailure { DiagLog.w("Media", "Failed to query videos from MediaStore | error=${it.javaClass.simpleName} message=${it.message ?: "none"}") }
         lastVideos = out
         out
     }
 
+    /** Loads and caches a square thumbnail of [size] px for [uri], supporting coroutine cancellation. */
     suspend fun thumbnail(context: Context, uri: Uri, size: Int): Bitmap? {
         val key = "$uri@$size"
         art.get(key)?.let { return it }
@@ -170,6 +182,7 @@ object MediaLibrary {
         }
     }
 
+    /** Queues low-priority background thumbnail preloads for [uris] that are not already cached or queued. */
     fun prefetch(context: Context, uris: List<Uri>, size: Int) {
         for (uri in uris) {
             val key = "$uri@$size"
@@ -187,9 +200,11 @@ object MediaLibrary {
         }
     }
 
+    /** Returns the preferred [Uri] for loading artwork for [track] (video thumbnail or album art). */
     fun artUri(track: Track): Uri =
         if (track.video || track.albumId <= 0) track.uri else ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, track.albumId)
 
+    /** Loads and JPEG-compresses artwork bytes for [track] (for head-unit metadata), or `null` if unavailable. */
     suspend fun artBytes(context: Context, track: Track, size: Int = 240): ByteArray? {
         val b = thumbnail(context, track.uri, size) ?: thumbnail(context, ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, track.albumId), size)
             ?: return null
@@ -201,12 +216,14 @@ object MediaLibrary {
         }
     }
 
+    /** Clears all cached artwork bitmaps and negative-cache entries. */
     fun forget() {
         art.evictAll()
         synchronized(missing) { missing.clear() }
     }
 }
 
+/** Formats a duration in milliseconds as `m:ss` or `h:mm:ss`. */
 fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val h = total / 3600

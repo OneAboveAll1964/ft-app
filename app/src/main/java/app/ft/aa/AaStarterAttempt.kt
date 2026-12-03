@@ -5,17 +5,32 @@ internal class AaStarterAttempt(private val deadline: Long, private val stopping
     /** Next action the accessibility service should take after inspecting the current UI/server state. */
     enum class Action { WAIT, OPEN_MENU, START, STOP, ON, OFF, LOCKED, FAILED }
 
+    /** True once the Android Auto settings window has been observed in the foreground. */
     var observedAa = false
         private set
     var openedMenu = false
         private set
     var dispatchedToggle = false
         private set
+    private var drivingWindowInterrupted = false
+    private var mayReopenMenu = false
 
+    /** Also used if focus changes between choosing a node and dispatching its click. */
+    fun pauseForDrivingWindow(): Boolean {
+        if (stopping) return false
+        dispatchedToggle = false
+        drivingWindowInterrupted = true
+        mayReopenMenu = true
+        return true
+    }
+
+    /** Returns true once [now] (elapsedRealtime ms) has reached or passed the request deadline. */
     fun expired(now: Long): Boolean = now >= deadline
 
+    /** Maps a timeout at the current progress stage to the most specific diagnostic [AaSwitch.Result]. */
     fun timeoutResult(): AaSwitch.Result = when {
         dispatchedToggle -> AaSwitch.Result.NOT_CONFIRMED
+        drivingWindowInterrupted -> AaSwitch.Result.FOCUS_LOST
         openedMenu && stopping -> AaSwitch.Result.STOP_UNAVAILABLE
         openedMenu -> AaSwitch.Result.START_UNAVAILABLE
         observedAa -> AaSwitch.Result.MENU_UNAVAILABLE
@@ -38,7 +53,8 @@ internal class AaStarterAttempt(private val deadline: Long, private val stopping
         serverOn: Boolean? = null,
         start: Boolean = false,
         stop: Boolean = false,
-        overflow: Boolean = false
+        overflow: Boolean = false,
+        drivingWindow: Boolean = false
     ): Action {
         if (locked) return Action.LOCKED
         if (expired(now)) return Action.FAILED
@@ -50,7 +66,11 @@ internal class AaStarterAttempt(private val deadline: Long, private val stopping
                 else -> Action.WAIT
             }
         }
-        // Once AA was seen, a non-AA foreground window means focus was lost (e.g., user navigated away).
+        if (drivingWindow && pauseForDrivingWindow()) return if (serverOn == true) Action.ON else Action.WAIT
+        if (aaWindow == true && drivingWindowInterrupted) {
+            // Inspect the restored menu first, including its custom labels, or reopen it if closed.
+            drivingWindowInterrupted = false
+        }
         if (aaWindow == false && observedAa) return Action.FAILED
         if (aaWindow == true) observedAa = true
         if (stopping && serverOn == false) return Action.OFF
@@ -61,7 +81,8 @@ internal class AaStarterAttempt(private val deadline: Long, private val stopping
             return if (stopping) Action.STOP else Action.START
         }
         // One click per request: repeated events must never toggle an open menu closed.
-        if (overflow && !openedMenu) {
+        if (overflow && (!openedMenu || mayReopenMenu)) {
+            mayReopenMenu = false
             openedMenu = true
             return Action.OPEN_MENU
         }

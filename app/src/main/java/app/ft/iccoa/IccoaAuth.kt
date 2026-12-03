@@ -18,7 +18,15 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-/** Normal (PIN) ICCOA SignIn. Keys and PIN are scoped to one connection. */
+/**
+ * Normal (PIN) or Quick (pinned car identity) ICCOA SignIn handshake. Keys and PIN are scoped to one connection.
+ *
+ * @property pin Six-digit pairing PIN for Normal auth, or `null` when using [pinnedCarIdentity].
+ * @property clientId Hex client identifier from [IccoaClientProfile].
+ * @property model Device model string advertised to the car.
+ * @property identity Long-lived or connection-scoped P-256 signing key pair.
+ * @property pinnedCarIdentity Uncompressed 64-byte (`X || Y`) P-256 public key of a previously trusted car.
+ */
 class IccoaAuth(private val pin: String?, private val clientId: String, private val model: String,
     private val identity: KeyPair = newKeyPair(), private val pinnedCarIdentity: ByteArray? = null) {
     private val agreement = newKeyPair()
@@ -28,14 +36,20 @@ class IccoaAuth(private val pin: String?, private val clientId: String, private 
     var verifiedCarIdentity: ByteArray? = null
         private set
 
+    /** `true` when authenticating via a previously pinned car identity instead of a PIN. */
     val quick: Boolean get() = pinnedCarIdentity != null
 
     init {
         require((pin == null) == (pinnedCarIdentity != null)) { "Exactly one ICCOA authentication method is required" }
         if (pin != null) require(pin.matches(Regex("[0-9]{6}"))) { "PIN must contain six digits" }
+        // Uncompressed secp256r1 point coordinates (32-byte X + 32-byte Y) without 0x04 prefix.
         if (pinnedCarIdentity != null) require(pinnedCarIdentity.size == 64) { "Invalid pinned car key" }
     }
 
+    /**
+     * Builds the serialized SignIn request payload containing the client's ephemeral ECDH key,
+     * nonce, ECDSA signature, and (for Normal auth) the client identity key and PIN HMAC.
+     */
     fun request(): ByteArray {
         val identityBytes = publicBytes(identity.public as ECPublicKey)
         val agreementBytes = publicBytes(agreement.public as ECPublicKey)
@@ -53,6 +67,12 @@ class IccoaAuth(private val pin: String?, private val clientId: String, private 
         return request.int32(10, 769).string(11, model).toByteArray()
     }
 
+    /**
+     * Verifies the car's SignIn response and derives the 16-byte AES-GCM [IccoaControl.Cipher].
+     *
+     * Throws [IccoaHandshakeException] if the receiver reports an error, PIN MAC verification fails,
+     * the car identity mismatches the pinned key, or the ECDSA agreement signature is invalid.
+     */
     fun accept(response: ByteArray, onProgress: (String) -> Unit = {}): IccoaControl.Cipher {
         onProgress("parse-response")
         val fields = IccoaControl.Fields(response)
@@ -101,18 +121,22 @@ class IccoaAuth(private val pin: String?, private val clientId: String, private 
         } finally { shared.fill(0) }
     }
 
+    /** Builds the encrypted SignIn confirmation payload carrying the local endpoint address. */
     fun confirm(cipher: IccoaControl.Cipher, localAddress: String): ByteArray =
         ProtoWriter().bytes(1, cipher.encrypt("$localAddress:0".toByteArray(Charsets.UTF_8))).toByteArray()
 
     companion object {
+        /** Generates a fresh ephemeral `secp256r1` (P-256) EC key pair. */
         internal fun newKeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").run {
             initialize(ECGenParameterSpec("secp256r1"))
             generateKeyPair()
         }
 
+        /** Encodes an EC public key as 64 raw big-endian bytes (`X || Y`, 32 bytes each). */
         internal fun publicBytes(key: ECPublicKey): ByteArray {
             fun coordinate(value: BigInteger): ByteArray {
                 val encoded = value.toByteArray()
+                // BigInteger may prepend a leading 0x00 sign byte or omit leading zeros; right-align into 32 bytes.
                 return ByteArray(32).also {
                     val size = minOf(encoded.size, 32)
                     encoded.copyInto(it, 32 - size, encoded.size - size)
@@ -121,6 +145,7 @@ class IccoaAuth(private val pin: String?, private val clientId: String, private 
             return coordinate(key.w.affineX) + coordinate(key.w.affineY)
         }
 
+        /** Reconstructs a `secp256r1` [ECPublicKey] from 64 raw `X || Y` coordinate bytes. */
         internal fun publicKey(encoded: ByteArray): ECPublicKey {
             require(encoded.size == 64)
             val parameters = AlgorithmParameters.getInstance("EC").run {
@@ -131,16 +156,20 @@ class IccoaAuth(private val pin: String?, private val clientId: String, private 
             return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, parameters)) as ECPublicKey
         }
 
+        /** Computes the SHA-256 digest of [value]. */
         internal fun sha256(value: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(value)
 
+        /** Computes HMAC-SHA256 over [value] using [key]. */
         internal fun hmac(key: ByteArray, value: ByteArray): ByteArray = Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(key, "HmacSHA256"))
             doFinal(value)
         }
 
+        /** Derives the ICCOA PIN proof MAC keyed by `SHA-256(salt || pin)`. */
         internal fun pinMac(pin: String, message: ByteArray, salt: ByteArray): ByteArray =
             hmac(sha256(salt + pin.toByteArray(Charsets.UTF_8)), message)
 
+        /** RFC 5869 HKDF-SHA256 extract-and-expand returning [size] bytes, zeroing intermediate key material. */
         internal fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, size: Int): ByteArray {
             require(size in 1..(255 * 32))
             val prk = hmac(salt, secret)

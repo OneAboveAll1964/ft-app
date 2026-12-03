@@ -28,9 +28,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Manages Wi-Fi Direct (P2P) discovery, service discovery, group negotiation, and failure
+ * recovery for wireless CarLife connections.
+ *
+ * State and callbacks are driven on the Main looper (matching [WifiP2pManager]'s callback thread).
+ * Supports standard P2P peer joins, direct-SSID joins (when credentials arrive over Bluetooth),
+ * temporary phone-owned groups (`carP2pPhoneGroup`), and automatic GO-intent role alternation
+ * (`carP2pAutoRole`) across retries.
+ */
 @SuppressLint("MissingPermission")
 class CarFinder(private val context: Context, private val prefs: Prefs, private val scope: CoroutineScope) {
+    /** Snapshot of a discovered Wi-Fi Direct peer. */
     data class Peer(val name: String, val address: String, val status: Int, val groupOwner: Boolean)
+    /** Active, verified Wi-Fi Direct group link details. */
     data class Link(val groupOwnerIp: String, val iface: String?, val weAreOwner: Boolean, val name: String)
     private data class ServiceMatch(val address: String, val name: String, val expiresAt: Long)
     private class PhoneGroup(val peer: Peer, val name: String) {
@@ -85,11 +96,14 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     private var joiningAddress = ""
     private var bluetoothAddress = ""
     private var joiningBluetoothAddress = ""
+    /** Monotonic counter bumped whenever the approved transport group or peer identity changes. */
     @Volatile var connectionGeneration = 0L
         private set
     private var groupOwnerAddress = ""
+    /** Bluetooth MAC correlated with the currently joined Wi-Fi Direct peer, if known. */
     var connectedBluetoothAddress = ""
         private set
+    /** P2P MAC address of the currently joined car peer, if matched. */
     var connectedPeerAddress = ""
         private set
     private val locked get() = prefs.carLifeVehicleAddress.orEmpty().isNotBlank()
@@ -115,11 +129,43 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         p.address.equals(connectedPeerAddress, true) && connectedPeerAddress.isNotBlank() ||
         pick(_peers.value)?.address?.equals(p.address, true) == true
 
+    /**
+     * Restores a still-valid role-retry override from the process-wide [roleRetryByPrefs] cache
+     * (surviving `stop()` and `CarFinder` recreation across service restarts within [ROLE_RETRY_TTL_MS]).
+     */
+    private fun restoreSavedRoleRetry(saved: PendingRoleRetry? = validSavedRoleRetry()) {
+        if (saved != null) {
+            roleRetryAddress = saved.peerAddress
+            retryOwnerIntent = saved.ownerIntent
+        } else {
+            roleRetryAddress = ""
+            retryOwnerIntent = defaultOwnerIntent()
+        }
+    }
+
+    private fun validSavedRoleRetry(): PendingRoleRetry? {
+        if (!prefs.carP2pAutoRole) {
+            roleRetryByPrefs.remove(prefs)
+            return null
+        }
+        val saved = roleRetryByPrefs[prefs] ?: return null
+        if (SystemClock.elapsedRealtime() >= saved.expiresAt) {
+            roleRetryByPrefs.remove(prefs)
+            return null
+        }
+        return saved
+    }
+
     /** A new RFCOMM caller must announce its own group; never reuse an earlier caller's name. */
     fun beginBluetoothExchange(address: String) {
         if (!bluetoothAddress.equals(address, true)) {
+            val previousBt = bluetoothAddress
+            val saved = validSavedRoleRetry()
             bluetoothGeneration++
-            resetRoleRetry()
+            val sameCallerAcrossRestart = previousBt.isBlank() && saved != null &&
+                (saved.bluetoothAddress.isBlank() || saved.bluetoothAddress.equals(address, true))
+            if (sameCallerAcrossRestart) restoreSavedRoleRetry(saved)
+            else resetRoleRetry(clearSaved = true)
             phoneGroupTriedFor = ""
         }
         bluetoothAddress = address
@@ -166,18 +212,23 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     var onRetryReady: (suspend (groupKept: Boolean) -> Boolean)? = null
     var onJoinTimeout: ((seconds: Int) -> Unit)? = null
 
+    /**
+     * Initializes [WifiP2pManager] channel, registers P2P state/peer/connection receivers,
+     * starts the periodic discovery loop, and checks for an already-formed group.
+     */
     fun start() {
         val m = manager
         if (m == null) {
-            DiagLog.w(tag, "WiFi Direct unavailable on this device")
+            DiagLog.w(tag, "Wi-Fi Direct is unavailable on this device")
             return
         }
         if (channel != null || receiver != null) return
+        restoreSavedRoleRetry()
         lifecycle++
         val life = lifecycle
         val ch = openChannel()
         if (ch == null) {
-            DiagLog.w(tag, "WiFi Direct channel could not be created")
+            DiagLog.w(tag, "Could not create Wi-Fi Direct channel")
             return
         }
         channel = ch
@@ -225,7 +276,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         made = runCatching {
             m.initialize(context, Looper.getMainLooper()) {
                 if (lifecycle != life || channel !== made) return@initialize
-                DiagLog.w(tag, "WiFi Direct channel lost, opening it again")
+                DiagLog.w(tag, "Wi-Fi Direct channel was lost, reopening")
                 cancelAttempt()
                 _peers.value = emptyList()
                 peersVersion++
@@ -268,28 +319,37 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         if (phoneGroup != null) return
         val name = connecting ?: return
         val p = theCar(_peers.value) ?: Peer(name, joiningAddress, WifiP2pDevice.FAILED, false)
-        val why = "Wi-Fi Direct group creation failed (reason=$reason: ${P2pDiagnostics.failureReasonName(reason)})"
+        val why = "group creation failed (reason=$reason: ${P2pDiagnostics.failureReasonName(reason)})"
         joiningRoleGeneration?.let { planRoleRetry(joiningAddress, joiningOwnerIntent, it, why) }
         restart(p, why)
     }
 
-    private fun resetRoleRetry() {
+    private fun intentName(intent: Int) = if (intent == 15) "phone_owner" else "car_owner"
+
+    private fun resetRoleRetry(clearSaved: Boolean = false) {
         roleRetryAddress = ""
         retryOwnerIntent = defaultOwnerIntent()
+        if (clearSaved) roleRetryByPrefs.remove(prefs)
     }
 
     private fun planRoleRetry(address: String, ownerIntent: Int, generation: Long, reason: String = "join timeout") {
         if (prefs.carP2pAutoRole && address.isNotBlank() && generation == bluetoothGeneration) {
             roleRetryAddress = address
             retryOwnerIntent = if (ownerIntent == 0) 15 else 0
+            roleRetryByPrefs[prefs] = PendingRoleRetry(
+                peerAddress = address,
+                bluetoothAddress = bluetoothAddress,
+                ownerIntent = retryOwnerIntent,
+                expiresAt = SystemClock.elapsedRealtime() + ROLE_RETRY_TTL_MS
+            )
             val roleHint = if (retryOwnerIntent == 15) "will try phone as group owner" else "will let car be group owner"
-            DiagLog.i(tag, "role retry: ownerIntent=$ownerIntent -> $retryOwnerIntent ($roleHint) after $reason")
-        } else resetRoleRetry()
+            DiagLog.i(tag, "Switching Wi-Fi Direct group owner preference for next retry ($roleHint) | prevIntent=$ownerIntent(${intentName(ownerIntent)}) nextIntent=$retryOwnerIntent(${intentName(retryOwnerIntent)}) reason=\"$reason\"")
+        } else resetRoleRetry(clearSaved = true)
     }
 
     private fun cancelAttempt() {
         cancelOwnerDiscovery()
-        resetRoleRetry()
+        resetRoleRetry(clearSaved = false)
         attempt++
         busyProbe?.cancel()
         busyProbe = null
@@ -327,17 +387,19 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         awaitingFreshPeers = false
     }
 
+    /** Begins periodic Wi-Fi Direct peer/service discovery if not already searching. */
     fun search() {
         if (searching) return
         searching = true
         searchStartedAt = android.os.SystemClock.elapsedRealtime()
-        DiagLog.i(tag, "WiFi Direct search started")
+        DiagLog.i(tag, "Started Wi-Fi Direct peer discovery")
         val life = lifecycle
         scope.launch(Dispatchers.Main) {
             if (lifecycle == life && receiver != null && recovery == null && groupProbe == null && _link.value == null && connecting == null) discover()
         }
     }
 
+    /** Queries Android's current P2P connection state to adopt or re-verify an existing group. */
     fun checkExisting() {
         val m = manager ?: return
         val ch = channel ?: return
@@ -367,19 +429,23 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         if (!narrowNoted) {
             narrowNoted = true
             val label = targetName.trim().ifBlank { "the car" }
-            DiagLog.i(tag, "WiFi Direct: '$label' has not appeared in the current scan yet, also checking common car channels (${NARROW.joinToString()} MHz)")
+            DiagLog.i(tag, "'$label' has not appeared in full-band scan yet, also scanning common car 5 GHz channels | channelsMhz=${NARROW.joinToString(",")}")
         }
         runCatching {
             m.discoverPeersOnSpecificFrequency(ch, mhz, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() = Unit
-                override fun onFailure(reason: Int) { DiagLog.d(tag, "search on $mhz MHz failed reason=$reason (${failureName(reason)})") }
+                override fun onFailure(reason: Int) { DiagLog.d(tag, "Single-channel Wi-Fi Direct scan failed | freqMhz=$mhz reason=$reason(${failureName(reason)})") }
             })
-        }.onFailure { DiagLog.d(tag, "search on $mhz MHz not possible: ${it.message}") }
+        }.onFailure { DiagLog.d(tag, "Single-channel Wi-Fi Direct scan unavailable | freqMhz=$mhz error=${it.message ?: it.javaClass.simpleName}") }
     }
 
     private fun wantsServices(): Boolean {
         val want = targetName.trim()
-        return want.startsWith("_") || (want.isEmpty() && android.os.SystemClock.elapsedRealtime() - searchStartedAt > SERVICES_AFTER_MS)
+        if (want.startsWith("_")) return true
+        if (!searching) return false
+        val waited = android.os.SystemClock.elapsedRealtime() - searchStartedAt
+        if (want.isEmpty()) return waited > SERVICES_AFTER_MS
+        return busyStreak == 0 && waited > NARROW_AFTER_MS && pick(_peers.value) == null
     }
 
     private fun discoverServices() {
@@ -395,7 +461,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
                         if (current(ch, life) && device != null && (prefs.showOtherDevicesInLogs ||
                                 visible(Peer(device.deviceName.orEmpty(), device.deviceAddress.orEmpty(), device.status, device.isGroupOwner)))) {
                             val key = "txt|${device.deviceAddress}|$domain"
-                            if (servicesSeen.add(key)) DiagLog.i(tag, "WiFi Direct service record from '${device.deviceName}': $domain")
+                            if (servicesSeen.add(key)) DiagLog.i(tag, "Received Wi-Fi Direct DNS-SD TXT record from peer | peer='${device.deviceName}' domain=$domain")
                         }
                     })
                 m.setUpnpServiceResponseListener(ch) { names, device ->
@@ -405,13 +471,13 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
                 m.addServiceRequest(ch, android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest.newInstance(), null)
                 m.addServiceRequest(ch, android.net.wifi.p2p.nsd.WifiP2pUpnpServiceRequest.newInstance(), null)
                 servicesChannel = ch
-                DiagLog.i(tag, "WiFi Direct: also looking for the car's CarLife service, not only its name")
-            }.onFailure { DiagLog.w(tag, "WiFi Direct service search could not start: ${it.message}") }
+                DiagLog.i(tag, "Enabled Wi-Fi Direct service discovery (DNS-SD and UPnP) alongside peer search")
+            }.onFailure { DiagLog.w(tag, "Could not register Wi-Fi Direct service discovery | error=${it.message ?: it.javaClass.simpleName}") }
         }
         m.discoverServices(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() = Unit
             override fun onFailure(reason: Int) {
-                DiagLog.d(tag, "discoverServices failed reason=$reason (${failureName(reason)})")
+                DiagLog.d(tag, "Wi-Fi Direct service discovery request failed | reason=$reason(${failureName(reason)})")
                 if (reason == WifiP2pManager.NO_SERVICE_REQUESTS) servicesChannel = null
             }
         })
@@ -429,9 +495,9 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         val match = matchesService(base)
         val peer = Peer(d.deviceName.orEmpty(), d.deviceAddress.orEmpty(), d.status, d.isGroupOwner)
         val key = "${d.deviceAddress}|$instance"
-        if ((match || visible(peer)) && servicesSeen.add(key)) DiagLog.i(tag, "WiFi Direct $kind service '$instance' $type from '${d.deviceName}' (${d.deviceAddress})")
-        if (!enabled || recovery != null || groupProbe != null || _link.value != null || connecting != null || !match) return
-        DiagLog.i(tag, "WiFi Direct: '${d.deviceName}' (${d.deviceAddress}) offers the car's service '$base', joining it")
+        if ((match || visible(peer)) && servicesSeen.add(key)) DiagLog.i(tag, "Discovered Wi-Fi Direct service from peer | kind=$kind instance='$instance' type='$type' peer='${d.deviceName}' addr=${d.deviceAddress}")
+        if (!armed || !enabled || recovery != null || groupProbe != null || _link.value != null || connecting != null || !match) return
+        DiagLog.i(tag, "Peer offers matching CarLife service, connecting now | peer='${d.deviceName}' addr=${d.deviceAddress} service='$base'")
         connect(peer, serviceName = base)
     }
 
@@ -440,9 +506,9 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         val sig = "${d.deviceName}|${d.status}|${d.isGroupOwner}"
         if (peerDetails[d.deviceAddress] == sig) return
         peerDetails[d.deviceAddress ?: return] = sig
-        DiagLog.d(tag, "WiFi Direct device '${d.deviceName}' ${d.deviceAddress} ${statusName(d.status)} owner=${d.isGroupOwner} type=${d.primaryDeviceType} " +
-            "push-button=${d.wpsPbcSupported()} keypad=${d.wpsKeypadSupported()} display=${d.wpsDisplaySupported()} services=${d.isServiceDiscoveryCapable}" +
-            if (Build.VERSION.SDK_INT >= 30) " wfd=${d.wfdInfo?.let { "on=${it.isEnabled} type=${it.deviceType}" } ?: "none"}" else "")
+        DiagLog.d(tag, "Wi-Fi Direct peer details updated | name='${d.deviceName}' addr=${d.deviceAddress} status=${d.status}(${statusName(d.status)}) owner=${d.isGroupOwner} type=${d.primaryDeviceType} " +
+            "pbc=${d.wpsPbcSupported()} keypad=${d.wpsKeypadSupported()} display=${d.wpsDisplaySupported()} services=${d.isServiceDiscoveryCapable}" +
+            if (Build.VERSION.SDK_INT >= 30) " wfd=${d.wfdInfo?.let { "on=${it.isEnabled},type=${it.deviceType}" } ?: "none"}" else "")
     }
 
     private fun discover() {
@@ -453,15 +519,16 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         m.discoverPeers(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 if (!current(ch, life)) return
-                if (busyStreak > 0) DiagLog.i(tag, "WiFi Direct searching again after $busyStreak refusals")
+                if (busyStreak > 0) DiagLog.i(tag, "Wi-Fi Direct peer discovery resumed after BUSY refusals | refusals=$busyStreak")
                 busyStreak = 0
             }
 
             override fun onFailure(reason: Int) {
                 if (!current(ch, life)) return
                 if (reason == WifiP2pManager.BUSY) busyStreak++
-                DiagLog.w(tag, "discoverPeers failed reason=$reason (${failureName(reason)})" +
-                    if (reason == WifiP2pManager.BUSY && busyStreak == 3) "; checking for unfinished WiFi Direct negotiation; hotspot or another app can also keep discovery busy" else "")
+                DiagLog.w(tag, "Wi-Fi Direct peer discovery failed" +
+                    (if (reason == WifiP2pManager.BUSY && busyStreak == 3) ", checking for an unfinished negotiation (hotspot or casting can also keep P2P busy)" else "") +
+                    " | reason=$reason(${failureName(reason)}) busyStreak=$busyStreak")
                 if (reason == WifiP2pManager.BUSY && busyStreak >= 3) recoverBusyDiscovery()
             }
         })
@@ -501,9 +568,9 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
                     }
                 }
             } catch (e: SecurityException) {
-                DiagLog.w(tag, "busy discovery state query permission denied: ${e.javaClass.simpleName}")
+                DiagLog.w(tag, "Permission denied while checking busy Wi-Fi Direct state | error=${e.javaClass.simpleName}")
             } catch (e: IllegalArgumentException) {
-                DiagLog.w(tag, "busy discovery state query unavailable: ${e.javaClass.simpleName}")
+                DiagLog.w(tag, "Unable to query busy Wi-Fi Direct state | error=${e.javaClass.simpleName}")
             } finally {
                 info.cancel()
                 network.cancel()
@@ -598,6 +665,11 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         }
     }
 
+    /**
+     * Reconciles a formed Wi-Fi Direct group ([info]) against expected peer/Bluetooth identity,
+     * handling temporary phone-owned invitations, role-client wait checks, and group snapshots
+     * before publishing a verified [Link] and bumping [connectionGeneration].
+     */
     private fun onGroup(info: WifiP2pInfo) {
         val m = manager ?: return
         val ch = channel ?: return
@@ -730,7 +802,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             cancelGroupProbe()
             failures = 0
             joiningRoleGeneration = null
-            resetRoleRetry()
+            resetRoleRetry(clearSaved = true)
             phoneGroupTriedFor = ""
             _link.value = l
             if (transportChanged) {
@@ -759,6 +831,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         return p
     }
 
+    /** Matches discovered peers or cached DNS-SD/UPnP service announcements against the target car. */
     private fun autoMatch(ps: List<Peer>) {
         if (!enabled || recovery != null || groupProbe != null || _link.value != null || connecting != null) return
         val want = targetName.trim()
@@ -785,6 +858,12 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         when (target.status) {
             WifiP2pDevice.INVITED -> {
                 // Discovery can still report INVITED after cleanup has finished.
+                val saved = validSavedRoleRetry()
+                if (saved != null) {
+                    if (roleRetryAddress.isBlank()) restoreSavedRoleRetry(saved)
+                } else if (roleRetryAddress.isNotBlank()) {
+                    resetRoleRetry(clearSaved = true)
+                }
                 val retryRole = prefs.carP2pAutoRole && roleRetryAddress.equals(target.address, true)
                 val retryPhoneGroupMode = prefs.carP2pPhoneGroup && failures > 0
                 if (armed && (retryRole || retryPhoneGroupMode)) {
@@ -807,9 +886,14 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         }
     }
 
+    /** True if [name] is currently joined, being joined, or visible in the latest peer list. */
     fun inSight(name: String): Boolean =
         _link.value != null || connecting != null || theCar(_peers.value, name) != null
 
+    /**
+     * Records the P2P group [name] announced over Bluetooth and starts joining it—preferring
+     * [directNetwork] credentials if provided and not yet tried, otherwise matching peers.
+     */
     fun connectByName(name: String, directNetwork: CarWirelessSetup.P2pNetworkInfo? = null) {
         announcedName = name
         awaitingRetryAnnouncement = false
@@ -881,6 +965,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         return true
     }
 
+    /**
+     * Triggers a manual retry: keeps an already-joined Wi-Fi Direct group if possible, or tears
+     * down and restarts discovery/negotiation with role alternation when configured.
+     */
     fun retry() {
         armed = true
         search()
@@ -904,6 +992,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         restart(p, "manual retry requested")
     }
 
+    /** Initiates a Wi-Fi Direct join to [p] using peer-address config (or temporary phone group). */
     fun connect(p: Peer) = connect(p, serviceName = null)
 
     private fun connect(p: Peer, serviceName: String?) {
@@ -931,8 +1020,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             createPhoneGroup(m, ch, p, life, id, maxOf(timeoutMs, JoinWatch.GIVE_UP_MS))
             return
         }
+        if (validSavedRoleRetry() == null && roleRetryAddress.isNotBlank()) resetRoleRetry(clearSaved = true)
+        else if (roleRetryAddress.isBlank()) restoreSavedRoleRetry()
         if (!prefs.carP2pAutoRole || !roleRetryAddress.equals(p.address, true)) {
-            resetRoleRetry()
+            resetRoleRetry(clearSaved = true)
             if (prefs.carP2pAutoRole && p.groupOwner) retryOwnerIntent = 0
         }
         val ownerIntent = retryOwnerIntent
@@ -958,6 +1049,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         })
     }
 
+    // Creates a non-persistent GO group on the phone and then invites the car peer into it.
     private fun createPhoneGroup(
         m: WifiP2pManager, ch: WifiP2pManager.Channel, p: Peer, life: Long, id: Long, timeoutMs: Long
     ) {
@@ -1041,17 +1133,64 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         return cfg
     }
 
+    /** Only a fresh negative group reply and a fresh INVITED peer can confirm a stalled join. */
+    private suspend fun invitationStillPending(p: Peer): Boolean {
+        val m = manager ?: return false
+        val ch = channel ?: return false
+        val version = groupVersion
+        return try {
+            withTimeoutOrNull(1_000L) {
+                val info = CompletableDeferred<WifiP2pInfo?>()
+                val invited = CompletableDeferred<Boolean>()
+                m.requestConnectionInfo(ch) { info.complete(it) }
+                m.requestPeers(ch) { list ->
+                    invited.complete(list.deviceList.any { it.deviceAddress.equals(p.address, true) && it.status == WifiP2pDevice.INVITED })
+                }
+                val group = info.await() ?: return@withTimeoutOrNull false
+                if (version != groupVersion) return@withTimeoutOrNull false
+                if (group.groupFormed) {
+                    onGroup(group)
+                    return@withTimeoutOrNull false
+                }
+                invited.await() && version == groupVersion && groupProbe == null && !NetUtil.p2pGroupUp()
+            } == true
+        } catch (e: SecurityException) {
+            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
+            false
+        } catch (e: IllegalArgumentException) {
+            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     private fun watch(p: Peer, timeoutMs: Long, ownerIntent: Int = 0) {
         watchdog?.cancel()
         val id = attempt
         val roleGeneration = bluetoothGeneration
         watchdog = scope.launch(Dispatchers.Main) {
+            var nextProbeMs = 10_000L
+            var previouslyInvited = false
             while (isActive && attempt == id && _link.value == null && connecting == p.name) {
                 val waited = android.os.SystemClock.elapsedRealtime() - attemptAt
                 val status = _peers.value.firstOrNull { it.address.equals(p.address, true) }?.status
                 // AVAILABLE may still be the discovery snapshot from before connect().
                 // Peer status alone does not establish that the car rejected this join.
-                when (if (groupProbe != null) JoinWatch.Next.WAIT else JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, NetUtil.p2pGroupUp(), timeoutMs)) {
+                val interfaceUp = NetUtil.p2pGroupUp()
+                if (groupProbe != null || interfaceUp || status == WifiP2pDevice.CONNECTED) previouslyInvited = false
+                var stalled = false
+                if (waited >= nextProbeMs && waited < timeoutMs && groupProbe == null) {
+                    nextProbeMs = (waited / 5_000L + 1) * 5_000L
+                    val invited = invitationStillPending(p)
+                    stalled = previouslyInvited && invited
+                    previouslyInvited = invited
+                    DiagLog.d(tag, "join attempt=$id progress check elapsed=${waited}ms pendingInvitation=$invited")
+                }
+                val decision = when {
+                    groupProbe != null -> JoinWatch.Next.WAIT
+                    stalled -> JoinWatch.Next.RETRY
+                    else -> JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, interfaceUp, timeoutMs)
+                }
+                when (decision) {
                     JoinWatch.Next.RETRY -> {
                         DiagLog.w(tag, "join attempt=$id timed out after ${waited}ms peerStatus=${status?.let(::statusName) ?: "not in latest list"} " +
                             "groupInterfaceUp=${NetUtil.p2pGroupUp()}")
@@ -1067,6 +1206,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         }
     }
 
+    /**
+     * Tears down any half-formed P2P group/connection, optionally renews the P2P channel after
+     * repeated failures, waits for the car's fresh Bluetooth Wi-Fi announcement, and restarts discovery.
+     */
     private fun restart(p: Peer, why: String) {
         val m = manager ?: return
         val ch = channel ?: return
@@ -1274,6 +1417,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         DiagLog.i(tag, "WiFi Direct channel renewed after $failures failed joins")
     }
 
+    /**
+     * Stops P2P discovery, unregisters receivers/diagnostics, resets state, and closes the
+     * [WifiP2pManager.Channel]—cancelling any pending join or tearing down a temporary phone group.
+     */
     fun stop() {
         val pendingJoin = _link.value == null && (connecting != null || recovery != null)
         val temporary = phoneGroup
@@ -1349,5 +1496,19 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         WifiP2pDevice.FAILED -> "failed"
         WifiP2pDevice.AVAILABLE -> "available"
         else -> "unavailable"
+    }
+
+    companion object {
+        private const val ROLE_RETRY_TTL_MS = 120_000L
+
+        private data class PendingRoleRetry(
+            val peerAddress: String,
+            val bluetoothAddress: String,
+            val ownerIntent: Int,
+            val expiresAt: Long
+        )
+
+        private val roleRetryByPrefs =
+            java.util.Collections.synchronizedMap(java.util.WeakHashMap<Prefs, PendingRoleRetry>())
     }
 }

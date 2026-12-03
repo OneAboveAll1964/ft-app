@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.interfaces.RSAPublicKey
 
+/** Single framed packet exchanged over the ADB transport protocol. */
 data class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray) {
     override fun equals(other: Any?): Boolean =
         other is AdbMessage && command == other.command && arg0 == other.arg0 && arg1 == other.arg1 &&
@@ -13,7 +14,12 @@ data class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val payloa
     override fun hashCode(): Int = command * 31 + arg0 * 17 + arg1 * 13 + payload.contentHashCode()
 }
 
+/**
+ * Low-level ADB wire framing, RSA public-key serialization, PKCS#1 signing-block construction,
+ * and `shell,v2` stream demultiplexing.
+ */
 object AdbWire {
+    // 4-byte ASCII command constants packed in little-endian order.
     const val CNXN = 0x4E584E43
     const val AUTH = 0x48545541
     const val OPEN = 0x4E45504F
@@ -32,19 +38,23 @@ object AdbWire {
 
     const val KEY_SIZE = 2048
     const val MODULUS_BYTES = KEY_SIZE / 8
+    /** Size of Android's serialized `RSAPublicKey` struct (4 + 4 + 256 + 256 + 4 bytes). */
     const val BLOB_SIZE = 524
 
+    // ASN.1 DER DigestInfo prefix for SHA-1, prepended to the 20-byte ADB challenge token.
     private val SHA1_PREFIX = byteArrayOf(
         0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
         0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
     )
 
+    /** Computes the unsigned byte sum used as the ADB packet payload checksum. */
     fun checksum(payload: ByteArray): Int {
         var sum = 0
         for (byte in payload) sum += byte.toInt() and 0xFF
         return sum
     }
 
+    /** Serializes [message] with a 24-byte little-endian ADB header and payload. */
     fun frame(message: AdbMessage): ByteArray {
         val buffer = ByteBuffer.allocate(HEADER + message.payload.size).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(message.command)
@@ -57,12 +67,14 @@ object AdbWire {
         return buffer.array()
     }
 
+    /** Unpacks the 6 little-endian 32-bit integers of an ADB packet header. */
     fun readHeader(header: ByteArray): IntArray {
         require(header.size >= HEADER) { "short adb header" }
         val buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         return IntArray(6) { buffer.int }
     }
 
+    /** Verifies header length, command magic complement (`command == ~magic`), and payload bounds. */
     fun headerValid(fields: IntArray): Boolean =
         fields.size == 6 && fields[0] == fields[5].inv() && fields[3] in 0..MAX_DATA
 
@@ -78,10 +90,13 @@ object AdbWire {
 
     fun close(localId: Int, remoteId: Int): AdbMessage = AdbMessage(CLSE, localId, remoteId, ByteArray(0))
 
+    /** Encodes [key] into Android's `RSAPublicKey` binary struct (modulus, Montgomery R^2, n0inv, exponent). */
     fun publicKeyBlob(key: RSAPublicKey): ByteArray {
         val modulus = key.modulus
         val word = BigInteger.ONE.shiftLeft(32)
+        // n0inv = -N^(-1) mod 2^32 for Montgomery multiplication in libcrypto_utils.
         val n0inv = word.subtract(modulus.mod(word).modInverse(word)).toLong().toInt()
+        // rr = (2^KEY_SIZE)^2 mod N.
         val rr = BigInteger.ZERO.setBit(KEY_SIZE).modPow(BigInteger.valueOf(2), modulus)
         val buffer = ByteBuffer.allocate(BLOB_SIZE).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(MODULUS_BYTES / 4)
@@ -92,11 +107,13 @@ object AdbWire {
         return buffer.array()
     }
 
+    /** Encodes [key] and [name] into a NUL-terminated `adbkey.pub` authorization line. */
     fun publicKeyLine(key: RSAPublicKey, name: String): ByteArray {
         val encoded = java.util.Base64.getEncoder().encodeToString(publicKeyBlob(key))
         return ("$encoded $name\u0000").toByteArray()
     }
 
+    /** Builds a 256-byte EMSA-PKCS1-v1_5 padded block (`00 01 FF.. 00 DigestInfo`) for raw RSA signing. */
     fun signingBlock(token: ByteArray): ByteArray {
         val digest = SHA1_PREFIX + token
         val padding = MODULUS_BYTES - digest.size - 3
@@ -120,11 +137,13 @@ object AdbWire {
             if (length < 0 || length > buffer.remaining()) break
             val data = ByteArray(length)
             buffer.get(data)
+            // Packet IDs 1 (stdout) and 2 (stderr) carry process output; ignore exit/control packets.
             if (kind == 1 || kind == 2) out.write(data)
         }
         return String(out.toByteArray())
     }
 
+    // Strips any leading BigInteger sign byte and reverses into fixed MODULUS_BYTES little-endian order.
     internal fun littleEndian(value: BigInteger): ByteArray {
         val big = value.toByteArray()
         val trimmed = if (big.size > MODULUS_BYTES) big.copyOfRange(big.size - MODULUS_BYTES, big.size) else big

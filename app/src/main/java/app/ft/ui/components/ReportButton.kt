@@ -24,6 +24,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/**
+ * Action icon button that generates a diagnostic ZIP archive via [DiagReport], saves a copy
+ * to Downloads, and opens the Android share sheet. Shows an inline progress spinner while building.
+ */
 @Composable
 fun ReportButton() {
     val context = LocalContext.current
@@ -46,6 +50,7 @@ fun ReportButton() {
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .putExtra(Intent.EXTRA_SUBJECT, report.name)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Use FLAG_ACTIVITY_NEW_TASK in case context is not an Activity or chooser launches externally.
             runCatching { context.startActivity(Intent.createChooser(send, context.getString(R.string.report_send)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }

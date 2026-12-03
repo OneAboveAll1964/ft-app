@@ -34,6 +34,10 @@ import app.ft.core.Lang
 import app.ft.core.Language
 import app.ft.core.Looks
 
+/**
+ * Phone-app appearance settings: classic/modern UI style, language override, light/dark/auto
+ * theme mode, and (on Android 13+) a shortcut to pin FT's Quick Settings tile.
+ */
 @Composable
 fun LookSettings() {
     val modern by app.ft.core.PhoneStyle.modern.collectAsState()
@@ -91,6 +95,7 @@ fun LookSettings() {
     }
 }
 
+/** Returns each language in its native script so users can always recognize their own language. */
 @Composable
 private fun name(l: Language): String = when (l) {
     Language.SYSTEM -> stringResource(R.string.look_language_system)

@@ -14,6 +14,11 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 
+/**
+ * Single- or limited-line text composable that automatically scales down its font size in `0.5.sp`
+ * increments from [style]'s font size (defaulting to `14.sp` if unspecified) down to [smallest]
+ * so the text fits within [maxLines] without clipping.
+ */
 @Composable
 fun FitText(
     text: String,
@@ -24,6 +29,7 @@ fun FitText(
     color: Color = Color.Unspecified,
     align: TextAlign? = null
 ) {
+    // Prefer explicit color, then style color, falling back to the ambient Material content color.
     val tint = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } }
     val largest = if (style.fontSize.isSpecified) style.fontSize else 14.sp
     BasicText(

@@ -70,12 +70,15 @@ class IccoaSession(
     private val trustedPin by lazy { IccoaTrustedPin(context, vehicleProfileId) }
     private val trustedCarKey by lazy { IccoaTrustedCarKey(context, vehicleProfileId) }
     @Volatile private var current: Attempt? = null
+    /** Active session key for encrypting/decrypting ICCOA control and UIBC payloads, if authenticated. */
     val cipher: IccoaControl.Cipher? get() = current?.cipher
 
+    /** Isolated state, threads, and Android resources for a single connection attempt. */
     private class Attempt(val profile: IccoaClientProfile) {
         val clientId get() = profile.id
         val resources = mutableListOf<Closeable>()
         val workers = Executors.newCachedThreadPool { Thread(it, "ICCOA-session") }
+        // Single-threaded bounded writers preserve frame ordering and prevent unbounded buffering.
         val controlSender = sender("ICCOA-control-send", 32)
         val audioSender = sender("ICCOA-audio-send", 8)
         val sequence = AtomicInteger(1000)
@@ -114,6 +117,7 @@ class IccoaSession(
         }
     }
 
+    /** Begins a new GATT -> Wi-Fi AP -> TCP auth connection attempt to the BLE peer at [address]. */
     @Synchronized fun start(address: String) {
         stop()
         val attempt = Attempt(IccoaClientProfile.load(context))
@@ -182,6 +186,7 @@ class IccoaSession(
         }
     }
 
+    /** Submits a 6-digit car-displayed [pin] over GATT CLIENT_INFO to perform NORMAL pairing. */
     fun submitPin(pin: String) {
         val attempt = current ?: return
         post(attempt) {
@@ -236,10 +241,13 @@ class IccoaSession(
         close(attempt)
     }
 
+    /** Decrypts an encrypted UIBC input event payload using the session cipher. */
     fun decryptInput(body: ByteArray): ByteArray =
         (cipher ?: error("ICCOA authentication is not complete")).decryptUibc(body)
 
+    /** Queues an encrypted protobuf control message on category 1. */
     fun sendControl(method: Int, body: ByteArray): Boolean = current?.let { send(it, 1, method, body, 1) } ?: false
+    /** Queues an encrypted audio message on category 4 (drops silently under queue saturation). */
     fun sendAudio(method: Int, body: ByteArray): Boolean = current?.let { send(it, 4, method, body, 0) } ?: false
 
     private fun send(attempt: Attempt, category: Int, method: Int, body: ByteArray, format: Int): Boolean {
@@ -257,12 +265,19 @@ class IccoaSession(
                     socket.getOutputStream().run { write(frame); flush() }
                     if (category == 1 && method == 1 && !attempt.firstHeartbeatWritten) {
                         attempt.firstHeartbeatWritten = true
-                        DiagLog.i("ICCOA", "CONTROL first-heartbeat written")
+                        DiagLog.i("ICCOA", "Sent first control-channel heartbeat to car | category=$category method=$method")
                     } else if (category == 1 && method != 1) {
-                        DiagLog.i("ICCOA", "CONTROL written method=$method bytes=${copy.size}")
+                        val methodName = controlMethodName(method)
+                        val text = "Sent control message ($methodName) to car | method=$method ($methodName) bytes=${copy.size}"
+                        if (method == 27) DiagLog.d("ICCOA", text) else DiagLog.i("ICCOA", text)
                     }
                 } catch (e: Exception) {
-                    if (active(attempt)) DiagLog.w("ICCOA", "SEND category=$category method=$method ${IccoaTransportError.describe(e)}")
+                    val lane = when (category) {
+                        1 -> "control"
+                        4 -> "audio"
+                        else -> "unknown"
+                    }
+                    if (active(attempt)) DiagLog.w("ICCOA", "Failed to send $lane message to car, closing session | category=$category ($lane) method=$method ${IccoaTransportError.describe(e)}")
                     fail(attempt, localizedContext.getString(R.string.iccoa_msg_channel_closed, category, e.javaClass.simpleName), closeReason = IccoaFailurePolicy.channel(e))
                 } finally {
                     copy.fill(0)
@@ -281,24 +296,29 @@ class IccoaSession(
     private fun bluetoothCallback(attempt: Attempt) = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = post(attempt) {
             if (gatt !== attempt.gatt) return@post
-            DiagLog.i("ICCOA", "GATT connection status=$status state=$newState")
+            val statusName = gattStatusName(status)
+            val stateName = gattStateName(newState)
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                DiagLog.i("ICCOA", "Bluetooth GATT connected, requesting MTU and service discovery | status=$status ($statusName) state=$newState ($stateName)")
                 if (!gatt.requestMtu(512)) discover(attempt, gatt)
                 later(attempt, 2_000) { discover(attempt, gatt) }
             } else if (!attempt.wifiRequested && (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED)) {
+                DiagLog.i("ICCOA", "Bluetooth GATT disconnected or failed before Wi-Fi handoff, closing session | status=$status ($statusName) state=$newState ($stateName)")
                 fail(attempt, localizedContext.getString(R.string.iccoa_msg_bluetooth_closed, status), closeReason = IccoaCloseReason.TRANSPORT_FAILURE)
+            } else {
+                DiagLog.i("ICCOA", "Bluetooth GATT state changed after Wi-Fi handoff | status=$status ($statusName) state=$newState ($stateName)")
             }
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = post(attempt) {
             if (gatt !== attempt.gatt) return@post
-            DiagLog.i("ICCOA", "GATT MTU=$mtu status=$status")
+            DiagLog.i("ICCOA", "Negotiated Bluetooth GATT MTU, starting service discovery | mtu=$mtu status=$status (${gattStatusName(status)})")
             discover(attempt, gatt)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = post(attempt) {
             if (gatt !== attempt.gatt || attempt.servicesHandled) return@post
-            DiagLog.i("ICCOA", "GATT services status=$status")
+            DiagLog.i("ICCOA", "Bluetooth GATT service discovery completed | status=$status (${gattStatusName(status)})")
             try {
                 require(status == BluetoothGatt.GATT_SUCCESS)
                 val service = gatt.getService(SERVICE) ?: error("ICCOA service missing")
@@ -309,12 +329,12 @@ class IccoaSession(
                 // The observed Carlink bootstrap enables local notification routing and
                 // proceeds directly to CLIENT_INFO. XA60 stalls on the extra CCCD write;
                 // do not introduce an ATT operation absent from that exchange.
-                DiagLog.i("ICCOA", "GATT ICCOA channel ready; checking remembered-car credentials")
+                DiagLog.i("ICCOA", "ICCOA GATT channel ready, checking for remembered-car credentials")
                 val pinned = if (tryRememberedPin && !forceCurrentPin && trustedCarName.isNotBlank())
                     trustedCarKey.load(attempt.profile.id, trustedCarName) else null
                 if (pinned != null) {
                     attempt.pinReady = true
-                    DiagLog.i("ICCOA", "Quick Auth: pinned OEM car identity; no saved PIN replay")
+                    DiagLog.i("ICCOA", "Found pinned car identity, starting pinless Quick Auth over Bluetooth")
                     submitQuick(attempt, pinned)
                 } else requestPin(attempt)
             } catch (e: Exception) { fail(attempt, localizedContext.getString(R.string.iccoa_msg_no_channel, e.javaClass.simpleName)) }
@@ -322,7 +342,7 @@ class IccoaSession(
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = post(attempt) {
             if (gatt !== attempt.gatt) return@post
-            DiagLog.i("ICCOA", "GATT characteristic write uuid=${characteristic.uuid} status=$status")
+            DiagLog.i("ICCOA", "Completed Bluetooth GATT characteristic write | uuid=${characteristic.uuid} status=$status (${gattStatusName(status)})")
             if (gatt === attempt.gatt && characteristic.uuid == CLIENT_INFO && status != BluetoothGatt.GATT_SUCCESS && !attempt.wifiRequested) {
                 if (attempt.quickMode) {
                     requestPin(attempt, localizedContext.getString(R.string.iccoa_msg_quick_not_confirmed))
@@ -361,11 +381,12 @@ class IccoaSession(
         onPinRequired()
     }
 
+    /** Reassembles UTF-8 JSON AP credentials from SERVER_INFO notifications and requests Wi-Fi join. */
     private fun receiveBootstrap(attempt: Attempt, gatt: BluetoothGatt, fragment: ByteArray) = post(attempt) {
         try {
             if (gatt !== attempt.gatt || attempt.wifiRequested ||
                 (attempt.pin == null && !attempt.quickMode)) return@post
-            DiagLog.i("ICCOA", "GATT server-info fragment received: ${fragment.size} bytes")
+            DiagLog.i("ICCOA", "Received Wi-Fi bootstrap fragment from car over GATT | bytes=${fragment.size}")
             if (fragment.firstOrNull() == '{'.code.toByte()) attempt.serverInfo.reset()
             require(attempt.serverInfo.size() + fragment.size <= 4096)
             attempt.serverInfo.write(fragment)
@@ -391,6 +412,7 @@ class IccoaSession(
             else -> null
         }
 
+    /** Requests an ephemeral Android Wi-Fi connection to the HU's SoftAP via [WifiNetworkSpecifier]. */
     private fun joinWifi(attempt: Attempt, info: JSONObject) {
         wifiReadinessIssue()?.let { return fail(attempt, it) }
         val specifier = WifiNetworkSpecifier.Builder().setSsid(info.getString("ssid"))
@@ -467,7 +489,7 @@ class IccoaSession(
             }
             return
         }
-        DiagLog.i("ICCOA", "Wi-Fi gateway source=${if (routed != null) "routes" else "validated-dhcp"}")
+        DiagLog.i("ICCOA", "Resolved car Wi-Fi gateway, starting TCP authentication | gatewaySource=${if (routed != null) "routes" else "validated-dhcp"}")
         val pin = attempt.pin
         val pinned = attempt.pinnedCarIdentity?.copyOf()
         if (pin == null && pinned == null)
@@ -486,7 +508,7 @@ class IccoaSession(
         var stage = "tcp-network-create"
         fun progress(value: String) {
             stage = value
-            if (active(attempt)) DiagLog.i("ICCOA", "AUTH $value")
+            if (active(attempt)) DiagLog.i("ICCOA", formatAuthProgress(value))
         }
         try {
             // Android Network.socketFactory pins routing at creation. Some Android builds
@@ -510,7 +532,7 @@ class IccoaSession(
             socket.getOutputStream().run { write(IccoaControl.frame(3, 1, 1, auth.request(), 1)); flush() }
             progress("read-response")
             val response = IccoaControl.read(socket.getInputStream()) { header ->
-                if (active(attempt)) DiagLog.i("ICCOA", "AUTH header $header")
+                if (active(attempt)) DiagLog.i("ICCOA", "Received authentication response frame header from car | $header")
             }
             // The reference accepts the first auth-lane response without specifying method/type.
             // Its protobuf transcript is still authenticated below before any listener is exposed.
@@ -555,7 +577,7 @@ class IccoaSession(
             val reason = (e as? IccoaHandshakeException)?.diagnostic ?: e.javaClass.simpleName
             val location = e.stackTrace.firstOrNull { it.className.startsWith("app.ft.iccoa.") }
                 ?.let { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }.orEmpty()
-            DiagLog.w("ICCOA", "AUTH failed stage=$stage reason=$reason at=$location")
+            DiagLog.w("ICCOA", "ICCOA authentication failed | stage=$stage reason=$reason at=$location")
             val hint = when ((e as? IccoaHandshakeException)?.reason) {
                 IccoaHandshakeException.Reason.PIN_MAC -> localizedContext.getString(R.string.iccoa_msg_hint_pin_mac)
                 IccoaHandshakeException.Reason.RESPONSE_RESULT -> when (e.result) {
@@ -617,7 +639,7 @@ class IccoaSession(
         // Trust writes and owner stop/forget actions run on the same main looper.
         // A queued write from a cancelled attempt is discarded by post().
         if (attempt.quickMode) {
-            DiagLog.i("ICCOA", "QUICK_AUTH_PINLESS_CONFIRMED: signed response + CONTROL")
+            DiagLog.i("ICCOA", "Pinless Quick Auth confirmed by signed response and authenticated control channel")
             return@post
         }
         val carKey = synchronized(attempt) {
@@ -628,7 +650,7 @@ class IccoaSession(
         if (carKey != null) {
             if (trustedCarName.isNotBlank()) {
                 val stored = trustedCarKey.saveIfAbsent(attempt.clientId, trustedCarName, carKey)
-                DiagLog.i("ICCOA", if (stored) "OEM car identity PINNED after CONTROL" else "OEM identity not saved")
+                DiagLog.i("ICCOA", if (stored) "Verified car public identity after control channel authentication" else "Could not pin car public identity after control channel authentication")
             }
             carKey.fill(0)
         }
@@ -646,7 +668,7 @@ class IccoaSession(
                                 send = { body -> send(attempt, 1, 1, body, 1) },
                                 schedule = { delay, action -> later(attempt, delay, action) })
                             attempt.resources += heartbeat
-                            DiagLog.i("ICCOA", "CONTROL starting heartbeat on accept")
+                            DiagLog.i("ICCOA", "Car connected to control channel, starting heartbeat timer | port=$port")
                             heartbeat.start()
                         }
                         if (port == IccoaLaneServer.AUDIO_PORT) attempt.audio = socket
@@ -766,7 +788,7 @@ class IccoaSession(
             attempt.networkCallback = null
             attempt.network = null
             attempt.serverInfo.reset()
-            DiagLog.i("ICCOA", "Session resources released: Bluetooth, Wi-Fi request and sockets")
+            DiagLog.i("ICCOA", "Released ICCOA session resources (Bluetooth GATT, Wi-Fi request, and sockets)")
         }
         // Main-thread callers must release Android handles before a new scan/attempt starts.
         if (Looper.myLooper() == main.looper) releaseAndroidResources()
@@ -774,6 +796,64 @@ class IccoaSession(
     }
 
     companion object {
+        private fun gattStatusName(status: Int): String = when (status) {
+            BluetoothGatt.GATT_SUCCESS -> "success"
+            8 -> "conn-timeout"
+            19 -> "peer-terminated"
+            22 -> "local-terminated"
+            62 -> "failed-to-establish"
+            133 -> "gatt-error"
+            else -> "status-$status"
+        }
+
+        private fun gattStateName(state: Int): String = when (state) {
+            BluetoothProfile.STATE_DISCONNECTED -> "disconnected"
+            BluetoothProfile.STATE_CONNECTING -> "connecting"
+            BluetoothProfile.STATE_CONNECTED -> "connected"
+            BluetoothProfile.STATE_DISCONNECTING -> "disconnecting"
+            else -> "state-$state"
+        }
+
+        private fun controlMethodName(method: Int): String = when (method) {
+            1 -> "heartbeat"
+            3 -> "port-response"
+            6 -> "microphone-config"
+            8 -> "audio-player-state"
+            9 -> "phone-voice-state"
+            11 -> "navigation-sensor-hint"
+            24 -> "car-config-request"
+            27 -> "keepalive-ack"
+            else -> "unknown"
+        }
+
+        private fun formatAuthProgress(value: String): String = when {
+            value == "tcp-connect" -> "Connecting to car authentication port | stage=$value"
+            value == "build-request" -> "Building ICCOA authentication request | stage=$value"
+            value == "send-request" -> "Sending authentication request to car | stage=$value"
+            value == "read-response" -> "Waiting for car authentication response | stage=$value"
+            value == "parse-response" -> "Parsing car authentication response | stage=$value"
+            value == "verify-pin-mac" -> "Verifying PIN authentication code | stage=$value"
+            value == "verify-agreement-signature" -> "Verifying car signature | stage=$value"
+            value == "derive-session-key" -> "Deriving session encryption key | stage=$value"
+            value == "open-listeners" -> "Opening media and control channel listeners | stage=$value"
+            value == "send-confirm" -> "Sending authentication confirmation to car | stage=$value"
+            value.startsWith("response-fields ") ->
+                "Parsed car authentication response fields | fields=${value.removePrefix("response-fields ")}"
+            value.startsWith("receiver-result=") -> {
+                val raw = value.removePrefix("receiver-result=")
+                val meaning = when (raw.toLongOrNull()) {
+                    0L -> "accepted"
+                    1L -> "new-pin-required"
+                    2L -> "confirm-on-car"
+                    3L -> "car-error"
+                    4L -> "mode-rejected"
+                    else -> "rejected"
+                }
+                "Car returned authentication result ($meaning) | result=$raw ($meaning)"
+            }
+            else -> "ICCOA authentication step | stage=$value"
+        }
+
         private val SERVICE = UUID.fromString("2abcc850-9935-4f8a-ba84-123456789100")
         private val CLIENT_INFO = UUID.fromString("2abcc850-9935-4f8a-ba84-123456789101")
         private val SERVER_INFO = UUID.fromString("2abcc850-9935-4f8a-ba84-123456789102")

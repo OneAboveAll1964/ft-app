@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -20,11 +22,14 @@ import android.os.Looper
 import android.os.SystemClock
 import app.ft.core.DiagLog
 
+/** Snapshot of a nearby BLE peer observed during an ICCOA discovery scan. */
 data class IccoaPeer(val address: String, val name: String, val rssi: Int, val connectable: Boolean,
                      val hint: Boolean, val receiverToken: String = "", val lastSeenElapsedMs: Long = 0L)
 
+/** Lifecycle states emitted by [IccoaDiscovery] to UI/diagnostics observers. */
 enum class IccoaPhase { IDLE, SCANNING, SCAN_COMPLETE, INSPECTING, GATT_COMPLETE, BLUETOOTH_OFF, PERMISSION_REQUIRED, LOCATION_OFF, FAILED }
 
+/** Immutable discovery state published to the [IccoaDiscovery] listener on the main thread. */
 data class IccoaDiscoveryState(
     val phase: IccoaPhase = IccoaPhase.IDLE,
     val peers: List<IccoaPeer> = emptyList(),
@@ -42,13 +47,19 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
     private var callback: ScanCallback? = null
     private var gatt: BluetoothGatt? = null
     private var samples = AdvertisementSamples()
+    // Preserves discovery order while bounding memory to 128 unique MAC addresses per scan.
     private val devices = LinkedHashMap<String, BluetoothDevice>()
     private val peers = LinkedHashMap<String, IccoaPeer>()
+    // Monotonic token used to discard late BLE/GATT callbacks from superseded runs.
     private var generation = 0
     private var lastPublish = 0L
     private val scanTimeout = Runnable { finishScan() }
-    private val gattTimeout = Runnable { failGatt("GATT discovery timed out") }
+    private val gattTimeout = Runnable { failGatt("GATT service discovery timed out after 15s | timeoutMs=15000") }
 
+    /**
+     * Resets prior discovery state, validates runtime prerequisites (permissions, Bluetooth, and
+     * legacy location setting), and starts a 60-second unfiltered low-latency BLE scan.
+     */
     fun start() {
         // Starting a NEW scan must not advertise the interrupted old scan as
         // SCAN_COMPLETE. In recovery mode that false terminal event consumes
@@ -66,7 +77,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
             else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         if (permissions.any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
             publish(IccoaPhase.PERMISSION_REQUIRED)
-            DiagLog.w(TAG, "BLE scan needs Nearby devices permission (Location on Android 10/11)")
+            DiagLog.w(TAG, "Cannot start BLE discovery scan: missing Bluetooth/Nearby devices permission (or Location on Android 10/11) | sdk=${Build.VERSION.SDK_INT}")
             return
         }
         if (runCatching { adapter?.isEnabled }.getOrDefault(false) != true) {
@@ -84,7 +95,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
             override fun onScanFailed(errorCode: Int) { main.post {
                 if (token != generation || callback !== this) return@post
                 endScan()
-                DiagLog.w(TAG, "BLE scan failed: Android error $errorCode")
+                DiagLog.w(TAG, "BLE discovery scan failed (${scanErrorDesc(errorCode)}); stopping scan | errorCode=$errorCode")
                 publish(IccoaPhase.FAILED)
             } }
         }
@@ -93,12 +104,12 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
             scanner = adapter?.bluetoothLeScanner ?: error("No BLE scanner")
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build()
             publish(IccoaPhase.SCANNING)
-            DiagLog.i(TAG, "Starting 60s unfiltered BLE evidence scan; phone=${Build.MODEL} build=${Build.DISPLAY}; manifest neverForLocation may filter some beacons. No ICCOA session is established.")
+            DiagLog.i(TAG, "Starting 60s unfiltered BLE evidence scan (no ICCOA session established; manifest neverForLocation may filter some beacons) | durationMs=60000 phone=${Build.MODEL} build=${Build.DISPLAY}")
             scanner!!.startScan(null, settings, cb)
             main.postDelayed(scanTimeout, 60_000)
         }.onFailure {
             endScan()
-            DiagLog.w(TAG, "Cannot start BLE scan: ${it.javaClass.simpleName} ${it.message}")
+            DiagLog.w(TAG, "Cannot start BLE discovery scan | error=${it.javaClass.simpleName} msg=${it.message}")
             publish(if (it is SecurityException) IccoaPhase.PERMISSION_REQUIRED else IccoaPhase.FAILED)
         }
     }
@@ -111,6 +122,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
             // not when a queued callback happens to reach the main looper.
             val observedAt = result.timestampNanos / 1_000_000L
             val old = peers[address]
+            // Reject invalid timestamps or out-of-order packets older than the latest observation.
             if (observedAt <= 0L || observedAt > now ||
                 (old != null && observedAt < old.lastSeenElapsedMs)) return
             if (address !in devices && devices.size >= 128) return
@@ -128,12 +140,14 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
                 it.key.toString().equals(IccoaEvidence.RECEIVER_TOKEN_SERVICE_DATA, ignoreCase = true)
             }?.value
             val receiverToken = IccoaEvidence.receiverToken(tokenBytes)
+            // Keep previously observed name/hint/token if a subsequent scan response omits them.
             peers[address] = IccoaPeer(address, name.ifBlank { old?.name.orEmpty() }, result.rssi,
                 result.isConnectable, hint || old?.hint == true,
                 receiverToken.ifBlank { old?.receiverToken.orEmpty() }, observedAt)
             if (samples.record(address, raw)) {
-                DiagLog.i(TAG, "ADV address=$address name='$name' rssi=${result.rssi} connectable=${result.isConnectable} hint=$hint timestampNanos=${result.timestampNanos} services=$services serviceData=[$serviceData] manufacturer=[$manufacturer] raw=$raw")
+                DiagLog.i(TAG, "Observed ${if (hint) "likely ICCOA/Carlink " else ""}BLE advertisement | address=$address name='$name' rssi=${result.rssi} connectable=${result.isConnectable} hint=$hint timestampNanos=${result.timestampNanos} services=$services serviceData=[$serviceData] manufacturer=[$manufacturer] raw=$raw")
             }
+            // Publish new peers immediately; throttle RSSI-only refreshes to once per second.
             if (old == null || now - lastPublish >= 1_000) {
                 lastPublish = now
                 publish()
@@ -143,7 +157,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
                 endScan()
                 publish(IccoaPhase.PERMISSION_REQUIRED)
             }
-            DiagLog.w(TAG, "Cannot read BLE advertisement: ${it.javaClass.simpleName} ${it.message}")
+            DiagLog.w(TAG, "Failed to read BLE advertisement | error=${it.javaClass.simpleName} msg=${it.message}")
         }
     }
 
@@ -156,49 +170,51 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
         val token = generation
         state = state.copy(inspected = address, reportedServiceFound = false)
         publish(IccoaPhase.INSPECTING)
-        DiagLog.i(TAG, "User selected GATT discovery for $address; enumerate services only, no writes or pairing")
+        DiagLog.i(TAG, "Starting read-only GATT service discovery for selected peer (no writes or bonding) | address=$address")
         val cb = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(link: BluetoothGatt, status: Int, newState: Int) { main.post {
                 if (token != generation || link !== gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    failGatt("GATT disconnected: status=$status state=$newState")
+                    failGatt("GATT connection failed or disconnected (${gattStatusDesc(status)}, ${profileStateDesc(newState)}) | address=$address status=$status state=$newState")
                 } else if (newState == BluetoothProfile.STATE_CONNECTED) {
                     runCatching { check(link.discoverServices()) { "discoverServices returned false" } }
-                        .onFailure { failGatt("Cannot discover services: ${it.message}") }
+                        .onFailure { failGatt("Failed to start GATT service discovery | address=$address error=${it.message ?: it.javaClass.simpleName}") }
                 }
             } }
 
             override fun onServicesDiscovered(link: BluetoothGatt, status: Int) { main.post {
                 if (token != generation || link !== gatt) return@post
-                if (status != BluetoothGatt.GATT_SUCCESS) { failGatt("GATT services status=$status"); return@post }
+                if (status != BluetoothGatt.GATT_SUCCESS) { failGatt("GATT service discovery failed (${gattStatusDesc(status)}) | address=$address status=$status"); return@post }
                 runCatching {
                     val services = link.services
                     val found = services.any { it.uuid.toString().equals(IccoaEvidence.REPORTED_SERVICE, ignoreCase = true) }
                     services.forEach { service ->
-                        DiagLog.i(TAG, "GATT $address service=${service.uuid} type=${service.type}")
+                        val serviceType = if (service.type == BluetoothGattService.SERVICE_TYPE_PRIMARY) "primary" else "secondary"
+                        DiagLog.i(TAG, "Discovered $serviceType GATT service | address=$address service=${service.uuid} type=${service.type}")
                         service.characteristics.forEach { ch ->
-                            DiagLog.i(TAG, "GATT $address characteristic=${ch.uuid} properties=0x${ch.properties.toString(16)} permissions=0x${ch.permissions.toString(16)} descriptors=${ch.descriptors.map { it.uuid }}")
+                            DiagLog.i(TAG, "Discovered GATT characteristic (${gattPropertiesDesc(ch.properties)}) | address=$address characteristic=${ch.uuid} properties=0x${ch.properties.toString(16)} permissions=0x${ch.permissions.toString(16)} descriptors=${ch.descriptors.map { it.uuid }}")
                         }
                     }
-                    DiagLog.i(TAG, "GATT discovery complete for $address: ${services.size} services; reported ICCOA service=$found (not an authenticated ICCOA connection)")
+                    DiagLog.i(TAG, "GATT service discovery completed (not an authenticated ICCOA connection) | address=$address services=${services.size} iccoaServiceFound=$found")
                     state = state.copy(reportedServiceFound = found)
                     closeGatt()
                     publish(IccoaPhase.GATT_COMPLETE)
                 }.onFailure {
-                    failGatt("Cannot enumerate services: ${it.javaClass.simpleName} ${it.message}", it is SecurityException)
+                    failGatt("Failed to enumerate GATT services | address=$address error=${it.javaClass.simpleName} msg=${it.message}", it is SecurityException)
                 }
             } }
         }
         runCatching {
+            // Force TRANSPORT_LE and autoConnect=false so inspection fails fast rather than lingering.
             gatt = device.connectGatt(context, false, cb, BluetoothDevice.TRANSPORT_LE) ?: error("connectGatt returned null")
             main.postDelayed(gattTimeout, 15_000)
-        }.onFailure { failGatt("Cannot connect GATT: ${it.javaClass.simpleName} ${it.message}", it is SecurityException) }
+        }.onFailure { failGatt("Failed to open GATT connection | address=$address error=${it.javaClass.simpleName} msg=${it.message}", it is SecurityException) }
     }
 
     private fun finishScan() {
         if (state.phase != IccoaPhase.SCANNING) return
         endScan()
-        DiagLog.i(TAG, "BLE scan complete: ${peers.size} devices, ${peers.values.count { it.hint }} hints. At most 8 distinct advertisement samples per device, 128 devices.")
+        DiagLog.i(TAG, "BLE discovery scan completed (capped at 8 samples per device, 128 devices) | devices=${peers.size} iccoaHints=${peers.values.count { it.hint }}")
         publish(IccoaPhase.SCAN_COMPLETE)
     }
 
@@ -209,6 +225,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
     }
 
     private fun publish(phase: IccoaPhase = state.phase) {
+        // Rank likely ICCOA candidates first, then sort by strongest signal strength.
         state = state.copy(phase = phase, peers = peers.values.sortedWith(compareByDescending<IccoaPeer> { it.hint }.thenByDescending { it.rssi }))
         onState(state)
     }
@@ -231,6 +248,7 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
         }
     }
 
+    /** Cancels any active scan or GATT inspection and marks in-flight work as [IccoaPhase.SCAN_COMPLETE]. */
     fun stop() {
         generation++
         endScan()
@@ -246,5 +264,44 @@ class IccoaDiscovery(private val context: Context, private val onState: (IccoaDi
         private fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {
             bytes.forEach { b -> val n = b.toInt() and 255; append(HEX[n ushr 4]); append(HEX[n and 15]) }
         }
+
+        private fun scanErrorDesc(code: Int): String = when (code) {
+            ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "already started"
+            ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED -> "app registration failed"
+            ScanCallback.SCAN_FAILED_INTERNAL_ERROR -> "internal error"
+            ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED -> "feature unsupported"
+            5 -> "out of hardware resources"
+            6 -> "scanning too frequently"
+            else -> "Android error"
+        }
+
+        private fun gattStatusDesc(status: Int): String = when (status) {
+            BluetoothGatt.GATT_SUCCESS -> "success"
+            8 -> "connection timeout"
+            19 -> "remote peer terminated"
+            22 -> "local host terminated"
+            133 -> "GATT generic error"
+            BluetoothGatt.GATT_FAILURE -> "GATT failure"
+            else -> "GATT error"
+        }
+
+        private fun profileStateDesc(state: Int): String = when (state) {
+            BluetoothProfile.STATE_DISCONNECTED -> "disconnected"
+            BluetoothProfile.STATE_CONNECTING -> "connecting"
+            BluetoothProfile.STATE_CONNECTED -> "connected"
+            BluetoothProfile.STATE_DISCONNECTING -> "disconnecting"
+            else -> "unknown state"
+        }
+
+        private fun gattPropertiesDesc(props: Int): String = buildList {
+            if (props and BluetoothGattCharacteristic.PROPERTY_BROADCAST != 0) add("BROADCAST")
+            if (props and BluetoothGattCharacteristic.PROPERTY_READ != 0) add("READ")
+            if (props and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add("WRITE_NO_RSP")
+            if (props and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add("WRITE")
+            if (props and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add("NOTIFY")
+            if (props and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("INDICATE")
+            if (props and BluetoothGattCharacteristic.PROPERTY_SIGNED_WRITE != 0) add("SIGNED_WRITE")
+            if (props and BluetoothGattCharacteristic.PROPERTY_EXTENDED_PROPS != 0) add("EXTENDED")
+        }.ifEmpty { listOf("NONE") }.joinToString("+")
     }
 }

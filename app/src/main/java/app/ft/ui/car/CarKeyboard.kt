@@ -33,6 +33,10 @@ private val ROWS = listOf(
     "zxcvbnm.-"
 )
 
+/**
+ * On-screen touch keyboard used by the car browser and YouTube views when the car head unit
+ * does not supply an IME. Wrapped in [LeftToRight] so physical QWERTY key order stays fixed.
+ */
 @Composable
 fun CarKeyboard(
     onInsert: (String) -> Unit,

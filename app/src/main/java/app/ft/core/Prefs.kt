@@ -6,12 +6,36 @@ import app.ft.carlife.JoinWatch
 import app.ft.projection.VideoPlans
 import app.ft.projection.VideoProfile
 
-/** A preference handle stays bound to its vehicle, even after the selected vehicle changes. */
-class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(context)) {
-    val profileId: String = vehicleProfileId.also { require(CarProfiles.isProfileId(it)) }
+/**
+ * A preference handle stays bound to its vehicle, even after the selected vehicle changes.
+ *
+ * Settings listed in [PROFILE_KEYS] are stored per vehicle in `"ft-car-<id>"` (or `"ft"` for
+ * [LEGACY_ID]); all other keys live in the shared `"ft"` store.
+ */
+class Prefs private constructor(context: Context, val profileId: String, private val newCarTemplate: Boolean) {
+    constructor(context: Context, vehicleProfileId: String = CarProfiles.selectedId(context)) :
+        this(context, vehicleProfileId.also { require(CarProfiles.isProfileId(it)) }, false)
+
     internal val global: SharedPreferences = context.getSharedPreferences("ft", Context.MODE_PRIVATE)
-    private val sp: SharedPreferences = if (profileId == LEGACY_ID) global else
-        context.getSharedPreferences(profileStoreName(profileId), Context.MODE_PRIVATE)
+    private val sp: SharedPreferences = when {
+        newCarTemplate -> context.getSharedPreferences("ft-new-car-defaults", Context.MODE_PRIVATE)
+        profileId == LEGACY_ID -> global
+        else -> context.getSharedPreferences(profileStoreName(profileId), Context.MODE_PRIVATE)
+    }
+
+    internal fun newCarValues(): Map<String, Any> {
+        check(newCarTemplate)
+        return Backup.portableValues(sp.all, NEW_CAR_KEYS)
+    }
+
+    internal fun restoreNewCarValues(values: Map<String, Any>): Int {
+        check(newCarTemplate)
+        val portable = Backup.portableValues(values, NEW_CAR_KEYS)
+        val editor = sp.edit().clear()
+        portable.forEach { (key, value) -> editor.putValue(key, value) }
+        editor.apply()
+        return portable.size
+    }
 
     private fun storeFor(key: String) = if (key in PROFILE_KEYS) sp else global
 
@@ -26,22 +50,37 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     private fun lng(key: String, def: Long) = storeFor(key).getLong(key, def)
     private fun set(key: String, v: Long) = storeFor(key).edit().putLong(key, v).apply()
 
+    /**
+     * Merged view of global and per-vehicle preferences suitable for backup/export.
+     *
+     * Excludes [LOCAL_IDENTITY_KEYS] so hardware-bound pairing state is not exported across devices.
+     */
     val all: Map<String, *> get() = global.all.filterKeys { it !in PROFILE_KEYS } +
         sp.all.filterKeys { it in PROFILE_KEYS && it !in LOCAL_IDENTITY_KEYS }
+
+    /** Registers [listener] on both the profile store and the global store (when distinct). */
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         sp.registerOnSharedPreferenceChangeListener(listener)
         if (global !== sp) global.registerOnSharedPreferenceChangeListener(listener)
     }
+
+    /** Unregisters [listener] from both the profile store and the global store. */
     fun unregisterListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         sp.unregisterOnSharedPreferenceChangeListener(listener)
         if (global !== sp) global.unregisterOnSharedPreferenceChangeListener(listener)
     }
+
+    /** Writes or removes (`value == null`) a single preference [key] in its owning store. */
     fun put(key: String, value: Any?) {
         val e = storeFor(key).edit()
         e.putValue(key, value)
         e.apply()
     }
 
+    /**
+     * Applies a backed-up key/value map into the appropriate stores, invalidating the cached
+     * [savedVideoProfile] whenever any input in [VIDEO_PROFILE_INPUTS] changes.
+     */
     internal fun restoreBackup(values: Map<String, Any>) = synchronized(videoProfileLock) {
         values.entries.groupBy { storeFor(it.key) }.forEach { (store, entries) ->
             val previous = store.all
@@ -66,6 +105,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         }
     }
 
+    // CarLife / head-unit protocol TCP ports.
     var cmdPort: Int get() = int("cmdPort", 7240); set(v) = set("cmdPort", v)
     var videoPort: Int get() = int("videoPort", 8240); set(v) = set("videoPort", v)
     var mediaPort: Int get() = int("mediaPort", 9240); set(v) = set("mediaPort", v)
@@ -73,6 +113,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var vrPort: Int get() = int("vrPort", 9242); set(v) = set("vrPort", v)
     var touchPort: Int get() = int("touchPort", 9340); set(v) = set("touchPort", v)
 
+    // Android Auto connection, stream geometry, and display options.
     var aaPort: Int get() = int("aaPort", 5288); set(v) = set("aaPort", v)
     var aaSelfPort: Int get() = int("aaSelfPort", 5277); set(v) = set("aaSelfPort", v)
     var aaWidth: Int get() = int("aaWidth", 1280); set(v) = set("aaWidth", v)
@@ -103,6 +144,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var aaDrivingRestrictions: Boolean get() = bool(AA_DRIVING_RESTRICTIONS, false); set(v) = set(AA_DRIVING_RESTRICTIONS, v)
     var aaMatchCar: Boolean get() = bool("aaMatchCar", true); set(v) = set("aaMatchCar", v)
 
+    // Car-stream video encoder configuration and generation-stamped profile cache.
     var videoSize: Int get() = int("pictureSize", VideoPlans.SIZE_CAR); set(v) = setVideo("pictureSize", v)
     var videoWidth: Int get() = int("videoWidth", 0); set(v) = setVideo("videoWidth", v)
     var videoHeight: Int get() = int("videoHeight", 0); set(v) = setVideo("videoHeight", v)
@@ -122,16 +164,22 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         sp.edit().putInt(key, value).remove("savedVideoProfile")
             .putInt("videoProfileGeneration", videoProfileGeneration + 1).apply()
     }
+    /** Composite key of all encoder inputs used to verify [savedVideoProfile] freshness. */
     val videoSettingsKey: String get() = listOf(videoSize, videoWidth, videoHeight, videoFps,
         videoMinFps, videoBitrate, videoQpFloor, encoderSavePower).joinToString(":")
     val videoProfileGeneration: Int get() = int("videoProfileGeneration", 0)
     val savedVideoProfile: VideoProfile? get() = VideoProfile.decode(str("savedVideoProfile", ""))
 
+    /**
+     * Persists a negotiated [profile] only if [generation] and [videoSettingsKey] still match,
+     * preventing stale async encoder probes from overwriting newer user settings.
+     */
     fun saveVideoProfile(profile: VideoProfile, generation: Int) = synchronized(videoProfileLock) {
         if (generation != videoProfileGeneration || profile.settingsKey != videoSettingsKey) return@synchronized
         set("savedVideoProfile", profile.encode())
     }
 
+    /** Invalidates [savedVideoProfile] and bumps [videoProfileGeneration]. */
     fun clearVideoProfile() = synchronized(videoProfileLock) {
         sp.edit().remove("savedVideoProfile")
             .putInt("videoProfileGeneration", videoProfileGeneration + 1).apply()
@@ -149,7 +197,8 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var aaServerStopLabel: String get() = str("aaServerStopLabel", ""); set(v) = set("aaServerStopLabel", v)
     var aaAutoStart: Boolean get() = bool("aaAutoStart", false); set(v) = set("aaAutoStart", v)
     var aaOnly: Boolean get() = bool("aaOnly", false); set(v) = set("aaOnly", v)
-    val shouldAutoStartAa: Boolean get() = aaOnly || aaAutoStart
+    val shouldAutoStartAa: Boolean
+        get() = openOnConnect.trim().let { aaOnly || it == "aa" || (it.isEmpty() && aaAutoStart) }
     var aaPrepareBeforeConnect: Boolean get() = bool("aaPrepareBeforeConnect", false); set(v) = set("aaPrepareBeforeConnect", v)
     var aaShowReturnButton: Boolean get() = bool("aaShowReturnButton", true); set(v) = set("aaShowReturnButton", v)
     var aaCorner: Int get() = int("aaCorner", 0); set(v) = set("aaCorner", v)
@@ -158,6 +207,14 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     var carTiles: String get() = str("carTiles", "music,videos,youtube,maps,browser,apps"); set(v) = set("carTiles", v)
     var carClock24: Boolean get() = bool("carClock24", true); set(v) = set("carClock24", v)
     var carShowLink: Boolean get() = bool("carShowLink", false); set(v) = set("carShowLink", v)
+    internal var musicBufferHistory: String
+        get() = str("musicBufferHistory", "")
+        set(value) = set("musicBufferHistory", value)
+
+    var carAudioBufferSeconds: Int
+        get() = int("carAudioBufferSeconds", DEFAULT_AUDIO_BUFFER_SECONDS).takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS
+        set(value) = set("carAudioBufferSeconds", value.takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS)
+
     var carSongInfo: Boolean get() = bool("carSongInfo", true); set(v) = set("carSongInfo", v)
 
     var language: String get() = str("language", ""); set(v) = set("language", v)
@@ -181,6 +238,8 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
     fun confirmCarLifeVehicle(address: String, name: String, wifiAddress: String, revision: Int): Boolean = synchronized(carLifeVehicleLock) {
         val bluetooth = address.trim()
         val wifi = wifiAddress.trim()
+        // Reject stale confirmations after forgetCarLifeVehicle() bumped the revision,
+        // and refuse to silently overwrite a different confirmed vehicle address.
         if (bluetooth.isEmpty() || wifi.isEmpty() || revision != carLifeVehicleRevision) return@synchronized false
         val saved = carLifeVehicleAddress
         if (saved.isNotEmpty() && !saved.equals(bluetooth, ignoreCase = true)) return@synchronized false
@@ -191,6 +250,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         true
     }
 
+    /** Clears confirmed CarLife pairing addresses and bumps [carLifeVehicleRevision] to fence in-flight probes. */
     fun forgetCarLifeVehicle() = synchronized(carLifeVehicleLock) {
         sp.edit().remove("carLifeVehicleAddress").remove("carLifeVehicleName").remove("carLifeWifiAddress")
             .remove("carBtAddress").remove("carP2pName")
@@ -274,6 +334,10 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
         const val LEGACY_ID = "legacy"
         internal const val AA_DRIVING_RESTRICTIONS = "aaDrivingRestrictions"
         internal fun profileStoreName(id: String) = "ft-car-$id"
+        const val DEFAULT_AUDIO_BUFFER_SECONDS = 12
+        val AUDIO_BUFFER_RANGE = 1..60
+        val AUDIO_BUFFER_SECONDS = listOf(3, 6, DEFAULT_AUDIO_BUFFER_SECONDS, 20, 30, 60)
+
         private val VIDEO_PROFILE_INPUTS = setOf(
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps",
             "pictureBitrate", "videoQpFloor", "encoderSavePower"
@@ -287,7 +351,7 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
             "aaPhoneScreenOff", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "aaCorner",
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps", "pictureBitrate", "videoQpFloor",
             "carDensity", "encoderSavePower", "savedVideoProfile", "videoProfileGeneration", "carSizedApps",
-            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions",
+            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
             "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
             "carWpsPin", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",
@@ -298,11 +362,26 @@ class Prefs(context: Context, vehicleProfileId: String = CarProfiles.selectedId(
             "carWidgets", "weatherFahrenheit", "speedMph", "carDayNight", "carNightBackground", "carNightAccent",
             "supercastOn", "supercastScreenOff", "supercastApps", "supercastWay", "supercastDockHidden", "supercastSplit"
         )
+        internal fun forNewCars(context: Context) = Prefs(context, "+defaults", true)
+
+        // Settings offered in the new-car template. Pairing details and session data stay with the car.
+        private val NEW_CAR_KEYS = VIDEO_PROFILE_INPUTS + setOf(
+            "carProtocol", "linkMode", "autoConnect", "carBtReconnect", "openOnConnect", "aaPrepareBeforeConnect",
+            "carDensity", "directions", "soundOverBluetooth", "muteWhileProjecting", "carAudioBufferSeconds",
+            "carSongInfo", "hideChatAudio", "iccoaMicGain",
+            "aaPhoneScreenOff", "aaClusterNavigation", AA_DRIVING_RESTRICTIONS, "aaShowReturnButton",
+            "aaMatchCar", "aaControlsLeft", "aaPort", "aaWidth", "aaHeight", "aaFps", "aaDensity", "aaDensityBoost167",
+            "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "gearReverse", "gearPark",
+            "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel"
+        )
+
+        // Hardware-bound addresses excluded from backup exports in [all].
         private val LOCAL_IDENTITY_KEYS = setOf(
             "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision"
         )
     }
 }
 
+// Process-wide locks shared across Prefs instances targeting the same underlying SharedPreferences files.
 private val videoProfileLock = Any()
 private val carLifeVehicleLock = Any()

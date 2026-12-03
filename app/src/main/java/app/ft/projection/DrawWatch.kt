@@ -10,6 +10,11 @@ import android.view.Choreographer
 import app.ft.core.DiagLog
 import app.ft.core.ScreenWake
 
+/**
+ * Watchdog that detects when the main thread's [Choreographer] stops servicing frames during projection.
+ * If the phone screen is off during a stall, it triggers [ScreenWake] to resume rendering; if the screen
+ * is on, it logs a main-thread stack snapshot for diagnostics.
+ */
 class DrawWatch(private val context: Context) {
     private val tag = "Display"
     private val main = Handler(Looper.getMainLooper())
@@ -19,6 +24,7 @@ class DrawWatch(private val context: Context) {
     private var woke = 0L
     private var thread: Thread? = null
 
+    /** Starts (or restarts) the background watchdog daemon thread. */
     fun start() {
         stop()
         asked = 0L
@@ -31,6 +37,7 @@ class DrawWatch(private val context: Context) {
         }
     }
 
+    /** Stops the watchdog thread. */
     fun stop() {
         thread?.interrupt()
         thread = null
@@ -45,12 +52,13 @@ class DrawWatch(private val context: Context) {
                     stalledAt = asked
                     onStall(now - asked)
                 } else if (woke != 0L && now - woke > RETRY_MS) {
+                    // Re-check/re-wake periodically if the previous wake attempt did not unblock frames.
                     woke = 0L
                     onStall(now - stalledAt)
                 }
             } else if (!pending) {
                 if (stalledAt != 0L) {
-                    DiagLog.i(tag, "the car screen draws again after ${answered - stalledAt} ms")
+                    DiagLog.i(tag, "Car display resumed drawing after main-thread stall | stallMs=${answered - stalledAt}")
                     stalledAt = 0L
                     woke = 0L
                 }
@@ -68,13 +76,13 @@ class DrawWatch(private val context: Context) {
     private fun onStall(ms: Long) {
         val on = context.getSystemService(PowerManager::class.java)?.isInteractive == true
         val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        DiagLog.w(tag, "the car screen has not drawn for $ms ms, the phone screen is ${if (on) "on" else "off"}${if (locked) " and locked" else ""}")
+        DiagLog.w(tag, "Car display stopped drawing, ${if (!on) "waking phone screen" else "capturing main-thread stack"} | stallMs=$ms screenOn=$on locked=$locked")
         if (!on) {
             woke = SystemClock.uptimeMillis()
             ScreenWake.wake(context, "the phone stops drawing the car screen while its own screen is off")
         } else {
             val stack = Looper.getMainLooper().thread.stackTrace.take(12).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
-            DiagLog.w(tag, "main thread is at $stack")
+            DiagLog.w(tag, "Main thread stack during car display stall | stack=$stack")
         }
     }
 

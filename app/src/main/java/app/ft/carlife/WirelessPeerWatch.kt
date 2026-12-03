@@ -2,23 +2,31 @@ package app.ft.carlife
 
 /** Bounded recovery for an announced car which never appears in peer discovery. */
 internal class WirelessPeerWatch {
+    /** Escalating recovery steps triggered while waiting for the car's P2P peer announcement. */
     enum class Action { ASK_NAME, REARM_WIFI, RECONNECT_BLUETOOTH }
 
     private var target: Pair<Long, String>? = null
     private var since = 0L
     private var attempt = 0
 
+    /** Clears the current peer target and resets the escalation schedule. */
     fun reset() {
         target = null
         attempt = 0
     }
 
+    /**
+     * Advances the recovery state machine for ([generation], [name]) at timestamp [now].
+     * Returns the next [Action] once its delay has elapsed, or `null` when waiting,
+     * ineligible, or all escalation steps are exhausted.
+     */
     fun next(generation: Long, name: String, eligible: Boolean, now: Long): Action? {
         if (!eligible) {
             reset()
             return null
         }
         val key = generation to name
+        // Restart the timer and step index whenever we begin watching a new session/peer.
         if (target != key) {
             target = key
             since = now

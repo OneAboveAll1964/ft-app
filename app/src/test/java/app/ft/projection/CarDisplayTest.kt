@@ -132,9 +132,35 @@ class CarDisplayTest {
         assertEquals(960 to 452, f.car.toContent(960, 456))
     }
 
+    @Test fun encoderFailureAfterOutputRetriesSameCandidateBeforeAdvancing() = fixture(producedOutput = true) { f ->
+        f.start()
+        f.encoderFailures.last().invoke(mock(MediaCodec.CodecException::class.java))
+        f.runMain()
+        f.encoderFailures.last().invoke(mock(MediaCodec.CodecException::class.java))
+        f.runMain()
+        assertEquals(listOf(0, 0, 1), f.encoderCandidates)
+    }
+
+    @Test fun fallbackDuringRestartGetsItsOwnRetryEvenIfItIsTheLastCandidate() =
+        fixture(producedOutput = true, selectedCandidates = listOf(0, 1, 1)) { f ->
+            f.start()
+            repeat(2) {
+                f.encoderFailures.last().invoke(mock(MediaCodec.CodecException::class.java))
+                f.runMain()
+            }
+            assertEquals(listOf(0, 0, 1), f.encoderCandidates)
+            assertNull(f.failure)
+            val exhausted = mock(MediaCodec.CodecException::class.java)
+            `when`(exhausted.stackTrace).thenReturn(emptyArray())
+            f.encoderFailures.last().invoke(exhausted)
+            f.runMain()
+            assertSame(exhausted, f.failure)
+        }
+
     private class Fixture(val car: CarDisplay, val vd: VirtualDisplay,
                           val queue: ArrayDeque<Runnable>, val encoderRates: List<Int>,
                           val encoderHeights: List<Int>,
+                          val encoderCandidates: List<Int>,
                           val encoderFailures: List<(Throwable) -> Unit>,
                           val gates: () -> List<FrameGate>, val presentations: () -> List<CarPresentation>) {
         var failure: Throwable? = null
@@ -145,7 +171,14 @@ class CarDisplayTest {
         fun runMain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
     }
 
-    private fun fixture(failShow: Boolean = false, onShow: (() -> Unit)? = null, alignedHeight: Int? = null, test: (Fixture) -> Unit) {
+    private fun fixture(
+        failShow: Boolean = false,
+        onShow: (() -> Unit)? = null,
+        alignedHeight: Int? = null,
+        producedOutput: Boolean = false,
+        selectedCandidates: List<Int> = emptyList(),
+        test: (Fixture) -> Unit
+    ) {
         val appField = FTApp::class.java.getDeclaredField("instance").apply { isAccessible = true }
         val previousApp = appField.get(null)
         val app = mock(FTApp::class.java)
@@ -161,6 +194,7 @@ class CarDisplayTest {
         val queue = ArrayDeque<Runnable>()
         val encoderRates = ArrayList<Int>()
         val encoderHeights = ArrayList<Int>()
+        val encoderCandidates = ArrayList<Int>()
         val encoderFailures = ArrayList<(Throwable) -> Unit>()
         try {
             mockConstruction(Handler::class.java) { handler, _ ->
@@ -173,13 +207,17 @@ class CarDisplayTest {
                         val requestedHeight = construction.arguments()[1] as Int
                         encoderHeights.add(requestedHeight)
                         encoderRates.add(construction.arguments()[2] as Int)
+                        encoderCandidates.add(construction.arguments()[12] as Int)
                         `when`(encoder.width).thenReturn(construction.arguments()[0] as Int)
                         `when`(encoder.height).thenReturn(alignedHeight ?: requestedHeight)
                         @Suppress("UNCHECKED_CAST")
                         val failure = construction.arguments()[11] as (Throwable) -> Unit
                         encoderFailures.add(failure)
-                        `when`(encoder.selectedCandidateIndex).thenReturn(0)
+                        `when`(encoder.selectedCandidateIndex).thenReturn(
+                            selectedCandidates.getOrNull(encoderCandidates.lastIndex) ?: encoderCandidates.last()
+                        )
                         `when`(encoder.candidateCount).thenReturn(2)
+                        `when`(encoder.hasProducedOutput).thenReturn(producedOutput)
                         `when`(encoder.surface).thenReturn(surface)
                     }.use {
                         mockConstruction(FrameGate::class.java) { gate, _ ->
@@ -190,7 +228,7 @@ class CarDisplayTest {
                                 if (failShow) doThrow(IllegalStateException("display vanished")).`when`(p).show()
                                 else if (onShow != null) doAnswer { onShow(); null }.`when`(p).show()
                             }.use { presentations ->
-                                val f = Fixture(CarDisplay(context), vd, queue, encoderRates, encoderHeights, encoderFailures,
+                                val f = Fixture(CarDisplay(context), vd, queue, encoderRates, encoderHeights, encoderCandidates, encoderFailures,
                                     { gates.constructed() }, { presentations.constructed() })
                                 try { test(f) } finally { f.car.stop(); f.runMain() }
                             }

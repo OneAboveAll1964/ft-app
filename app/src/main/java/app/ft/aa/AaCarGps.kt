@@ -15,6 +15,10 @@ internal object AaCarGps {
     const val LOCATION = AaProtocol.SENSOR_LOCATION
     private const val CRS = "ANDROID_LOCATION_WGS84"
 
+    /**
+     * Encodes a fresh ICCOA WGS84 [location] into an Android Auto `SENSOR_EVENT_INDICATION`
+     * payload, or returns `null` if the fix is missing, stale, unverified, or Null Island.
+     */
     fun event(location: VehicleLocation?, nowMs: Long = System.currentTimeMillis()): ByteArray? {
         if (location == null || location.source != "ICCOA" || location.coordinatesUnit != CRS ||
             !location.positionFresh(nowMs)) return null
@@ -32,6 +36,7 @@ internal object AaCarGps {
         ).toByteArray()
     }
 
+    /** Encodes an Android Auto `SENSOR_ERROR` payload for the car GPS sensor. */
     fun sensorError(status: Int): ByteArray =
         ProtoWriter().enum(1, LOCATION).enum(2, status).toByteArray()
 }
@@ -50,13 +55,19 @@ internal class AaGpsGate {
     private var lastObservedAt = Long.MIN_VALUE
     private var consecutive = 0
 
+    /**
+     * Validates and filters an incoming [sample] at [nowMs], returning an encoded location
+     * payload only once at least three consecutive physically plausible fixes are observed.
+     */
     fun accept(sample: VehicleLocation?, nowMs: Long): ByteArray? {
         val encoded = AaCarGps.event(sample, nowMs)
         if (encoded == null || sample == null) {
+            // Reset acquisition state if valid samples stay absent past the 3-second continuity window.
             if (previous != null && nowMs - lastObservedAt > 3_000L) reset()
             return null
         }
         val preceding = previous
+        // Deduplicate identical fix timestamps so repeated polls don't count toward the 3-fix streak.
         if (preceding != null && preceding.positionAtMs == sample.positionAtMs) return null
         if (preceding != null) {
             val elapsedMs = sample.positionAtMs - preceding.positionAtMs
@@ -98,6 +109,7 @@ internal class AaGpsGate {
         return encoded
     }
 
+    /** Clears accumulated acquisition streak and trusted movement anchor. */
     fun reset() {
         previous = null
         lastDelivered = null
@@ -105,6 +117,7 @@ internal class AaGpsGate {
         lastObservedAt = Long.MIN_VALUE
     }
 
+    /** Haversine check flagging teleport-like jumps exceeding 300 km/h plus a 30 m jitter margin. */
     private fun unreasonableJump(lat1: Double, lon1: Double, lat2: Double, lon2: Double, ms: Long): Boolean {
         val dy = Math.toRadians(lat2 - lat1)
         val dx = Math.toRadians(lon2 - lon1)

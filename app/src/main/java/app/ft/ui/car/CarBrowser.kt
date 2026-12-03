@@ -8,9 +8,11 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.net.URI
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import app.ft.R
 import androidx.compose.foundation.layout.absolutePadding
 
+// Reports focus changes on editable DOM elements back to FTNative so CarKeyboard opens automatically.
 private const val FOCUS_WATCH_JS = """
 (function(){
   if (window.__ftKb) return; window.__ftKb = 1;
@@ -62,6 +65,7 @@ private const val FOCUS_WATCH_JS = """
 })();
 """
 
+// Simulates an Enter key press on the active web input and submits its enclosing form if present.
 private const val ENTER_JS = """
 (function(){
   var e = document.activeElement; if (!e) return;
@@ -77,6 +81,29 @@ private fun insertJs(text: String): String {
     return "document.execCommand('insertText', false, '$esc');"
 }
 
+private fun hostOf(url: String?): String =
+    runCatching { URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+
+private fun webErrorLabel(code: Int, description: CharSequence?): String = when (code) {
+    WebViewClient.ERROR_UNKNOWN -> "unknown error"
+    WebViewClient.ERROR_HOST_LOOKUP -> "host lookup failed"
+    WebViewClient.ERROR_AUTHENTICATION -> "authentication failed"
+    WebViewClient.ERROR_PROXY_AUTHENTICATION -> "proxy authentication failed"
+    WebViewClient.ERROR_CONNECT -> "connection failed"
+    WebViewClient.ERROR_IO -> "network I/O error"
+    WebViewClient.ERROR_TIMEOUT -> "timed out"
+    WebViewClient.ERROR_UNSUPPORTED_SCHEME -> "unsupported URL scheme"
+    WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "SSL handshake failed"
+    WebViewClient.ERROR_BAD_URL -> "malformed URL"
+    WebViewClient.ERROR_FILE_NOT_FOUND -> "file not found"
+    WebViewClient.ERROR_TOO_MANY_REQUESTS -> "too many requests"
+    else -> description?.toString()?.takeIf { it.isNotBlank() } ?: "error $code"
+}
+
+/**
+ * Stateful [WebView] wrapper preserved across Compose navigation between car views.
+ * Manages address/search navigation, HTML5 fullscreen video overlays, and web input focus tracking.
+ */
 class WebPage(val startUrl: String, val searchTemplate: String = "https://duckduckgo.com/?q=%s") {
     private var web: WebView? = null
     val title = mutableStateOf("")
@@ -88,9 +115,11 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
 
     val view: WebView? get() = web
 
+    /** Returns the existing [WebView] (reparented if needed) or creates and configures a new one. */
     @SuppressLint("SetJavaScriptEnabled")
     fun webView(context: Context): WebView {
         web?.let { w ->
+            // Detach from any previous AndroidView container before Compose re-attaches it.
             (w.parent as? ViewGroup)?.removeView(w)
             return w
         }
@@ -104,6 +133,7 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
             addJavascriptInterface(object {
                 @android.webkit.JavascriptInterface
                 fun onField(focused: Boolean) {
+                    // JavascriptInterface runs on a WebView background thread; hop to main for Compose state.
                     main.post { field.value = focused }
                 }
             }, "FTNative")
@@ -111,6 +141,14 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
                 override fun onPageFinished(view: WebView?, url: String?) {
                     view?.evaluateJavascript(FOCUS_WATCH_JS, null)
+                }
+                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        val code = error?.errorCode ?: ERROR_UNKNOWN
+                        val label = webErrorLabel(code, error?.description)
+                        DiagLog.w("Car", "Car browser failed to load main page ($label) | host=${hostOf(request.url?.toString())} code=$code")
+                    }
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -120,19 +158,20 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
                     if (fullscreen.value != null) fullscreenCallback?.onCustomViewHidden()
                     fullscreen.value = view
                     fullscreenCallback = callback
-                    DiagLog.i("Car", "browser video full screen, the page stays underneath")
+                    DiagLog.i("Car", "Entered fullscreen HTML5 video overlay in car browser; page remains active underneath | startHost=${hostOf(startUrl)}")
                 }
                 override fun onHideCustomView() {
-                    fullscreen.value = null
-                    fullscreenCallback = null
+                    clearFullscreen(notify = false)
                 }
             }
+            DiagLog.i("Car", "Created car browser WebView and started loading initial page | startHost=${hostOf(startUrl)}")
             loadUrl(startUrl)
         }
         web = w
         return w
     }
 
+    /** Exits fullscreen video or navigates back in history; returns false if already at the start. */
     fun back(): Boolean {
         if (fullscreen.value != null) {
             leaveFullscreen()
@@ -144,17 +183,28 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
         return true
     }
 
+    /** Dismisses the active HTML5 fullscreen custom view and notifies WebChromeClient. */
     fun leaveFullscreen() {
+        clearFullscreen(notify = true)
+    }
+
+    private fun clearFullscreen(notify: Boolean) {
+        val wasFullscreen = fullscreen.value != null
         val cb = fullscreenCallback
         fullscreenCallback = null
         fullscreen.value = null
-        runCatching { cb?.onCustomViewHidden() }
+        if (wasFullscreen) {
+            DiagLog.i("Car", "Exited fullscreen HTML5 video overlay in car browser | startHost=${hostOf(startUrl)}")
+        }
+        if (notify) runCatching { cb?.onCustomViewHidden() }
     }
 
+    /** Resumes the WebView when the browser screen becomes visible. */
     fun shown() {
         web?.onResume()
     }
 
+    /** Pauses active web media and WebView timers when the browser screen is left. */
     fun hidden() {
         if (fullscreen.value != null) leaveFullscreen()
         field.value = false
@@ -162,12 +212,14 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
         web?.onPause()
     }
 
+    /** Tears down the underlying [WebView] and clears fullscreen references. */
     fun destroy() {
         fullscreenCallback = null
         fullscreen.value = null
         web?.let { w ->
             (w.parent as? ViewGroup)?.removeView(w)
             runCatching { w.destroy() }
+            DiagLog.i("Car", "Destroyed car browser WebView | startHost=${hostOf(startUrl)}")
         }
         web = null
     }
@@ -175,6 +227,10 @@ class WebPage(val startUrl: String, val searchTemplate: String = "https://duckdu
 
 private const val PAUSE_MEDIA_JS = "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});"
 
+/**
+ * In-car browser composable with an address/search bar, on-screen [CarKeyboard] support,
+ * and a full-screen overlay host for HTML5 video playback.
+ */
 @Composable
 fun CarBrowser(page: WebPage, onExit: () -> Unit) {
     val showAddressBar = true
@@ -247,6 +303,7 @@ fun CarBrowser(page: WebPage, onExit: () -> Unit) {
                     if (raw.isNotEmpty()) {
                         val url = when {
                             raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                            // Treat spaceless inputs containing a dot as hostnames rather than search terms.
                             raw.contains('.') && !raw.contains(' ') -> "https://$raw"
                             else -> page.searchTemplate.replace("%s", raw.replace(" ", "+"))
                         }

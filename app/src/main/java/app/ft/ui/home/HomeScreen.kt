@@ -115,8 +115,17 @@ import app.ft.carlife.CarState
 import androidx.compose.ui.res.stringResource
 import app.ft.R
 
+/**
+ * Summarized connection status for [StatusCard], where [level] drives the card's color semantics:
+ * `0` = off, `1` = starting/waiting, `2` = connecting, `3` = connected/projecting.
+ */
 private data class Status(val title: String, val detail: String, val level: Int)
 
+/**
+ * Primary home dashboard for managing the active car profile, connection state and transport
+ * (CarLife USB / Wi-Fi Direct / Hotspot, or ICCOA), missing system permissions, and Android Auto
+ * launch/server preferences.
+ */
 @Composable
 fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onOpenAaSetup: () -> Unit, onOpenConnectionSettings: () -> Unit, onOpenCars: () -> Unit = {}, iccoaConnectionActions: IccoaConnectionActions? = null) {
     val modern = LocalModernPhoneUi.current
@@ -149,6 +158,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     }
     var linkMode by remember { mutableIntStateOf(app.prefs.linkMode) }
     var resumed by remember { mutableIntStateOf(0) }
+    // Bump `resumed` on each resume and root-prep update to re-read system permissions and packages.
     LifecycleResumeEffect(Unit) {
         resumed++
         onPauseOrDispose { }
@@ -177,8 +187,10 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     val aaInstalled = remember(resumed) { AaInstaller.installed(context) }
 
     val on = (if (iccoa) iccoaState.running else car.running) || autoConnect
+    // Live USB attachment overrides hotspot/direct selection visually until disconnected.
     val cable = car.usb || linkMode == 2
     val direct = !cable && linkMode == 1
+    // `running` indicates the active CarLife service matches the currently displayed link mode.
     val running = car.running && if (cable) car.usb else !car.usb && car.direct == direct
     val session = car.session
     val connected = if (iccoa) iccoaState.connected else session !is CarLifeSession.State.Idle
@@ -452,7 +464,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
 @Composable
 private fun usbSteps(running: Boolean, connected: Boolean, projecting: Boolean) = listOf(
     StepItem(stringResource(R.string.step_cable), connected, hint = if (running) stringResource(R.string.step_cable_hint) else null),
-    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null)
+    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null, confirmsEarlierSteps = true)
 )
 
 @Composable
@@ -468,13 +480,14 @@ private fun hotspotSteps(
     StepItem(
         stringResource(R.string.step_car_connected),
         connected,
+        confirmsEarlierSteps = true,
         hint = when {
             !running -> null
             !clients.isNullOrEmpty() -> stringResource(R.string.step_hotspot_joined, clients.joinToString())
             else -> stringResource(R.string.step_hotspot_join)
         }
     ),
-    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null)
+    StepItem(stringResource(R.string.step_on_car_screen), projecting, hint = if (connected) stringResource(R.string.step_starting_picture) else null, confirmsEarlierSteps = true)
 )
 
 @Composable
@@ -496,7 +509,7 @@ private fun directSteps(
         !radios.location -> StepItem(stringResource(R.string.step_wifi_on), false, hint = stringResource(R.string.step_wifi_needs_location), action = stringResource(R.string.action_turn_on), onAction = { Fixes.open(context, Fixes.location()) })
         else -> StepItem(stringResource(R.string.step_wifi_on), true)
     }
-    val carFound = car.carFound
+    val carFound = car.carFound || car.wifiDirect
     return listOf(
         bluetooth,
         wifi,
@@ -512,6 +525,8 @@ private fun directSteps(
         StepItem(
             stringResource(R.string.step_wifi_direct_connected),
             car.wifiDirect,
+            // A P2P interface can have an IP while CarLife is still waiting for Bluetooth.
+            confirmsEarlierSteps = connected,
             hint = when {
                 !running || car.wifiDirect -> null
                 car.carWifiRecoveryNeeded -> stringResource(R.string.step_car_wifi_recovery)
@@ -521,6 +536,7 @@ private fun directSteps(
         StepItem(
             stringResource(R.string.step_on_car_screen),
             projecting,
+            confirmsEarlierSteps = true,
             hint = when {
                 connected -> stringResource(R.string.step_starting_picture)
                 running && car.wifiDirect -> stringResource(R.string.step_waiting_car_connect)

@@ -49,7 +49,28 @@ class SurfaceEncoderTest {
         assertEquals(listOf(true, false), attempts.map { it.second })
     }
 
-    private fun startup(savePower: Boolean, rejectHint: Boolean, startCandidateIndex: Int = 0, checkPortableRate: Boolean = false, check: (List<Pair<MediaCodec, Boolean>>) -> Unit) {
+    @Test fun headerSpaceIsReservedForFramesOnly() {
+        val configs = ArrayList<ByteArray>()
+        val frames = ArrayList<ByteArray>()
+        startup(false, false, framePrefixBytes = 12, onConfig = { configs.add(it) },
+            onFrame = { frame, _ -> frames.add(frame) }) { attempts ->
+            val codec = attempts.single().first
+            val callback = ArgumentCaptor.forClass(MediaCodec.Callback::class.java)
+            verify(codec).setCallback(callback.capture(), any(Handler::class.java))
+            val source = byteArrayOf(99, 0, 0, 1, 0x65, 98)
+            `when`(codec.getOutputBuffer(0)).thenAnswer { java.nio.ByteBuffer.wrap(source) }
+            val info = MediaCodec.BufferInfo().apply { offset = 1; size = 4; flags = MediaCodec.BUFFER_FLAG_CODEC_CONFIG }
+            callback.value.onOutputBufferAvailable(codec, 0, info)
+            info.flags = MediaCodec.BUFFER_FLAG_KEY_FRAME
+            callback.value.onOutputBufferAvailable(codec, 0, info)
+            assertArrayEquals(source.copyOfRange(1, 5), configs.single())
+            assertArrayEquals(ByteArray(12) + configs.single(), frames.single())
+        }
+    }
+
+    private fun startup(savePower: Boolean, rejectHint: Boolean, startCandidateIndex: Int = 0, checkPortableRate: Boolean = false,
+                        framePrefixBytes: Int = 0, onConfig: (ByteArray) -> Unit = {}, onFrame: (ByteArray, Boolean) -> Unit = { _, _ -> },
+                        check: (List<Pair<MediaCodec, Boolean>>) -> Unit) {
         val info = mock(MediaCodecInfo::class.java, RETURNS_DEEP_STUBS)
         `when`(info.isEncoder).thenReturn(true)
         `when`(info.isHardwareAccelerated).thenReturn(true)
@@ -94,7 +115,7 @@ class SurfaceEncoderTest {
                                     }.`when`(codec).configure(any(MediaFormat::class.java), isNull(), isNull(), eq(MediaCodec.CONFIGURE_FLAG_ENCODE))
                                 }
                             }
-                            val encoder = SurfaceEncoder(800, 480, 30, 3_000_000, 0, {}, { _, _ -> }, savePower = savePower, onFailure = { failures.add(it) }, startCandidateIndex = startCandidateIndex)
+                            val encoder = SurfaceEncoder(800, 480, 30, 3_000_000, 0, onConfig, onFrame, savePower = savePower, onFailure = { failures.add(it) }, startCandidateIndex = startCandidateIndex, framePrefixBytes = framePrefixBytes)
                             try {
                                 encoder.start()
                                 assertEquals(startCandidateIndex + attempts.size - 1, encoder.selectedCandidateIndex)
