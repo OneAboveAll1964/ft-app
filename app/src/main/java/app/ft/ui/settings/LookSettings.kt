@@ -104,4 +104,5 @@ private fun name(l: Language): String = when (l) {
     Language.SORANI -> "کوردی (سۆرانی)"
     Language.BADINI -> "کوردی (بادینی)"
     Language.RUSSIAN -> "Русский"
+    Language.CHINESE -> "简体中文"
 }
