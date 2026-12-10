@@ -27,7 +27,8 @@ enum class Language(val key: String, val tag: String?) {
     ARABIC("ar", "ar-u-nu-latn"),
     SORANI("ckb", "ckb-u-nu-latn"),
     BADINI("kmr", "kmr-Arab-u-nu-latn"),
-    RUSSIAN("ru", "ru");
+    RUSSIAN("ru", "ru"),
+    CHINESE("zh-CN", "zh-Hans-CN");
 
     companion object {
         /** Resolves a persisted language [key], falling back to [SYSTEM] if unknown. */
@@ -58,7 +59,7 @@ object Lang {
     /** Returns whether [language] uses right-to-left layout direction. */
     fun rtl(language: Language = current.value): Boolean = when (language) {
         Language.ARABIC, Language.SORANI, Language.BADINI -> true
-        Language.ENGLISH, Language.RUSSIAN -> false
+        Language.ENGLISH, Language.RUSSIAN, Language.CHINESE -> false
         Language.SYSTEM -> TextUtils.getLayoutDirectionFromLocale(locale(language)) == View.LAYOUT_DIRECTION_RTL
     }
 
