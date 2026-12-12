@@ -42,28 +42,131 @@ import java.util.Enumeration
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarFinderRecoveryTest {
     @Test
-    fun verifiesPendingInvitationAtTenSecondsAndEveryFiveSecondsUntilConfirmedTwice() = check { h ->
+    fun bluetoothCloseKeepsPendingJoinUntilAndroidPublishesTheGroup() = check { h ->
+        val address = "64:FE:15:28:C8:E4"
+        h.startBluetoothJoin(address)
+        h.finder.onBluetoothClosed(address, 7)
+        advanceTimeBy(1_500)
+        runCurrent()
+        h.connections.last().onConnectionInfoAvailable(h.connectionInfo(false))
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue(h.cancels.isEmpty())
+        h.connections.last().onConnectionInfoAvailable(h.connectionInfo(true))
+        val group = mock(WifiP2pGroup::class.java)
+        `when`(group.owner).thenReturn(h.car)
+        h.groups.last().onGroupInfoAvailable(group)
+
+        assertTrue(h.finder.joined)
+        assertTrue(h.cancels.isEmpty())
+    }
+
+    @Test
+    fun bluetoothCloseAdoptsTheGroupIfWifiDirectAlreadyTookOver() = check { h ->
+        val address = "64:FE:15:28:C8:E4"
+        h.startBluetoothJoin(address)
+        h.finder.onBluetoothClosed(address, 7)
+        advanceTimeBy(1_500)
+        runCurrent()
+        h.connections.last().onConnectionInfoAvailable(h.connectionInfo(true))
+        runCurrent()
+        val group = mock(WifiP2pGroup::class.java)
+        `when`(group.owner).thenReturn(h.car)
+        h.groups.last().onGroupInfoAvailable(group)
+
+        assertTrue(h.finder.joined)
+        assertTrue(h.cancels.isEmpty())
+        assertTrue(h.removals.isEmpty())
+    }
+
+    @Test
+    fun bluetoothCloseDiscardsGroupSnapshotOlderThanDisconnectBroadcast() = check { h ->
+        val address = "64:FE:15:28:C8:E4"
+        h.startBluetoothJoin(address)
+        h.finder.onBluetoothClosed(address, 7)
+        advanceTimeBy(1_500)
+        runCurrent()
+        val stale = h.connections.last()
+        h.broadcastConnection(formed = false)
+        stale.onConnectionInfoAvailable(h.connectionInfo(true))
+        runCurrent()
+        advanceTimeBy(6_000)
+        runCurrent()
+
+        assertTrue(h.groups.isEmpty())
+        assertTrue(h.cancels.isEmpty())
+    }
+
+    @Test
+    fun bluetoothCloseStillLetsAnExplicitGroupFailureTriggerRecovery() = check { h ->
+        val address = "64:FE:15:28:C8:E4"
+        h.startBluetoothJoin(address)
+        h.finder.onBluetoothClosed(address, 7)
+        advanceTimeBy(1_500)
+        runCurrent()
+        h.connections.last().onConnectionInfoAvailable(h.connectionInfo(false))
+        runCurrent()
+        assertTrue(h.cancels.isEmpty())
+
+        h.finder.onGroupCreationFailed(3)
+        runCurrent()
+
+        assertEquals(1, h.cancels.size)
+    }
+
+    @Test
+    fun pendingInvitationWaitsForConfiguredDeadlineWhileCheckingForFormedGroup() = check { h ->
         h.broadcastEnabled(false)
         h.timeout(60)
         h.broadcastEnabled(true)
         h.broadcastPeers()
         runCurrent()
         val initialQueries = h.connections.size
-        advanceTimeBy(9_999)
+        clearInvocations(h.manager)
+        advanceTimeBy(2_999)
         runCurrent()
         assertEquals(initialQueries, h.connections.size)
         advanceTimeBy(1)
         runCurrent()
         assertEquals(initialQueries + 1, h.connections.size)
-        // Android misses the first reply. It must not count as a confirmed stall.
-        for (checkNumber in 2..3) {
-            advanceTimeBy(5_000)
+        // Android misses the first reply and then repeatedly reports no group.
+        for (checkNumber in 2..19) {
+            advanceTimeBy(3_000)
             runCurrent()
             assertEquals(initialQueries + checkNumber, h.connections.size)
-            assertTrue(h.cancels.isEmpty())
             h.connections.last().onConnectionInfoAvailable(h.connectionInfo(false))
-            runCurrent()
         }
+        verify(h.manager, times(19)).requestPeers(any(), any())
+        advanceTimeBy(2_999)
+        runCurrent()
+        assertTrue(h.cancels.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, h.cancels.size)
+    }
+
+    @Test
+    fun customInvitationIntervalDoesNotRoundUpTheDeadline() = check { h ->
+        h.broadcastEnabled(false)
+        h.timeout(17)
+        `when`(h.prefs.carJoinPollSeconds).thenReturn(7)
+        h.broadcastEnabled(true)
+        h.broadcastPeers()
+        runCurrent()
+        clearInvocations(h.manager)
+        advanceTimeBy(6_999)
+        runCurrent()
+        verify(h.manager, never()).requestPeers(any(), any())
+        advanceTimeBy(1)
+        runCurrent()
+        verify(h.manager).requestPeers(any(), any())
+        advanceTimeBy(9_999)
+        runCurrent()
+        verify(h.manager, times(2)).requestPeers(any(), any())
+        assertTrue(h.cancels.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
         assertEquals(1, h.cancels.size)
     }
 
@@ -417,15 +520,16 @@ class CarFinderRecoveryTest {
         assertEquals(2, h.groups.size)
 
         h.visible = emptyList()
+        clearInvocations(h.manager)
         h.groups.last().onGroupInfoAvailable(null)
         runCurrent()
-        verify(h.manager, times(2)).requestPeers(any(), any())
+        verify(h.manager, never()).requestPeers(any(), any())
         advanceTimeBy(2_499)
         runCurrent()
-        verify(h.manager, times(2)).requestPeers(any(), any())
+        verify(h.manager, never()).requestPeers(any(), any())
         advanceTimeBy(1)
         runCurrent()
-        verify(h.manager, times(3)).requestPeers(any(), any())
+        verify(h.manager).requestPeers(any(), any())
         verify(h.manager).discoverPeers(any(), any())
         verify(h.manager, never()).connect(any(), any(), any())
         assertFalse(h.finder.inSight("CarLife"))
@@ -862,10 +966,11 @@ class CarFinderRecoveryTest {
         advanceTimeBy(5_000)
         runCurrent()
         val expired = h.cancels.single()
+        clearInvocations(h.manager)
         advanceTimeBy(2_000)
         runCurrent()
         verify(h.manager, never()).removeGroup(any(), any())
-        verify(h.manager, times(1)).requestPeers(any(), any())
+        verify(h.manager, never()).requestPeers(any(), any())
         h.groups.single().onGroupInfoAvailable(null)
         runCurrent()
         val expiredNetwork = h.networks.single()
@@ -1937,7 +2042,9 @@ class CarFinderRecoveryTest {
     private class Harness(private val scope: TestScope) {
         val manager = mock(WifiP2pManager::class.java)
         private val context = mock(Context::class.java)
-        val prefs = mock(Prefs::class.java)
+        val prefs = mock(Prefs::class.java).also {
+            `when`(it.carJoinPollSeconds).thenReturn(JoinWatch.DEFAULT_POLL_SECONDS)
+        }
         val channel = mock(WifiP2pManager.Channel::class.java)
         val cancels = mutableListOf<WifiP2pManager.ActionListener>()
         val removals = mutableListOf<WifiP2pManager.ActionListener>()
@@ -2009,6 +2116,15 @@ class CarFinderRecoveryTest {
         }
 
         fun timeout(seconds: Int) { `when`(prefs.carJoinTimeoutSeconds).thenReturn(seconds) }
+
+        fun startBluetoothJoin(address: String) {
+            broadcastEnabled(false)
+            timeout(60)
+            finder.beginBluetoothExchange(address)
+            finder.connectByName(car.deviceName)
+            broadcastEnabled(true)
+            broadcastPeers()
+        }
 
         fun busyDiscovery() {
             broadcastEnabled(false)

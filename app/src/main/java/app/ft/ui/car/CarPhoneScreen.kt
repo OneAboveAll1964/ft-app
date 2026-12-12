@@ -30,20 +30,23 @@ internal object AaPhoneScreenState {
 
 /** Lives on the car's virtual display, independently of the phone activity's screen state. */
 @Composable
-internal fun CarPhoneScreen(aaConnected: Boolean, panesVisible: Boolean) {
+internal fun CarPhoneScreen(aaConnected: Boolean, panesVisible: Boolean, carProjecting: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val prefs = FTApp.instance.prefs
     val ready by SuperCast.ready.collectAsState()
     var aaOff by remember(prefs) { mutableStateOf(prefs.aaPhoneScreenOff) }
     var panesOff by remember(prefs) { mutableStateOf(prefs.supercastScreenOff) }
+    var launcherOff by remember(prefs) { mutableStateOf(prefs.carLauncherScreenOff) }
     DisposableEffect(prefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             aaOff = prefs.aaPhoneScreenOff
             panesOff = prefs.supercastScreenOff
+            launcherOff = prefs.carLauncherScreenOff
         }
         prefs.registerListener(listener)
         aaOff = prefs.aaPhoneScreenOff
         panesOff = prefs.supercastScreenOff
+        launcherOff = prefs.carLauncherScreenOff
         onDispose { prefs.unregisterListener(listener) }
     }
     val aaOwns = aaConnected && aaOff
@@ -51,6 +54,7 @@ internal fun CarPhoneScreen(aaConnected: Boolean, panesVisible: Boolean) {
     val darken: Boolean? = when {
         aaOwns -> true
         panesVisible -> panesOff
+        carProjecting && launcherOff -> true
         else -> null
     }
     val control = remember {

@@ -9,6 +9,11 @@ object JoinWatch {
     const val MIN_TIMEOUT_SECONDS = 1
     const val MAX_TIMEOUT_SECONDS = 600
     val TIMEOUT_SECONDS = listOf(5, 15, 30, 60)
+    const val DEFAULT_POLL_SECONDS = 3
+    val POLL_RANGE = 1..60
+    val POLL_SECONDS = listOf(1, 3, 5, 10)
+    fun pollSeconds(value: Int): Int = value.takeIf { it in POLL_RANGE } ?: DEFAULT_POLL_SECONDS
+
     const val GIVE_UP_MS = 15_000L
     const val GROUP_DETAILS_MS = 5_000L
     const val RENEW_EVERY = 3

@@ -99,6 +99,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -187,6 +188,7 @@ fun CarScreen() {
                         } else {
                             CarRoot(style, state, aa, showAa)
                         }
+                        if (!state.aaOverlay && !state.mirroring) TouchCalibrationOverlay()
                     }
                 }
             }
@@ -214,7 +216,6 @@ private fun AaOnlyCarScreen(state: ScreenState, aa: AaState) {
             }
         }
     }
-    if (!state.aaOverlay && !state.mirroring) TouchCalibrationOverlay()
 }
 
 /**
@@ -237,6 +238,7 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
     }
     var panes by remember { mutableStateOf<List<CarPane>>(emptyList()) }
     var dockApps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var autoDashOpened by remember(style.layout) { mutableStateOf(false) }
     var castFull by remember { mutableStateOf(false) }
     var dockHidden by remember { mutableStateOf(FTApp.instance.prefs.supercastDockHidden) }
     var split by remember { mutableStateOf(settleSplit(FTApp.instance.prefs.supercastSplit)) }
@@ -263,15 +265,29 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
         onDispose { CarInfo.stop(context) }
     }
     val superCastReady by SuperCast.ready.collectAsState()
-    val panesLive = view == CarView.SUPERCAST && panes.isNotEmpty() && !state.aaOverlay && !state.mirroring && !state.waitingForShare
-    CarPhoneScreen(aa.connected, panesLive)
+    val panesLive = (view == CarView.SUPERCAST || (view == CarView.LAUNCHER && style.layout == CarLayout.SUPERCAST)) &&
+        panes.isNotEmpty() && !state.aaOverlay && !state.mirroring && !state.waitingForShare
+    val carProjecting = state.phase == Phase.PROJECTING && !state.aaOverlay && !state.mirroring && !state.waitingForShare
+    CarPhoneScreen(aa.connected, panesLive, carProjecting = carProjecting)
     // Lazy-load the SuperCast dock app list on first entry once the helper is ready.
-    LaunchedEffect(superCastReady, view) {
-        if (superCastReady && view == CarView.SUPERCAST && dockApps.isEmpty()) {
+    LaunchedEffect(superCastReady, view, style.layout) {
+        val wantsDock = view == CarView.SUPERCAST || style.layout == CarLayout.SUPERCAST
+        if (superCastReady && wantsDock && dockApps.isEmpty()) {
             val all = withContext(Dispatchers.IO) { SuperCast.apps() }
             val wanted = FTApp.instance.prefs.supercastApps.split(',').filter { it.isNotBlank() }.toSet()
             dockApps = if (wanted.isEmpty()) all else all.filter { it.first in wanted }.ifEmpty { all }
             DiagLog.i("SuperCast", "Loaded SuperCast car dock app list from helper | totalApps=${all.size} shownApps=${dockApps.size} filtered=${wanted.isNotEmpty()}")
+        }
+    }
+    LaunchedEffect(superCastReady, style.layout, view, dockApps.size) {
+        if (style.layout == CarLayout.SUPERCAST && view == CarView.LAUNCHER && superCastReady && panes.isEmpty() && !autoDashOpened) {
+            autoDashOpened = true
+            val mapsPkg = FTApp.instance.prefs.mapsPackage
+            val chosen = dockApps.firstOrNull { it.first == mapsPkg }
+                ?: if (mapsPkg.isNotBlank()) mapsPkg to tileLabel(context, "app:$mapsPkg") else dockApps.firstOrNull()
+            if (chosen != null) {
+                panes = listOf(CarPane("pane-0", chosen.first, chosen.second))
+            }
         }
     }
     LaunchedEffect(view, panes.isEmpty()) {
@@ -339,27 +355,47 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
     }
     CompositionLocalProvider(
         LocalCarCard provides style.cardColor,
+        LocalCarGlass provides style.glass,
         LocalPillRow provides pillRowInset(style.corner, PILL_SPACE - 28.dp)
     ) {
-        Box(Modifier.fillMaxSize()) {
-            if (!showAa) CarBackground(style)
-            when {
-                state.waitingForShare -> ShareWait(state.mirrorPackage, state.shareForSound)
-                showAa -> Unit
-                state.mirroring -> LeftToRight { MirrorOverlay(style.corner) }
-                view == CarView.DRAWER -> AppDrawer(drawerGrid, pad) { view = CarView.LAUNCHER }
-                view == CarView.BROWSER -> CarBrowser(browser) { view = CarView.LAUNCHER }
-                view == CarView.YOUTUBE -> CarBrowser(youtube) { view = CarView.LAUNCHER }
-                view == CarView.MUSIC -> CarMusic(pad, nowPlaying) { nowPlaying = it }
-                view == CarView.VIDEOS -> CarVideos(pad)
-                view == CarView.SUPERCAST -> SuperCastScreen(
+        val openAppInPane: (String, String) -> Unit = { packageName, label ->
+            val taken = panes.map { it.name }.toSet()
+            val slot = listOf("pane-0", "pane-1").firstOrNull { it !in taken }
+            panes = when {
+                panes.any { it.packageName == packageName } -> panes
+                style.layout == CarLayout.SUPERCAST && view == CarView.LAUNCHER -> listOf(CarPane("pane-0", packageName, label))
+                slot != null -> panes + CarPane(slot, packageName, label)
+                else -> listOf(panes.first(), CarPane(panes.last().name, packageName, label))
+            }
+        }
+        val openLauncherApp: (String) -> Boolean = { packageName ->
+            val label = dockApps.firstOrNull { it.first == packageName }?.second ?: packageName
+            panes = listOf(CarPane("pane-0", packageName, label))
+            view = CarView.SUPERCAST
+            true
+        }
+        val onOpenDestination: (CarView, Boolean) -> Unit = { v, playing ->
+            nowPlaying = playing
+            view = v
+        }
+        val activeContent: @Composable (PaddingValues) -> Unit = { contentPad ->
+            when (view) {
+                CarView.DRAWER -> AppDrawer(drawerGrid, contentPad, onApp = { pkg ->
+                    if (FTApp.instance.prefs.supercastOn && SuperCast.ready.value) openLauncherApp(pkg) else false
+                }) { view = CarView.LAUNCHER }
+                CarView.BROWSER -> CarBrowser(browser) { view = CarView.LAUNCHER }
+                CarView.YOUTUBE -> CarBrowser(youtube) { view = CarView.LAUNCHER }
+                CarView.MUSIC -> CarMusic(contentPad, nowPlaying) { nowPlaying = it }
+                CarView.VIDEOS -> CarVideos(contentPad)
+                CarView.SUPERCAST -> SuperCastScreen(
                     panes = panes,
                     apps = dockApps,
-                    pad = pad,
+                    pad = contentPad,
                     ready = superCastReady,
                     full = castFullNow,
                     dockHidden = dockHidden,
                     corner = style.corner,
+                    eco = style.eco,
                     split = { split },
                     onSplit = { value ->
                         if (value != split) {
@@ -371,14 +407,7 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
                     },
                     onPick = { index ->
                         val chosen = dockApps.getOrNull(index) ?: return@SuperCastScreen
-                        val taken = panes.map { it.name }.toSet()
-                        val slot = listOf("pane-0", "pane-1").firstOrNull { it !in taken }
-                        // Avoid duplicating an already-open app; replace the second slot if both are full.
-                        panes = when {
-                            panes.any { it.packageName == chosen.first } -> panes
-                            slot != null -> panes + CarPane(slot, chosen.first, chosen.second)
-                            else -> listOf(panes.first(), CarPane(panes.last().name, chosen.first, chosen.second))
-                        }
+                        openAppInPane(chosen.first, chosen.second)
                     },
                     onClose = { name ->
                         SuperCast.later { SuperCast.closePane(name) }
@@ -401,15 +430,49 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
                         DiagLog.i("SuperCast", if (hidden) "Collapsed SuperCast bottom app dock | dockHidden=true" else "Expanded SuperCast bottom app dock | dockHidden=false")
                     }
                 )
-                else -> Launcher(state, style, onApp = { packageName ->
-                    val label = dockApps.firstOrNull { it.first == packageName }?.second ?: packageName
-                    panes = listOf(CarPane("pane-0", packageName, label))
-                    view = CarView.SUPERCAST
-                    true
-                }) { v, playing ->
-                    nowPlaying = playing
-                    view = v
+                CarView.LAUNCHER -> when (style.layout) {
+                    CarLayout.BENTO, CarLayout.RAIL -> BentoLauncher(
+                        state = state,
+                        style = style,
+                        onApp = openLauncherApp,
+                        onOpen = onOpenDestination
+                    )
+                    CarLayout.SUPERCAST -> SuperCastDashboard(
+                        state = state,
+                        style = style,
+                        panes = panes,
+                        apps = dockApps,
+                        ready = superCastReady,
+                        onPickApp = openAppInPane,
+                        onClosePane = { name ->
+                            SuperCast.later { SuperCast.closePane(name) }
+                            panes = panes.filterNot { it.name == name }
+                        },
+                        onExpandSuperCast = { view = CarView.SUPERCAST },
+                        onOpenView = onOpenDestination
+                    )
+                    CarLayout.CLASSIC -> Launcher(state, style, onApp = openLauncherApp, onOpen = onOpenDestination)
                 }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            if (!showAa) CarBackground(style)
+            when {
+                state.waitingForShare -> ShareWait(state.mirrorPackage, state.shareForSound)
+                showAa -> Unit
+                state.mirroring -> LeftToRight { MirrorOverlay(style.corner) }
+                style.layout == CarLayout.RAIL && !castFullNow -> RailCarShell(
+                    style = style,
+                    state = state,
+                    view = view,
+                    onView = { dest ->
+                        if (dest == CarView.MUSIC) nowPlaying = false
+                        view = dest
+                    },
+                    onStartAa = { CarControls.startAa() },
+                    content = activeContent
+                )
+                else -> activeContent(pad)
             }
             AnimatedVisibility(
                 visible = state.notice != 0,
@@ -421,8 +484,9 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
                     if (state.notice != 0) Text(stringResource(state.notice), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
                 }
             }
-            if (!state.aaOverlay && !state.mirroring) TouchCalibrationOverlay()
-            if ((state.aaOverlay || state.mirroring || view != CarView.LAUNCHER) && !castFullNow && (!state.aaOverlay || style.aaShowReturnButton)) {
+            val showPill = (state.aaOverlay || state.mirroring || (view != CarView.LAUNCHER && style.layout != CarLayout.RAIL)) &&
+                !castFullNow && (!state.aaOverlay || style.aaShowReturnButton)
+            if (showPill) {
                 // FT163 field log: top-corner taps were intercepted by FT's return pill
                 // rather than reaching small close buttons inside Android Auto.
                 val returnHome = {
@@ -453,23 +517,34 @@ private fun TouchCalibrationOverlay() {
         val targetX = if (step == 1 || step == 3) .15f else .85f
         val targetY = if (step <= 2) .15f else .85f
         Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width * targetX, size.height * targetY)
             drawCircle(
                 color = Color(0xFF53E5BB),
                 radius = 22.dp.toPx(),
-                center = Offset(size.width * targetX, size.height * targetY)
+                center = center
+            )
+            drawCircle(color = Color(0xFF0B1220), radius = 4.dp.toPx(), center = center)
+        }
+        Column(
+            Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (calibration.retry && step == 1) {
+                Text(stringResource(R.string.touch_cal_retry), color = Color.White, textAlign = TextAlign.Center)
+            }
+            Text(
+                stringResource(R.string.touch_cal_car_step, step),
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                stringResource(R.string.touch_cal_car_cancel),
+                color = Color.White.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center
             )
         }
-        Text(
-            stringResource(R.string.touch_cal_car_step, step),
-            color = Color.White,
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 36.dp)
-        )
-        Text(
-            stringResource(R.string.touch_cal_car_cancel),
-            color = Color.White,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 30.dp)
-        )
     }
 }
 
@@ -632,13 +707,14 @@ private fun Launcher(state: ScreenState, style: CarStyle, preview: Boolean = fal
 }
 
 @Composable
-private fun Clock(h24: Boolean) {
+internal fun Clock(h24: Boolean) {
     val res = LocalContext.current.resources
     var now by remember { mutableStateOf(Calendar.getInstance()) }
     LaunchedEffect(Unit) {
         while (true) {
             now = Calendar.getInstance()
-            delay(1000)
+            val ms = System.currentTimeMillis()
+            delay((60_000L - (ms % 60_000L)).coerceAtLeast(500L))
         }
     }
     val hour = now.get(Calendar.HOUR_OF_DAY)
@@ -663,7 +739,7 @@ private fun Clock(h24: Boolean) {
 }
 
 @Composable
-private fun CarHomeButton(onClick: () -> Unit) {
+internal fun CarHomeButton(onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.12f), contentColor = Color.White) {
         Row(Modifier.padding(start = 12.dp, end = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(CarIcons.Back, contentDescription = null, modifier = Modifier.size(22.dp))
@@ -673,7 +749,7 @@ private fun CarHomeButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun LinkChip(state: ScreenState, preview: Boolean = false) {
+internal fun LinkChip(state: ScreenState, preview: Boolean = false) {
     val s = state
     val label = when {
         s.phase == Phase.PROJECTING -> stringResource(R.string.link_projecting, s.via, s.width, s.height, s.fps)
@@ -689,17 +765,24 @@ private fun LinkChip(state: ScreenState, preview: Boolean = false) {
 
 @Composable
 private fun NowPlayingCard(player: CarPlayer.State, onOpen: () -> Unit, interactive: Boolean = true) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val t = player.track
     Surface(
         onClick = onOpen,
         shape = RoundedCornerShape(26.dp),
         color = LocalCarCard.current,
         contentColor = Color.White,
+        border = carCardBorder(LocalCarGlass.current),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
+        NowPlayingCardBody(player, onOpen, interactive)
+    }
+}
+
+@Composable
+internal fun NowPlayingCardBody(player: CarPlayer.State, onOpen: () -> Unit, interactive: Boolean = true) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val t = player.track
+    Column {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (t != null) {
                     Artwork(MediaLibrary.artUri(t), t.uri, 72.dp, 16.dp, if (t.video) CarIcons.Movie else CarIcons.Music)
@@ -756,7 +839,6 @@ private fun NowPlayingCard(player: CarPlayer.State, onOpen: () -> Unit, interact
                     drawStopIndicator = {}
                 )
             }
-        }
     }
 }
 
@@ -773,7 +855,7 @@ private fun MiniKey(icon: ImageVector, size: androidx.compose.ui.unit.Dp, filled
     }
 }
 
-private data class TileSpec(val key: String, val label: String, val icon: ImageVector?, val app: ImageBitmap?)
+internal data class TileSpec(val key: String, val label: String, val icon: ImageVector?, val app: ImageBitmap?)
 
 /** Renders the configured launcher tiles in an evenly distributed multi-row grid. */
 @Composable
@@ -799,7 +881,7 @@ private fun TileGrid(keys: List<String>, modifier: Modifier, columns: Int = 0, i
 }
 
 /** Dispatches a launcher tile tap, preferring SuperCast virtual panes when active and supported. */
-private fun openTile(key: String, onOpen: (CarView, Boolean) -> Unit, onApp: (String) -> Boolean = { false }) {
+internal fun openTile(key: String, onOpen: (CarView, Boolean) -> Unit, onApp: (String) -> Boolean = { false }) {
     val prefs = FTApp.instance.prefs
     if (prefs.supercastOn && SuperCast.ready.value) {
         val packageName = when {
@@ -854,7 +936,7 @@ fun tileIcon(key: String): ImageVector = when (key) {
     else -> CarIcons.Apps
 }
 
-private fun tileSpec(context: android.content.Context, key: String): TileSpec {
+internal fun tileSpec(context: android.content.Context, key: String): TileSpec {
     val app = if (key.startsWith("app:")) {
         runCatching { context.packageManager.getApplicationIcon(key.removePrefix("app:")).toBitmap(144, 144).asImageBitmap() }.getOrNull()
     } else null
@@ -868,7 +950,8 @@ private fun Tile(modifier: Modifier, spec: TileSpec, onClick: () -> Unit) {
         modifier = modifier.fillMaxHeight(),
         shape = RoundedCornerShape(28.dp),
         color = LocalCarCard.current,
-        contentColor = Color.White
+        contentColor = Color.White,
+        border = carCardBorder(LocalCarGlass.current)
     ) {
         Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Box(
@@ -1070,7 +1153,7 @@ private fun PhoneKey(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** Full-screen adaptive grid of launchable phone applications sourced from [AppCatalog]. */
 @Composable
-private fun AppDrawer(gridState: LazyGridState, pad: PaddingValues, onClose: () -> Unit) {
+internal fun AppDrawer(gridState: LazyGridState, pad: PaddingValues, onApp: (String) -> Boolean = { false }, onClose: () -> Unit) {
     val context = LocalContext.current
     val apps by AppCatalog.apps.collectAsState()
     val px = with(LocalDensity.current) { 44.dp.roundToPx() }
@@ -1094,22 +1177,28 @@ private fun AppDrawer(gridState: LazyGridState, pad: PaddingValues, onClose: () 
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(list, key = { it.pkg }) { app -> AppCell(app, px, onClose) }
+            items(list, key = { it.pkg }) { app -> AppCell(app, px, onApp, onClose) }
         }
     }
 }
 
 @Composable
-private fun AppCell(app: AppCatalog.App, px: Int, onClose: () -> Unit) {
+private fun AppCell(app: AppCatalog.App, px: Int, onApp: (String) -> Boolean, onClose: () -> Unit) {
     val context = LocalContext.current
     val icon by produceState(AppCatalog.cachedIcon(app, px), app, px) {
         if (value == null) value = AppCatalog.icon(context, app, px)
     }
     Surface(
-        onClick = { onClose(); CarControls.launchApp(app.pkg) },
+        onClick = {
+            if (!onApp(app.pkg)) {
+                onClose()
+                CarControls.launchApp(app.pkg)
+            }
+        },
         shape = RoundedCornerShape(22.dp),
         color = LocalCarCard.current,
         contentColor = Color.White,
+        border = carCardBorder(LocalCarGlass.current),
         modifier = Modifier.height(120.dp)
     ) {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
@@ -1129,11 +1218,35 @@ fun CarPreview(style: CarStyle, modifier: Modifier = Modifier, pill: Boolean = f
         CompositionLocalProvider(
             LocalContentColor provides Color.White,
             LocalCarCard provides style.cardColor,
+            LocalCarGlass provides style.glass,
             LocalPillRow provides pillRowInset(style.corner, PILL_SPACE - 28.dp)
         ) {
             Box(modifier.clip(RoundedCornerShape(16.dp))) {
                 CarBackground(style)
-                Launcher(state, style, preview = true)
+                when (style.layout) {
+                    CarLayout.CLASSIC -> Launcher(state, style, preview = true)
+                    CarLayout.BENTO -> BentoLauncher(state, style, preview = true)
+                    CarLayout.RAIL -> RailCarShell(
+                        style = style,
+                        state = state,
+                        view = CarView.LAUNCHER,
+                        preview = true,
+                        onView = {},
+                        onStartAa = {}
+                    ) { BentoLauncher(state, style, preview = true) }
+                    CarLayout.SUPERCAST -> SuperCastDashboard(
+                        state = state,
+                        style = style,
+                        panes = emptyList(),
+                        apps = emptyList(),
+                        ready = true,
+                        preview = true,
+                        onPickApp = { _, _ -> },
+                        onClosePane = {},
+                        onExpandSuperCast = {},
+                        onOpenView = { _, _ -> }
+                    )
+                }
                 AnimatedVisibility(visible = pill, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.matchParentSize()) {
                     CornerPill(CarOverlayPlacement.corner(style.corner, aa = false), registerTouchZone = false) {}
                 }

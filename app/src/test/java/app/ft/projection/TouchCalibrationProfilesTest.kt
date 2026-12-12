@@ -49,13 +49,15 @@ class TouchCalibrationProfilesTest {
         val editor = mock(SharedPreferences.Editor::class.java, RETURNS_SELF)
         `when`(preferences.edit()).thenReturn(editor)
 
-        CarTouchCalibration.begin(1000, 600)
+        CarTouchCalibration.begin(1000, 600, profile)
         listOf(150 to 90, 850 to 90, 150 to 510, 850 to 510).forEach { (x, y) ->
             assertTrue(CarTouchCalibration.consume(context, CarTouch.DOWN, x, y, profile))
         }
 
         verify(editor).putString(eq("1000x600_quad4"), anyString())
         verify(editor).apply()
+        assertTrue(CarTouchCalibration.state.value.completed)
+        assertEquals(profile, CarTouchCalibration.state.value.profileId)
         assertFalse(stores.containsKey("ft-iccoa-touch"))
     }
 

@@ -24,14 +24,18 @@ val hasPlayKeystore = playKeystoreProps.getProperty("storePassword") != null &&
 
 android {
     namespace = "app.ft"
-    compileSdk = 36
+    compileSdk {
+        version = release(36) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.ft"
         minSdk = 29
         targetSdk = 36
-        versionCode = 212
-        versionName = "4.1.0"
+        versionCode = 224
+        versionName = "4.1.27"
     }
 
     signingConfigs {
@@ -134,6 +138,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.4.0-alpha18")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.compose.ui:ui:1.8.2")
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
     implementation("androidx.compose.foundation:foundation:1.8.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")

@@ -141,9 +141,14 @@ class IccoaProjection(
             }
             // Reconfigure only our encoded display. Keep the single-use projection grant,
             // its audio/mirror capture and the Android Auto session across PLAY/resume.
+            val oldWidth = display.width
+            val oldHeight = display.height
             display.start(plan, onConfig, { _, _ -> }, onTimedFrame,
                 onFailure = { projectionFailed(it) },
                 alignedStreamLimit = IccoaVideoPlan.streamLimit) { CarScreen() }
+            if (!firstStart && (display.width != oldWidth || display.height != oldHeight)) {
+                CarTouchCalibration.cancel()
+            }
             displayPlan = plan
             mutableState.update { it.copy(
                 phase = CarControls.Phase.PROJECTING, via = "ICCOA",
@@ -183,7 +188,8 @@ class IccoaProjection(
             DiagLog.w("ICCOA", "Cannot start FT touch calibration while Android Auto or phone mirror is active | active=$active aaOverlay=${state.value.aaOverlay} mirroring=${state.value.mirroring}")
             return@onMain
         }
-        CarTouchCalibration.begin(display.width, display.height)
+        CarAssistantPanel.close(this)
+        CarTouchCalibration.begin(display.width, display.height, prefs.profileId)
         DiagLog.i("ICCOA", "Started FT touch calibration from phone | display=${display.width}x${display.height}")
     }
     /** Clears stored HU touch calibration offsets for the current display dimensions and profile. */
@@ -200,9 +206,9 @@ class IccoaProjection(
         val raw = IccoaInputEvent.toStream(nativeTouch, video, display.streamWidth, display.streamHeight)
         val (initialX, y) = display.toContent(raw.x, raw.y)
         val second = if (raw.x2 >= 0 && raw.y2 >= 0) display.toContent(raw.x2, raw.y2) else -1 to -1
-        // FT owns its UI hit testing. AA and phone mirror have independent touch mapping.
-        val isFtUi = !CarAssistantPanel.isOpen(this) && !state.value.aaOverlay && !state.value.mirroring
-        if (isFtUi && CarTouchCalibration.consume(context, raw.action, initialX, y, prefs.profileId)) return@onMain
+        // The calibration screen sits above FT controls. AA and phone mirror route their own input.
+        if (!state.value.aaOverlay && !state.value.mirroring &&
+            CarTouchCalibration.consume(context, raw.action, initialX, y, prefs.profileId)) return@onMain
         // Apply the stored HU X/Y calibration before routing FT, mirror and AA touch.
         val applyCalibration = true
         val (mappedX, mappedY) = if (applyCalibration)
@@ -393,6 +399,7 @@ class IccoaProjection(
         }
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) }
             .onFailure { DiagLog.e("ICCOA", "Could not launch app '$pkg' for phone mirror", it); return }
+        CarTouchCalibration.cancel()
         mutableState.update { it.copy(mirroring = true, mirrorPackage = pkg, waitingForShare = false, shareForSound = false) }
         mirrorJob?.cancel()
         mirrorJob = scope.launch {
@@ -444,6 +451,7 @@ class IccoaProjection(
                 val connected = aa.connected
                 if (mutableState.value.aaOverlay != aa.showProjection) {
                     DiagLog.i("ICCOA", "Android Auto overlay visibility changed (${if (aa.showProjection) "shown" else "hidden"}) | visible=${aa.showProjection} connected=$connected focus=${aa.videoFocus}")
+                    if (aa.showProjection) CarTouchCalibration.cancel()
                     mutableState.update { it.copy(aaOverlay = aa.showProjection) }
                     display.setFrameRateCap(if (aa.showProjection) prefs.aaFps else 0)
                 }

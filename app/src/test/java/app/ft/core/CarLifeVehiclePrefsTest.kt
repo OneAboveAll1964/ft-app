@@ -61,10 +61,12 @@ class CarLifeVehiclePrefsTest {
         val oldServicePrefs = Prefs(store.context)
         assertTrue(oldServicePrefs.confirmCarLifeVehicle("AA:BB:CC:DD:EE:FF", "Toyota", "10:20:30:40:50:60", 0))
         store.values["carP2pName"] = "Toyota WiFi"
+        store.prefs.carLifeHotspotBluetoothAddress = "AA:BB:CC:DD:EE:FF"
         store.prefs.forgetCarLifeVehicle()
         assertEquals("", store.prefs.carLifeVehicleAddress)
         assertEquals("", store.prefs.carBtAddress)
         assertEquals("", store.prefs.carP2pName)
+        assertEquals("", store.prefs.carLifeHotspotBluetoothAddress)
         assertFalse(oldServicePrefs.confirmCarLifeVehicle("AA:BB:CC:DD:EE:FF", "Toyota", "10:20:30:40:50:60", 0))
         assertTrue(oldServicePrefs.confirmCarLifeVehicle("AA:BB:CC:DD:EE:00", "New car", "10:20:30:40:50:61", 1))
     }
@@ -81,6 +83,7 @@ class CarLifeVehiclePrefsTest {
         val p = store.prefs
         assertTrue(p.confirmCarLifeVehicle("AA:BB:CC:DD:EE:FF", "Toyota", "10:20:30:40:50:60", 0))
         p.showOtherDevicesInLogs = true
+        p.carLifeHotspotBluetoothAddress = "AA:BB:CC:DD:EE:FF"
         val exported = Backup.parse(Backup.everything(p))!!
         assertTrue(exported.keys.none { it.startsWith("carLife") || it == "carBtAddress" })
         assertEquals(true, exported["showOtherDevicesInLogs"])
@@ -89,6 +92,7 @@ class CarLifeVehiclePrefsTest {
             "carLifeVehicleName" to "Other",
             "carLifeWifiAddress" to "10:20:30:40:50:61",
             "carLifeVehicleRevision" to 999,
+            "carLifeHotspotBluetoothAddress" to "AA:BB:CC:DD:EE:00",
             "carBtAddress" to "AA:BB:CC:DD:EE:00",
             "showOtherDevicesInLogs" to false
         ))
@@ -96,6 +100,7 @@ class CarLifeVehiclePrefsTest {
         assertEquals("Toyota", p.carLifeVehicleName)
         assertEquals("AA:BB:CC:DD:EE:FF", p.carLifeVehicleAddress)
         assertEquals(0, p.carLifeVehicleRevision)
+        assertEquals("AA:BB:CC:DD:EE:FF", p.carLifeHotspotBluetoothAddress)
         assertFalse(p.showOtherDevicesInLogs)
     }
 }

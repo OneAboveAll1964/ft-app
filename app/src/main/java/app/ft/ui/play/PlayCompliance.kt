@@ -25,9 +25,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.ft.BuildConfig
 import app.ft.R
@@ -134,8 +136,19 @@ private fun Reason(@StringRes title: Int, @StringRes why: Int) {
 @Composable
 fun ContributorCredit() {
     val context = LocalContext.current
-    TextButton(onClick = { Links.openOnPhone(context, Links.CONTRIBUTOR) }) {
-        Text(stringResource(R.string.about_development_help, "Nikolay Kulikov (@mykolaq)"))
+    TextButton(
+        onClick = { Links.openOnPhone(context, Links.CONTRIBUTOR) },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                stringResource(R.string.about_development_help),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Text("Nikolay Kulikov (@mykolaq)", style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        }
     }
 }
 

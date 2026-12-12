@@ -26,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -80,7 +81,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ft.FTApp
@@ -99,10 +99,11 @@ import app.ft.core.RootPrep
 import app.ft.ui.components.rememberAaServerOn
 import app.ft.ui.components.StepItem
 import app.ft.carlife.CarLifeService
+import app.ft.carlife.CarLifeHotspot
+import app.ft.carlife.CarLifeHotspotStatus
 import app.ft.core.CarConnection
 import app.ft.core.CarProtocol
 import app.ft.iccoa.IccoaService
-import app.ft.projection.CarTouchCalibration
 import app.ft.projection.CarControls
 import app.ft.media.CarPlayer
 import app.ft.core.CarAssistantPanel
@@ -139,24 +140,27 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     var iccoaShowAll by rememberSaveable { mutableStateOf(false) }
     val iccoaState by IccoaService.state.collectAsState()
     val screenState by CarControls.state.collectAsState()
-    val touchCalibration by CarTouchCalibration.state.collectAsState()
     val car by CarLifeService.state.collectAsState()
     val disconnectHelp by AaHeadUnitService.disconnectHelpPending.collectAsState()
     var systemHelp by rememberSaveable { mutableStateOf(false) }
     if (systemHelp) SystemReportHelp(onDismiss = { systemHelp = false })
     var autoConnect by remember(prefs) { mutableStateOf(prefs.autoConnect) }
+    var localHotspot by remember(prefs) { mutableStateOf(prefs.carLifeLocalHotspot) }
+    var linkedCar by remember(prefs) { mutableStateOf(prefs.carLifeHotspotBluetoothAddress) }
     var aaAuto by remember(prefs) { mutableStateOf(prefs.aaAutoStart) }
     var aaOnly by remember(prefs) { mutableStateOf(prefs.aaOnly) }
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == "autoConnect") autoConnect = prefs.autoConnect
+            if (key == null || key == "carLifeLocalHotspot") localHotspot = prefs.carLifeLocalHotspot
+            if (key == null || key == "carLifeHotspotBluetoothAddress") linkedCar = prefs.carLifeHotspotBluetoothAddress
             if (key == null || key == "aaAutoStart") aaAuto = prefs.aaAutoStart
             if (key == null || key == "aaOnly") aaOnly = prefs.aaOnly
         }
         prefs.registerListener(listener)
         onDispose { prefs.unregisterListener(listener) }
     }
-    var linkMode by remember { mutableIntStateOf(app.prefs.linkMode) }
+    var linkMode by remember(prefs) { mutableIntStateOf(prefs.linkMode) }
     var resumed by remember { mutableIntStateOf(0) }
     // Bump `resumed` on each resume and root-prep update to re-read system permissions and packages.
     LifecycleResumeEffect(Unit) {
@@ -190,6 +194,8 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     // Live USB attachment overrides hotspot/direct selection visually until disconnected.
     val cable = car.usb || linkMode == 2
     val direct = !cable && linkMode == 1
+    val localHotspotSupported = CarLifeHotspot.supported()
+    val useLocalHotspot = localHotspotSupported && localHotspot
     // `running` indicates the active CarLife service matches the currently displayed link mode.
     val running = car.running && if (cable) car.usb else !car.usb && car.direct == direct
     val session = car.session
@@ -258,6 +264,10 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             }
         }
 
+        if (iccoa && activeCar != null) item(key = "touch-calibration") {
+            TouchCalibrationCard(activeCar, projecting, screenState.aaOverlay || screenState.mirroring)
+        }
+
         if (conflictingPackage != null) item {
             DuplicateAppCard(conflictingPackage) {
                 DuplicateAppHelper.requestUninstall(context, conflictingPackage)
@@ -278,29 +288,15 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
                 Check(stringResource(R.string.check_touch), touchOn, openTouchSettings)
                 Check(stringResource(R.string.check_overlay), overlayOn, onOpenOverlay)
                 Check(stringResource(R.string.check_background), backgroundOn) { Fixes.open(context, Fixes.background(context)) }
+                if (android.os.Build.VERSION.SDK_INT >= 33 && (!touchOn || (needsStarter && !starterOn))) {
+                    RestrictedSettingsHelp()
+                }
             }
         }
 
         if (on && aaPreparation != null) item {
             Text(stringResource(aaPreparation.message), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-        }
-
-        if (iccoa && projecting && !screenState.aaOverlay && !screenState.mirroring) item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.touch_cal_title), style = MaterialTheme.typography.titleMedium)
-                    Text(if (touchCalibration.step > 0)
-                        stringResource(R.string.touch_cal_step, touchCalibration.step)
-                        else stringResource(R.string.touch_cal_about))
-                    FilledTonalButton(onClick = { IccoaService.calibrateTouch() }) {
-                        Text(stringResource(if (touchCalibration.step > 0) R.string.touch_cal_restart else R.string.touch_cal_start))
-                    }
-                    TextButton(onClick = { IccoaService.resetTouchCalibration() }) {
-                        Text(stringResource(R.string.touch_cal_reset))
-                    }
-                }
-            }
         }
 
         if (iccoa) item {
@@ -346,12 +342,32 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
                             Fixes.open(context, Fixes.wifi())
                         }
                     }
+                    if (!direct && !cable) {
+                        Spacer(Modifier.height(8.dp))
+                        HotspotControls(
+                            localSupported = localHotspotSupported,
+                            wifiAllowed = radios.wifiAllowed,
+                            useLocal = useLocalHotspot,
+                            status = car.localHotspot,
+                            onLinkCar = onOpenConnectionSettings.takeUnless {
+                                remember(context, linkedCar, resumed) { CarLifeHotspot.hasAssociation(context, linkedCar) }
+                            },
+                            onSelect = { useLocal ->
+                                if (localHotspot != useLocal) {
+                                    localHotspot = useLocal
+                                    prefs.carLifeLocalHotspot = useLocal
+                                    if (car.running) CarConnection.startAuto(context)
+                                }
+                            },
+                            onStart = { CarConnection.switchOn(context, startLocalHotspot = true) }
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     AnimatedContent(targetState = if (cable) 2 else if (direct) 1 else 0, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "steps") { mode ->
                         val steps = when (mode) {
                             2 -> usbSteps(running, connected, projecting)
                             1 -> directSteps(context, radios, car, running, connected, projecting)
-                            else -> hotspotSteps(context, radios, running, connected, projecting, car.hotspotClients)
+                            else -> hotspotSteps(context, radios, running, connected, projecting, car.hotspotClients, useLocalHotspot, car.localHotspot)
                         }
                         Stepper(steps, running)
                     }
@@ -468,15 +484,75 @@ private fun usbSteps(running: Boolean, connected: Boolean, projecting: Boolean) 
 )
 
 @Composable
+private fun HotspotControls(
+    localSupported: Boolean,
+    wifiAllowed: Boolean,
+    useLocal: Boolean,
+    status: CarLifeHotspotStatus,
+    onLinkCar: (() -> Unit)?,
+    onSelect: (Boolean) -> Unit,
+    onStart: () -> Unit
+) {
+    val context = LocalContext.current
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        SegmentedButton(selected = !useLocal, onClick = { onSelect(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
+            FitText(stringResource(R.string.hotspot_system))
+        }
+        SegmentedButton(selected = useLocal, enabled = localSupported, onClick = { onSelect(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
+            FitText(stringResource(R.string.hotspot_local))
+        }
+    }
+    Text(stringResource(R.string.hotspot_local_version), style = MaterialTheme.typography.bodySmall)
+    if (useLocal) {
+        Text(
+            text = stringResource(R.string.hotspot_local_help),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        onLinkCar?.let { TextButton(onClick = it) { Text(stringResource(R.string.car_bt_companion_bind)) } }
+        if (!wifiAllowed) {
+            Text(stringResource(R.string.car_bt_companion_permission), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { Fixes.open(context, Fixes.appSettings(context)) }) {
+                Text(stringResource(R.string.action_allow))
+            }
+            return
+        }
+        when (status) {
+            CarLifeHotspotStatus.READY -> {
+                val passphrase = remember(context) { CarLifeHotspot.passphrase(context) }
+                Text(stringResource(R.string.hotspot_local_credentials, CarLifeHotspot.SSID, passphrase), style = MaterialTheme.typography.bodyMedium)
+            }
+            CarLifeHotspotStatus.STARTING -> Text(stringResource(R.string.hotspot_local_starting), style = MaterialTheme.typography.bodyMedium)
+            else -> {
+                if (status == CarLifeHotspotStatus.FAILED) {
+                    Text(stringResource(R.string.hotspot_local_failed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (status == CarLifeHotspotStatus.EXISTING_HOTSPOT) {
+                    Text(stringResource(R.string.hotspot_local_existing), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = onStart) { Text(stringResource(R.string.hotspot_local_start)) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun hotspotSteps(
     context: android.content.Context,
     radios: Radios,
     running: Boolean,
     connected: Boolean,
     projecting: Boolean,
-    clients: List<String>?
+    clients: List<String>?,
+    useLocal: Boolean,
+    localStatus: CarLifeHotspotStatus
 ) = listOf(
-    StepItem(stringResource(R.string.step_hotspot_on), radios.hotspot || !clients.isNullOrEmpty(), action = stringResource(R.string.action_turn_on), onAction = { Fixes.openHotspot(context) }),
+    StepItem(
+        stringResource(R.string.step_hotspot_on),
+        radios.hotspot || localStatus == CarLifeHotspotStatus.READY || !clients.isNullOrEmpty(),
+        action = if (useLocal) null else stringResource(R.string.action_turn_on),
+        onAction = { Fixes.openHotspot(context) }
+    ),
     StepItem(
         stringResource(R.string.step_car_connected),
         connected,
@@ -591,11 +667,15 @@ private fun StatusCard(status: Status, checked: Boolean, onToggle: (Boolean) -> 
 private fun Notice(text: String, action: String? = null, onAction: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     Surface(color = scheme.errorContainer, contentColor = scheme.onErrorContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Row(Modifier.padding(start = 14.dp, end = if (action == null) 14.dp else 6.dp, top = if (action == null) 12.dp else 6.dp, bottom = if (action == null) 12.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            if (action != null) TextButton(onClick = onAction) { Text(action, color = scheme.onErrorContainer) }
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = if (action == null) 12.dp else 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            }
+            if (action != null) TextButton(onClick = onAction, modifier = Modifier.align(Alignment.End)) {
+                Text(action, color = scheme.onErrorContainer, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -603,12 +683,27 @@ private fun Notice(text: String, action: String? = null, onAction: () -> Unit = 
 @Composable
 private fun Check(title: String, granted: Boolean, onGrant: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        StepMark(0, if (granted) StepState.DONE else StepState.LATER, working = false)
-        Spacer(Modifier.width(14.dp))
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 8.dp))
-        if (!granted) FilledTonalButton(onClick = onGrant) { Text(stringResource(R.string.action_allow)) }
-        else Text(stringResource(R.string.state_done), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 288.dp * LocalDensity.current.fontScale
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = if (stacked) 40.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                StepMark(0, if (granted) StepState.DONE else StepState.LATER, working = false)
+                Spacer(Modifier.width(12.dp))
+                Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                if (!stacked) {
+                    if (granted) Text(stringResource(R.string.state_done), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+                    else GrantButton(onGrant)
+                }
+            }
+            if (stacked && !granted) GrantButton(onGrant, Modifier.align(Alignment.End))
+        }
+    }
+}
+
+@Composable
+private fun GrantButton(onGrant: () -> Unit, modifier: Modifier = Modifier) {
+    FilledTonalButton(onClick = onGrant, modifier = modifier, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        Text(stringResource(R.string.action_allow), textAlign = TextAlign.Center)
     }
 }
 
@@ -671,8 +766,8 @@ private fun ClassicStatusCard(status: Status, checked: Boolean, onToggle: (Boole
             Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(status.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(status.detail, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(status.detail, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.width(12.dp))
             Switch(checked = checked, onCheckedChange = onToggle)

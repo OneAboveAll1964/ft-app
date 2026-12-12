@@ -1,0 +1,12 @@
+<resources>
+    <string name="ft_show_examples">Показать примеры экранов</string>
+    <string name="ft_hide_examples">Скрыть примеры</string>
+    <string name="ft_access_help">Спецвозможности FT недоступны?</string>
+    <string name="ft_access_warning">Службы специальных возможностей могут видеть содержимое экрана и выполнять действия от вашего имени. Продолжайте, только если доверяете источнику установки FT.</string>
+    <string name="ft_access_menu">1. Нажмите на серый пункт FT в «Специальных возможностях» и закройте предупреждение Android.\n\n2. Вернитесь сюда и нажмите «О приложении FT» или откройте Настройки → Приложения → FT.\n\n3. Вверху справа нажмите ⋮ → «Разрешить доступ к настройкам» и подтвердите действие. Название пункта зависит от телефона. Если ограничения нет, пропустите этот шаг.</string>
+    <string name="ft_access_return">4. Вернитесь в «Специальные возможности». Для управления телефоном с экрана машины включите «%1$s». Для автозапуска Android Auto включите «%2$s», если он вам нужен.</string>
+    <string name="ft_access_open">О приложении FT</string>
+    <string name="ft_protocol_hint">Сверьтесь с меню магнитолы. Примеры для Toyota RAV4\nXA50 — Baidu CarLife\nXA60 — ICCOA Carlink</string>
+    <string name="ft_carlife_example">Например, Toyota RAV4 XA50 с CarLife</string>
+    <string name="ft_iccoa_example">Например, Toyota RAV4 XA60 с ICCOA Carlink</string>
+</resources>

@@ -22,6 +22,7 @@ class AudioCapture internal constructor(
     private val tag = "Audio"
     /** Wraps an [AudioRecord] instance so stop/release runs at most once. */
     private class Capture(val record: AudioRecord) {
+        @Volatile var stopping = false
         private val released = AtomicBoolean(false)
         fun close() {
             if (!released.compareAndSet(false, true)) return
@@ -69,7 +70,7 @@ class AudioCapture internal constructor(
             var blocks = 0L
             var peak = 0
             var lastSilent: Boolean? = null
-            while (capture === owner) {
+            while (capture === owner && !owner.stopping) {
                 val n = owner.record.read(buf, 0, buf.size)
                 if (n < 0) {
                     val errorName = when (n) {
@@ -92,7 +93,7 @@ class AudioCapture internal constructor(
                 // Serialize publication with stop: a late native read must not send
                 // PCM or update the new capture's activity timestamps.
                 synchronized(this) {
-                    if (capture !== owner) return
+                    if (capture !== owner || owner.stopping) return
                     var loudest = 0
                     var i = 0
                     while (i + 1 < n) {
@@ -117,18 +118,26 @@ class AudioCapture internal constructor(
         } catch (t: Exception) {
             DiagLog.e(tag, "Audio capture read thread crashed, stopping capture", t)
         } finally {
-            synchronized(this) { if (capture === owner) capture = null }
-            owner.close()
+            synchronized(this) {
+                if (capture === owner) {
+                    capture = null
+                    owner.close()
+                }
+            }
         }
     }
 
     /** Stops and releases the active [AudioRecord] capture, if any. */
-    @Synchronized
     fun stop() {
-        val previous = capture ?: return
-        capture = null
-        previous.close()
-        DiagLog.i(tag, "Stopped system playback audio capture")
+        // A busy reader can reacquire the monitor before a waiting stop caller.
+        // Signal this session first, then wait for its in-flight callback.
+        capture?.stopping = true
+        synchronized(this) {
+            val previous = capture ?: return
+            capture = null
+            previous.close()
+            DiagLog.i(tag, "Stopped system playback audio capture")
+        }
     }
 
     companion object {

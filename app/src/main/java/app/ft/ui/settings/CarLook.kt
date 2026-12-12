@@ -85,6 +85,7 @@ import app.ft.R
 import app.ft.core.CarInfo
 import app.ft.ui.car.AppCatalog
 import app.ft.ui.car.CarIcons
+import app.ft.ui.car.CarLayout
 import app.ft.ui.car.CarPreview
 import app.ft.ui.car.CarStyle
 import app.ft.ui.car.CarStyles
@@ -261,6 +262,31 @@ fun CarHomeSettings() {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Section(stringResource(R.string.look_section_home))
+    val layouts = listOf(
+        CarLayout.CLASSIC to R.string.car_layout_classic,
+        CarLayout.BENTO to R.string.car_layout_bento,
+        CarLayout.RAIL to R.string.car_layout_rail,
+        CarLayout.SUPERCAST to R.string.car_layout_supercast
+    )
+    PickSetting(
+        stringResource(R.string.car_layout_title),
+        layouts.map { (layout, label) ->
+            Option(
+                stringResource(label),
+                if (layout == CarLayout.SUPERCAST) stringResource(R.string.car_layout_supercast_about) else null
+            )
+        },
+        layouts.indexOfFirst { it.first == style.layout }.coerceAtLeast(0)
+    ) { index -> save { p.carLayout = layouts[index].first.id } }
+    Toggle(stringResource(R.string.car_glass_title), style.glass, about = stringResource(R.string.car_glass_about)) { on ->
+        save { p.carGlass = on }
+    }
+    Toggle(stringResource(R.string.car_eco_title), style.eco, about = stringResource(R.string.car_eco_about)) { on ->
+        save { p.carEco = on }
+    }
+    Toggle(stringResource(R.string.car_launcher_screen_off), style.launcherScreenOff, about = stringResource(R.string.car_launcher_screen_off_about)) { on ->
+        save { p.carLauncherScreenOff = on }
+    }
     // carInfoRight means trailing side in the active layout direction; XOR with rtl to map to physical left/right.
     val clockOnRight = style.infoRight != rtl
     PickSetting(

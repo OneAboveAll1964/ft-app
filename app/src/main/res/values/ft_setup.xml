@@ -1,0 +1,12 @@
+<resources>
+    <string name="ft_show_examples">Show example screens</string>
+    <string name="ft_hide_examples">Hide examples</string>
+    <string name="ft_access_help">Are FT services greyed out in Accessibility?</string>
+    <string name="ft_access_warning">Accessibility services can read your screen and perform actions on your behalf. Continue only if you trust the source of your FT installation.</string>
+    <string name="ft_access_menu">1. Tap the disabled FT entry in Accessibility and dismiss the Android warning.\n\n2. Return here and tap “FT app info” or open Settings → Apps → FT.\n\n3. Tap ⋮ in the top right, select “Allow restricted settings” and confirm. The wording varies by phone. Skip this step if access is already allowed.</string>
+    <string name="ft_access_return">4. Return to Accessibility. Enable “%1$s” for touch control from the car screen. Enable “%2$s” if you want Android Auto to start automatically.</string>
+    <string name="ft_access_open">FT app info</string>
+    <string name="ft_protocol_hint">Check the car menu. Depending on equipment, a Toyota RAV4 XA50 may have Baidu CarLife and an XA60 may have ICCOA Carlink.</string>
+    <string name="ft_carlife_example">For example, Toyota RAV4 XA50 with CarLife</string>
+    <string name="ft_iccoa_example">For example, Toyota RAV4 XA60 with ICCOA Carlink</string>
+</resources>

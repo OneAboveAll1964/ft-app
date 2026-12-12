@@ -76,6 +76,20 @@ object AppCatalog {
         }
     }
 
+    /** Returns an already-cached package icon bitmap of [px] size, or null if not yet loaded. */
+    fun cachedPackageIcon(pkg: String, px: Int): ImageBitmap? = icons.get("pkg:$pkg@$px")
+
+    /** Loads, scales to [px]x[px], and caches a package launcher icon on a bounded IO dispatcher. */
+    suspend fun packageIcon(context: Context, pkg: String, px: Int): ImageBitmap? {
+        val k = "pkg:$pkg@$px"
+        icons.get(k)?.let { return it }
+        return withContext(iconWork) {
+            icons.get(k) ?: runCatching {
+                context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
+            }.getOrNull()?.also { icons.put(k, it) }
+        }
+    }
+
     /** Preloads icons for [list] into the LRU cache at [px] resolution. */
     suspend fun warm(context: Context, list: List<App>, px: Int) {
         list.forEach { icon(context, it, px) }

@@ -61,6 +61,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     @Volatile private var enabled = true
     @Volatile private var armed = false
     private var watchdog: Job? = null
+    private var bluetoothCloseCheck: Job? = null
     private var recovery: Job? = null
     private var preparation: Job? = null
     private var ownerDiscovery: Job? = null
@@ -324,6 +325,48 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         restart(p, why)
     }
 
+    internal fun onBluetoothClosed(address: String, generation: Long) {
+        val m = manager ?: return
+        val ch = channel ?: return
+        val name = connecting ?: return
+        val life = lifecycle
+        val id = attempt
+        fun pendingJoin() = current(ch, life) && enabled && attempt == id && connecting == name &&
+            recovery == null && groupProbe == null && _link.value == null && phoneGroup == null &&
+            address.isNotBlank() && address.equals(joiningBluetoothAddress, true) &&
+            address.equals(bluetoothAddress, true)
+
+        if (!pendingJoin() || bluetoothCloseCheck?.isActive == true) return
+        DiagLog.i(tag, "Bluetooth closed during Wi-Fi Direct join | attempt=$id btGen=$generation; checking for a group")
+        bluetoothCloseCheck = scope.launch(Dispatchers.Main) {
+            // Some head units close RFCOMM before Android publishes the group.
+            delay(1_500)
+            if (!pendingJoin()) return@launch
+            val group = groupVersion
+            val info = try {
+                withTimeoutOrNull(2_000) {
+                    val result = CompletableDeferred<WifiP2pInfo?>()
+                    try {
+                        m.requestConnectionInfo(ch) { result.complete(it) }
+                        result.await()
+                    } finally {
+                        result.cancel()
+                    }
+                }
+            } catch (e: SecurityException) {
+                null
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+            if (!pendingJoin() || groupVersion != group) return@launch
+            if (info?.groupFormed == true) {
+                onGroup(info)
+            } else {
+                DiagLog.d(tag, "Wi-Fi Direct group not ready after Bluetooth close; keeping join active | attempt=$id btGen=$generation")
+            }
+        }
+    }
+
     private fun intentName(intent: Int) = if (intent == 15) "phone_owner" else "car_owner"
 
     private fun resetRoleRetry(clearSaved: Boolean = false) {
@@ -355,6 +398,8 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         busyProbe = null
         watchdog?.cancel()
         watchdog = null
+        bluetoothCloseCheck?.cancel()
+        bluetoothCloseCheck = null
         recovery?.cancel()
         recovery = null
         awaitingRetryAnnouncement = false
@@ -1133,63 +1178,32 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         return cfg
     }
 
-    /** Only a fresh negative group reply and a fresh INVITED peer can confirm a stalled join. */
-    private suspend fun invitationStillPending(p: Peer): Boolean {
-        val m = manager ?: return false
-        val ch = channel ?: return false
-        val version = groupVersion
-        return try {
-            withTimeoutOrNull(1_000L) {
-                val info = CompletableDeferred<WifiP2pInfo?>()
-                val invited = CompletableDeferred<Boolean>()
-                m.requestConnectionInfo(ch) { info.complete(it) }
-                m.requestPeers(ch) { list ->
-                    invited.complete(list.deviceList.any { it.deviceAddress.equals(p.address, true) && it.status == WifiP2pDevice.INVITED })
-                }
-                val group = info.await() ?: return@withTimeoutOrNull false
-                if (version != groupVersion) return@withTimeoutOrNull false
-                if (group.groupFormed) {
-                    onGroup(group)
-                    return@withTimeoutOrNull false
-                }
-                invited.await() && version == groupVersion && groupProbe == null && !NetUtil.p2pGroupUp()
-            } == true
-        } catch (e: SecurityException) {
-            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
-            false
-        } catch (e: IllegalArgumentException) {
-            DiagLog.w(tag, "Unable to check pending Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
-            false
-        }
-    }
-
     private fun watch(p: Peer, timeoutMs: Long, ownerIntent: Int = 0) {
         watchdog?.cancel()
         val id = attempt
         val roleGeneration = bluetoothGeneration
         watchdog = scope.launch(Dispatchers.Main) {
-            var nextProbeMs = 10_000L
-            var previouslyInvited = false
+            val probeIntervalMs = prefs.carJoinPollSeconds * 1_000L
+            var nextProbeMs = probeIntervalMs
             while (isActive && attempt == id && _link.value == null && connecting == p.name) {
                 val waited = android.os.SystemClock.elapsedRealtime() - attemptAt
                 val status = _peers.value.firstOrNull { it.address.equals(p.address, true) }?.status
                 // AVAILABLE may still be the discovery snapshot from before connect().
                 // Peer status alone does not establish that the car rejected this join.
                 val interfaceUp = NetUtil.p2pGroupUp()
-                if (groupProbe != null || interfaceUp || status == WifiP2pDevice.CONNECTED) previouslyInvited = false
-                var stalled = false
+                // INVITED can persist throughout negotiation. Poll for a missed group
+                // broadcast, but give the car the join timeout selected in its profile.
                 if (waited >= nextProbeMs && waited < timeoutMs && groupProbe == null) {
-                    nextProbeMs = (waited / 5_000L + 1) * 5_000L
-                    val invited = invitationStillPending(p)
-                    stalled = previouslyInvited && invited
-                    previouslyInvited = invited
-                    DiagLog.d(tag, "join attempt=$id progress check elapsed=${waited}ms pendingInvitation=$invited")
+                    nextProbeMs = waited + probeIntervalMs
+                    try {
+                        refreshPeers()
+                    } catch (e: SecurityException) {
+                        DiagLog.w(tag, "Unable to check Wi-Fi Direct invitation: ${e.javaClass.simpleName}")
+                    }
+                    checkExisting()
                 }
-                val decision = when {
-                    groupProbe != null -> JoinWatch.Next.WAIT
-                    stalled -> JoinWatch.Next.RETRY
-                    else -> JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, interfaceUp, timeoutMs)
-                }
+                val decision = if (groupProbe != null) JoinWatch.Next.WAIT
+                    else JoinWatch.next(waited, status == WifiP2pDevice.CONNECTED, interfaceUp, timeoutMs)
                 when (decision) {
                     JoinWatch.Next.RETRY -> {
                         DiagLog.w(tag, "join attempt=$id timed out after ${waited}ms peerStatus=${status?.let(::statusName) ?: "not in latest list"} " +
@@ -1221,6 +1235,8 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         busyProbe = null
         watchdog?.cancel()
         watchdog = null
+        bluetoothCloseCheck?.cancel()
+        bluetoothCloseCheck = null
         recovery?.cancel()
         preparation?.cancel()
         preparation = null
@@ -1444,7 +1460,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         // Closing the app's channel does not cancel Android's negotiation. Send
         // cancellation before closing it so the next service can discover peers.
         // An established group can be reused on the next start and is kept.
-        if (m != null && ch != null && pendingJoin && temporary == null) runCatching { m.cancelConnect(ch, null) }
+        if (m != null && ch != null && pendingJoin && temporary == null) {
+            DiagLog.d(tag, "Cancelling pending Wi-Fi Direct join because the finder is stopping")
+            runCatching { m.cancelConnect(ch, null) }
+        }
         if (m != null && ch != null) runCatching { m.stopPeerDiscovery(ch, null) }
         if (m != null && ch != null && servicesChannel === ch) runCatching { m.clearServiceRequests(ch, null) }
         servicesChannel = null

@@ -24,8 +24,8 @@ object Backup {
         "cmdPort", "videoPort", "mediaPort", "ttsPort", "vrPort", "touchPort", "aaPort", "aaSelfPort",
         "aaWidth", "aaHeight", "aaFps", "aaDensity", "pictureSize", "videoWidth", "videoHeight",
         "videoFps", "videoMinFps", "pictureBitrate", "videoQpFloor", "carDensity", "aaCorner",
-        "carAccent", "themeMode", "iccoaMicGain", "directions", "linkMode", "carJoinTimeoutSeconds",
-        "carColumns", "carNightAccent", "voiceAssistant", "wheelLongNext", "wheelLongPrev", "gearReverse",
+        "carAccent", "themeMode", "iccoaMicGain", "directions", "linkMode", "carJoinPollSeconds", "carJoinTimeoutSeconds",
+        "carColumns", "carLayout", "carNightAccent", "voiceAssistant", "wheelLongNext", "wheelLongPrev", "gearReverse",
         "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel", "supercastWay",
         "autoBackupInterval", "carAudioBufferSeconds"
     )
@@ -34,9 +34,10 @@ object Backup {
         "encoderSavePower", "carSizedApps", "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio",
         "aaBluetooth", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "carClock24",
         "aaStopServerOnDisconnect",
-        "carShowLink", "carSongInfo", "modernPhoneUi", "autoConnect", "carBtReconnect",
+        "carShowLink", "carSongInfo", "modernPhoneUi", "glassPhoneUi", "autoConnect", "carBtReconnect",
         "showOtherDevicesInLogs", "vehicleCoordinateLogging", "swapTrackKeys", "carP2pAutoRole", "carP2pPhoneGroup",
         "carInfoRight", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
+        "carGlass", "carEco", "carLauncherScreenOff",
         "weatherFahrenheit", "speedMph", "carDayNight", "supercastOn", "supercastScreenOff", "supercastDockHidden"
     )
     private val stringKeys = setOf(
@@ -48,7 +49,7 @@ object Backup {
 
     /** Subset of visual/UI preference keys shared via `look` codes and links. */
     val LOOK_KEYS = listOf(
-        "carBackground", "carAccent", "carTiles", "carClock24", "carShowLink", "carSongInfo",
+        "carBackground", "carAccent", "carLayout", "carGlass", "carEco", "carTiles", "carClock24", "carShowLink", "carSongInfo",
         "carInfoRight", "carColumns", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
         "carWidgets", "weatherFahrenheit", "speedMph", "carDayNight", "carNightBackground", "carNightAccent",
         "aaCorner"

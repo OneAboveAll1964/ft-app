@@ -48,7 +48,9 @@ class CarFinderTest {
     private fun checkTimeout(seconds: Int, availableAfterStart: Boolean = false) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val context = mock(Context::class.java)
-        val prefs = mock(Prefs::class.java)
+        val prefs = mock(Prefs::class.java).also {
+            `when`(it.carJoinPollSeconds).thenReturn(JoinWatch.DEFAULT_POLL_SECONDS)
+        }
         val manager = mock(WifiP2pManager::class.java)
         val channel = mock(WifiP2pManager.Channel::class.java)
         `when`(context.getSystemService(Context.WIFI_P2P_SERVICE)).thenReturn(manager)

@@ -32,13 +32,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -316,13 +314,12 @@ private fun StatusChip(status: String, active: Boolean) {
 @Composable
 fun ServerHelpSheet(serverOn: Boolean?, onDismiss: () -> Unit) {
     MaterialTheme(motionScheme = SheetMotion) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val pager = rememberPagerState { HELP_PAGES }
         val scope = rememberCoroutineScope()
         val icon = rememberAaIcon()
         val tall = LocalContext.current.resources.displayMetrics.heightPixels
         val shotMax = minOf(200.dp, with(LocalDensity.current) { (tall * 0.3f).toDp() })
-        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        PickerSheet(onDismiss) { close ->
             Localized {
                 Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,7 +349,7 @@ fun ServerHelpSheet(serverOn: Boolean?, onDismiss: () -> Unit) {
                         Dots(HELP_PAGES, page, Modifier.align(Alignment.Center))
                         Button(
                             onClick = {
-                                if (done) scope.launch { sheet.hide() }.invokeOnCompletion { if (!sheet.isVisible) onDismiss() }
+                                if (done) close {}
                                 else scope.launch { pager.animateScrollToPage((pager.targetPage + 1).coerceAtMost(HELP_PAGES - 1)) }
                             },
                             modifier = Modifier.align(Alignment.CenterEnd)

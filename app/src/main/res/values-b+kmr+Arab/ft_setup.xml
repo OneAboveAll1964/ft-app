@@ -1,0 +1,12 @@
+<resources>
+    <string name="ft_show_examples">نموونەیێن شاشەیان نیشان بدە</string>
+    <string name="ft_hide_examples">نموونەیان ڤەشێرە</string>
+    <string name="ft_access_help">خزمەتێن FT د دەستگەهشتنێ دا نەچالاکن؟</string>
+    <string name="ft_access_warning">خزمەتێن دەستگەهشتنێ دکارن شاشەیێ بخوینن و ل شینا تە کاران بکەن. بتنێ ئەگەر باوەریا تە ب ژێدەرێ FT هەیە بەردەوام بە.</string>
+    <string name="ft_access_menu">١. ل سەر FT یا نەچالاک بدە و هشداریا Android بگرە.\n\n٢. ڤەگەرە و «پێزانینێن ئەپێ FT» ڤەکە یان بچە ڕێکخستن ← ئەپ ← FT.\n\n٣. ژ مێنویا ⋮ ل سەری «ڕێدان ب ڕێکخستنێن سنووردار» هەلبژێرە و پشتڕاست بکە. ناڤ دکاریت بگوهۆڕیت. ئەگەر ڕێ هاتیە دان ڤێ پێنگاڤێ دەرباز بکە.</string>
+    <string name="ft_access_return">٤. ڤەگەرە بۆ دەستگەهشتنێ. بۆ کۆنترۆلکرنێ ژ شاشەیا ترۆمبێلێ «%1$s» و ئەگەر پێدڤی بیت بۆ دەستپێکرنا خۆبەخۆ یا Android Auto «%2$s» چالاک بکە.</string>
+    <string name="ft_access_open">پێزانینێن ئەپێ FT</string>
+    <string name="ft_protocol_hint">مێنویا ترۆمبێلێ بپشکنە. ل دویڤ ئامیران، دبیت Toyota RAV4 XA50 خودان Baidu CarLife و XA60 خودان ICCOA Carlink بیت.</string>
+    <string name="ft_carlife_example">وەک نموونە Toyota RAV4 XA50 دگەل CarLife</string>
+    <string name="ft_iccoa_example">وەک نموونە Toyota RAV4 XA60 دگەل ICCOA Carlink</string>
+</resources>
