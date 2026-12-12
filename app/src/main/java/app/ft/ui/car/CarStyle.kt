@@ -5,6 +5,7 @@ import app.ft.R
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -35,12 +38,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Selectable layout presets for FT's car display launcher. */
+enum class CarLayout(val id: Int) {
+    CLASSIC(0),
+    BENTO(1),
+    RAIL(2),
+    SUPERCAST(3);
+
+    companion object {
+        fun fromId(id: Int): CarLayout = entries.firstOrNull { it.id == id } ?: CLASSIC
+    }
+}
+
 /**
  * Snapshot of car-display theme, layout, widget, and day/night appearance preferences.
  */
 data class CarStyle(
     val background: String = DEFAULT_BACKGROUND,
     val accent: Int = DEFAULT_ACCENT,
+    val layout: CarLayout = CarLayout.CLASSIC,
+    val glass: Boolean = false,
+    val eco: Boolean = true,
+    val launcherScreenOff: Boolean = false,
     val tiles: List<String> = parseTiles(DEFAULT_TILES),
     val clock24: Boolean = true,
     val showLink: Boolean = false,
@@ -70,7 +89,13 @@ data class CarStyle(
     val accentNow: Int get() = if (dark && nightAccent != 0) nightAccent else accent
     val accentColor: Color get() = Color(accentNow)
     // Pure black/graphite backgrounds need light translucent cards rather than dark ones for contrast.
-    val cardColor: Color get() = if (backgroundNow in LIGHT_CARDS) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.3f)
+    val cardColor: Color
+        get() = when {
+            glass && backgroundNow in LIGHT_CARDS -> Color.White.copy(alpha = 0.11f)
+            glass -> Color(0xFF0D1520).copy(alpha = 0.56f)
+            backgroundNow in LIGHT_CARDS -> Color.White.copy(alpha = 0.09f)
+            else -> Color.Black.copy(alpha = 0.3f)
+        }
 
     companion object {
         const val PHOTO = "photo"
@@ -101,6 +126,7 @@ data class CarStyle(
 
         val BACKGROUNDS: List<Pair<String, List<Color>>> = listOf(
             "deep" to listOf(Color(0xFF0B1D2A), Color(0xFF0F2634)),
+            "mesh" to listOf(Color(0xFF08121B), Color(0xFF111F2D)),
             "midnight" to listOf(Color(0xFF0A0F1F), Color(0xFF1C2541)),
             "ocean" to listOf(Color(0xFF022A3A), Color(0xFF075E7A)),
             "forest" to listOf(Color(0xFF0B2016), Color(0xFF1F4B2E)),
@@ -153,6 +179,10 @@ object CarStyles {
         _current.value = CarStyle(
             background = p.carBackground,
             accent = p.carAccent,
+            layout = CarLayout.fromId(p.carLayout),
+            glass = p.carGlass,
+            eco = p.carEco,
+            launcherScreenOff = p.carLauncherScreenOff,
             tiles = CarStyle.parseTiles(p.carTiles).ifEmpty { CarStyle.parseTiles(CarStyle.DEFAULT_TILES) },
             clock24 = p.carClock24,
             showLink = p.carShowLink,
@@ -231,6 +261,13 @@ fun carScheme(base: ColorScheme, accent: Color): ColorScheme = base.copy(
 /** Card background color supplied by the active [CarStyle]. */
 val LocalCarCard = staticCompositionLocalOf { Color.Black.copy(alpha = 0.3f) }
 
+/** Whether frosted-glass borders and pre-blurred backdrops are active on the car screen. */
+val LocalCarGlass = staticCompositionLocalOf { false }
+
+/** Crisp specular rim border used on frosted-glass car cards with minimal GPU/encoder cost. */
+fun carCardBorder(glass: Boolean): BorderStroke? =
+    if (glass) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null
+
 /** Horizontal padding applied to top header rows so they clear the floating return pill. */
 val LocalPillRow = androidx.compose.runtime.compositionLocalOf { androidx.compose.foundation.layout.PaddingValues(0.dp) }
 
@@ -248,13 +285,14 @@ fun pillRowInset(corner: Int, space: androidx.compose.ui.unit.Dp): androidx.comp
     )
 }
 
-/** Renders the configured car backdrop: built-in artwork, custom photo, or gradient. */
+/** Renders the configured car backdrop: built-in artwork, custom photo, mesh glow, or gradient. */
 @Composable
 fun CarBackground(style: CarStyle, modifier: Modifier = Modifier) {
+    val bgBlur = if (style.glass) Modifier.blur(22.dp) else Modifier
     val picture = CarStyle.picture(style.backgroundNow)
     if (picture != null) {
         Box(modifier.fillMaxSize().background(Color.Black)) {
-            Image(painterResource(picture), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Image(painterResource(picture), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(bgBlur))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.65f)))))
         }
         return
@@ -268,8 +306,32 @@ fun CarBackground(style: CarStyle, modifier: Modifier = Modifier) {
             }
         }
         Box(modifier.fillMaxSize().background(Color.Black)) {
-            photo?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            photo?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(bgBlur)) }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.65f)))))
+        }
+        return
+    }
+    if (style.backgroundNow == "mesh") {
+        val accent = style.accentColor
+        Box(modifier.fillMaxSize().background(Brush.linearGradient(CarStyle.gradient("mesh")))) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.26f), Color.Transparent),
+                        center = Offset(220f, 160f),
+                        radius = 650f
+                    )
+                )
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF6EA8FE).copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(1100f, 420f),
+                        radius = 700f
+                    )
+                )
+            )
         }
         return
     }

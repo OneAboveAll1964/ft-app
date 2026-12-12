@@ -1,5 +1,10 @@
 package app.ft.carlife
 
+import android.content.Context
+import android.net.TetheringInterface
+import android.net.TetheringManager
+import android.os.Build
+import androidx.annotation.RequiresApi
 import app.ft.core.Bytes
 import app.ft.core.DiagLog
 import kotlinx.coroutines.CoroutineDispatcher
@@ -9,7 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -18,6 +25,7 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 /** Callback invoked for each complete framed CarLife message received on [channel]. */
 typealias LinkMessage = (channel: Int, head: ByteArray, body: ByteArray) -> Unit
@@ -414,7 +422,7 @@ object NetUtil {
         false
     }
 
-    /** Reads Android sticky AP and tethering broadcasts to identify active hotspot interface names. */
+    /** Reads Android broadcasts for Wi-Fi AP interfaces, excluding USB and Bluetooth tethering. */
     fun apInterfaces(context: android.content.Context?): Set<String> {
         val out = LinkedHashSet<String>()
         if (context == null) return out
@@ -427,9 +435,41 @@ object NetUtil {
             if (i.getIntExtra("wifi_state", -1) == 13) i.getStringExtra("wifi_ap_interface_name")?.takeIf { it.isNotBlank() }?.let { out += it }
         }
         sticky("android.net.conn.TETHER_STATE_CHANGED")?.let { i ->
-            (i.getStringArrayListExtra("tetherArray") ?: i.getStringArrayListExtra("activeArray"))?.filter { it.isNotBlank() }?.let { out += it }
+            val tethered = i.getStringArrayListExtra("tetherArray") ?: i.getStringArrayListExtra("activeArray")
+            tethered?.filter { it == "wlan0" || isSoftApInterfaceName(it) }?.let { out += it }
         }
         return out
+    }
+
+    /** Reads the system's typed tethering state. A null result means the state was unavailable. */
+    internal suspend fun wifiTetheringActive(context: Context): Boolean? {
+        if (Build.VERSION.SDK_INT < 36) return null
+        return wifiTetheringSnapshot(context)
+    }
+
+    @RequiresApi(36)
+    private suspend fun wifiTetheringSnapshot(context: Context): Boolean? {
+        val manager = context.getSystemService(TetheringManager::class.java) ?: return null
+        var callback: TetheringManager.TetheringEventCallback? = null
+        return try {
+            withTimeoutOrNull(1_000) {
+                suspendCancellableCoroutine { result ->
+                    val listener = object : TetheringManager.TetheringEventCallback {
+                        override fun onTetheredInterfacesChanged(interfaces: Set<TetheringInterface>) {
+                            if (result.isActive) result.resume(interfaces.any { it.type == TetheringManager.TETHERING_WIFI })
+                        }
+                    }
+                    callback = listener
+                    try {
+                        manager.registerTetheringEventCallback(context.mainExecutor, listener)
+                    } catch (_: RuntimeException) {
+                        if (result.isActive) result.resume(null)
+                    }
+                }
+            }
+        } finally {
+            callback?.let { runCatching { manager.unregisterTetheringEventCallback(it) } }
+        }
     }
 
     private fun stationInterfaces(context: android.content.Context?): Set<String> {
@@ -448,11 +488,11 @@ object NetUtil {
     fun hotspotInterfaces(context: android.content.Context? = null): List<NetworkInterface> = try {
         val all = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
         val named = apInterfaces(context)
-        val byName = all.filter { it.name in named }
+        val station = stationInterfaces(context)
+        val byName = all.filter { it.name in named && it.name !in station }
         if (byName.isNotEmpty()) byName
         else {
-            val station = stationInterfaces(context)
-            all.filter { n -> n.name !in station && HOTSPOT_NAMES.any { n.name.startsWith(it) } && n.inetAddresses.toList().any { it is Inet4Address } }
+            all.filter { n -> n.name !in station && isSoftApInterfaceName(n.name) && n.inetAddresses.toList().any { it is Inet4Address } }
         }
     } catch (_: Throwable) {
         emptyList()
@@ -467,6 +507,7 @@ object NetUtil {
         hotspotInterfaces(context).flatMap { n -> n.interfaceAddresses.mapNotNull { a -> (a.address as? Inet4Address)?.let { it to a.networkPrefixLength.toInt() } } }
 
     private val HOTSPOT_NAMES = listOf("swlan", "ap", "softap", "wlan1", "wlan2", "wifi_ap")
+    private fun isSoftApInterfaceName(name: String): Boolean = HOTSPOT_NAMES.any { name.startsWith(it) }
 
     /** Returns distinct IPv4 broadcast addresses for up, non-loopback interfaces matching [include]. */
     fun broadcastAddresses(include: (String) -> Boolean): List<InetAddress> = try {

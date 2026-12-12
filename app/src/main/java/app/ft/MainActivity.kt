@@ -1,9 +1,19 @@
 package app.ft
 
 import app.ft.ui.play.PermissionsDisclosure
+import app.ft.core.LocalGlassPhoneUi
 import app.ft.core.LocalModernPhoneUi
 import androidx.compose.ui.unit.sp
 import app.ft.ui.components.FitText
+import app.ft.ui.components.LocalBarsBackdrop
+import app.ft.ui.components.LocalSheetBackdrop
+import app.ft.ui.components.LocalSheetHost
+import app.ft.ui.components.SheetHostOverlay
+import app.ft.ui.components.SheetHostState
+import app.ft.ui.components.glassBarStyle
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import app.ft.ui.car.CarStyles
 import android.Manifest
 import android.app.Activity
@@ -30,12 +40,18 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -281,8 +297,21 @@ fun runtimePermissions(context: Context): Array<String> {
 @Composable
 fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: () -> Unit, showAaHelp: Boolean = true) {
     val modern by app.ft.core.PhoneStyle.modern.collectAsState()
-    androidx.compose.runtime.CompositionLocalProvider(LocalModernPhoneUi provides modern) {
-        FTRootContent(onOpenAccessibility, onOpenOverlay, onExit, showAaHelp)
+    val glass by app.ft.core.PhoneStyle.glass.collectAsState()
+    val barsBackdrop = if (glass) rememberHazeState() else null
+    val sheetBackdrop = if (glass) rememberHazeState() else null
+    val sheetHost = remember { SheetHostState() }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalModernPhoneUi provides modern,
+        LocalGlassPhoneUi provides glass,
+        LocalBarsBackdrop provides barsBackdrop,
+        LocalSheetBackdrop provides sheetBackdrop,
+        LocalSheetHost provides sheetHost
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            FTRootContent(onOpenAccessibility, onOpenOverlay, onExit, showAaHelp)
+            SheetHostOverlay(sheetHost, sheetBackdrop)
+        }
     }
 }
 
@@ -351,83 +380,118 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
     val barState = rememberTopAppBarState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior(barState)
     LaunchedEffect(screen, settingsPage) { barState.contentOffset = 0f }
+    val barsBackdrop = LocalBarsBackdrop.current
+    val sheetBackdrop = LocalSheetBackdrop.current
+    val barSurface = MaterialTheme.colorScheme.surface
+    val barDark = barSurface.luminance() < 0.5f
+    val barStyle = remember(barSurface, barDark) { glassBarStyle(barSurface, barDark) }
+    val barBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
     Scaffold(
-        modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize()
+            .then(if (sheetBackdrop != null) Modifier.hazeSource(sheetBackdrop) else Modifier)
+            .nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = {
-                    val carHeading = when {
-                        !inCar -> null
-                        carPage == app.ft.ui.cars.NEW_CAR -> stringResource(R.string.cars_add)
-                        else -> profiles.profiles.firstOrNull { it.id == carPage }?.let { it.displayName() }
-                    }
-                    val heading = carHeading ?: stringResource(if (inPage) settingsPage?.title ?: screen.label else screen.label)
-                    AnimatedContent(targetState = screen to heading, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "title") { (s, text) ->
-                        if (s == Screen.HOME) Image(
-                            painter = painterResource(R.drawable.ft_logo),
-                            contentDescription = "FT",
-                            modifier = Modifier.height(40.dp)
-                        )
-                        else Column {
-                            FitText(text, style = MaterialTheme.typography.titleLarge, smallest = 16.sp)
-                            if (s == Screen.SETTINGS && inPage && settingsPage?.showsProfile == false) {
-                                FitText(stringResource(R.string.settings_general), style = MaterialTheme.typography.labelMedium)
-                            } else if (s == Screen.SETTINGS && settingsPage?.showsProfile == true) {
-                                profiles.profiles.firstOrNull { it.id == profiles.activeId }?.let {
-                                    FitText(it.displayName(), style = MaterialTheme.typography.labelMedium)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (barsBackdrop != null) Modifier.hazeEffect(state = barsBackdrop, style = barStyle) else Modifier)
+            ) {
+                TopAppBar(
+                    title = {
+                        val carHeading = when {
+                            !inCar -> null
+                            carPage == app.ft.ui.cars.NEW_CAR -> stringResource(R.string.cars_add)
+                            else -> profiles.profiles.firstOrNull { it.id == carPage }?.let { it.displayName() }
+                        }
+                        val heading = carHeading ?: stringResource(if (inPage) settingsPage?.title ?: screen.label else screen.label)
+                        AnimatedContent(targetState = screen to heading, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "title") { (s, text) ->
+                            if (s == Screen.HOME) Image(
+                                painter = painterResource(R.drawable.ft_logo),
+                                contentDescription = "FT",
+                                modifier = Modifier.height(40.dp)
+                            )
+                            else Column {
+                                FitText(text, style = MaterialTheme.typography.titleLarge, smallest = 16.sp)
+                                if (s == Screen.SETTINGS && inPage && settingsPage?.showsProfile == false) {
+                                    FitText(stringResource(R.string.settings_general), style = MaterialTheme.typography.labelMedium)
+                                } else if (s == Screen.SETTINGS && settingsPage?.showsProfile == true) {
+                                    profiles.profiles.firstOrNull { it.id == profiles.activeId }?.let {
+                                        FitText(it.displayName(), style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                         }
-                    }
-                },
-                navigationIcon = {
-                    if (inSub) IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back)) }
-                },
-                actions = {
-                    if (screen == Screen.LOG) {
-                        ReportButton()
-                        IconButton(onClick = { confirmClear = true }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
-                    }
-                    if (!LocalModernPhoneUi.current || screen == Screen.SETTINGS) RootChip()
-                    if (screen == Screen.HOME) {
-                        Box {
-                            IconButton(onClick = { homeMenu = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.home_more_actions))
-                            }
-                            DropdownMenu(expanded = homeMenu, onDismissRequest = { homeMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.app_exit)) },
-                                    onClick = {
-                                        homeMenu = false
-                                        onExit()
-                                    }
-                                )
+                    },
+                    navigationIcon = {
+                        if (inSub) IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back)) }
+                    },
+                    actions = {
+                        if (screen == Screen.LOG) {
+                            ReportButton()
+                            IconButton(onClick = { confirmClear = true }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
+                        }
+                        if (!LocalModernPhoneUi.current || screen == Screen.SETTINGS) RootChip()
+                        if (screen == Screen.HOME) {
+                            Box {
+                                IconButton(onClick = { homeMenu = true }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.home_more_actions))
+                                }
+                                DropdownMenu(expanded = homeMenu, onDismissRequest = { homeMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.app_exit)) },
+                                        onClick = {
+                                            homeMenu = false
+                                            onExit()
+                                        }
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-                scrollBehavior = scroll
-            )
+                    },
+                    colors = if (barsBackdrop != null) TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    ) else TopAppBarDefaults.topAppBarColors(),
+                    scrollBehavior = scroll
+                )
+                if (barsBackdrop != null) HorizontalDivider(thickness = 0.5.dp, color = barBorder)
+            }
         },
         bottomBar = {
             AnimatedVisibility(visible = !inSub, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                NavigationBar {
-                    Screen.entries.forEach { s ->
-                        NavigationBarItem(
-                            selected = screen == s,
-                            onClick = {
-                                if (s == Screen.SETTINGS) { settingsPage = null; settingsOrigin = Screen.SETTINGS }
-                                if (s == Screen.CARS) carPage = null
-                                screen = s
-                            },
-                            icon = { Icon(s.icon, contentDescription = stringResource(s.label)) },
-                            label = { Text(stringResource(s.label)) }
-                        )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (barsBackdrop != null) Modifier.hazeEffect(state = barsBackdrop, style = barStyle) else Modifier)
+                ) {
+                    if (barsBackdrop != null) HorizontalDivider(thickness = 0.5.dp, color = barBorder)
+                    NavigationBar(
+                        containerColor = if (barsBackdrop != null) Color.Transparent else NavigationBarDefaults.containerColor,
+                        tonalElevation = if (barsBackdrop != null) 0.dp else NavigationBarDefaults.Elevation
+                    ) {
+                        Screen.entries.forEach { s ->
+                            NavigationBarItem(
+                                selected = screen == s,
+                                onClick = {
+                                    if (s == Screen.SETTINGS) { settingsPage = null; settingsOrigin = Screen.SETTINGS }
+                                    if (s == Screen.CARS) carPage = null
+                                    screen = s
+                                },
+                                icon = { Icon(s.icon, contentDescription = stringResource(s.label)) },
+                                label = { Text(stringResource(s.label)) }
+                            )
+                        }
                     }
                 }
             }
         }
     ) { pad ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .then(if (barsBackdrop != null) Modifier.hazeSource(barsBackdrop) else Modifier)
+        ) {
         AnimatedContent(
             targetState = Triple(screen, settingsPage, if (screen == Screen.CARS || settingsOrigin == Screen.CARS) carPage else null),
             modifier = Modifier.fillMaxSize(),
@@ -489,6 +553,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
             }
             }
             }
+        }
         }
     }
 }

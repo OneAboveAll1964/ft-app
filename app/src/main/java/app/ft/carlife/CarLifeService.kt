@@ -77,6 +77,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import app.ft.aa.AaConnectionPreparation
@@ -112,7 +114,8 @@ data class CarState(
     val notice: Int = 0,
     val usb: Boolean = false,
     val blocked: Int = 0,
-    val hotspotClients: List<String>? = null
+    val hotspotClients: List<String>? = null,
+    val localHotspot: CarLifeHotspotStatus = CarLifeHotspotStatus.IDLE
 ) {
     // Only evidence from this connection attempt counts; saved identity and HFP do not.
     val carFound: Boolean
@@ -169,6 +172,7 @@ class CarLifeService : Service() {
     companion object {
         const val ACTION_WIFI = "app.ft.carlife.WIFI"
         const val ACTION_AUTO = "app.ft.carlife.AUTO"
+        private const val EXTRA_HOTSPOT_PROFILE = "app.ft.carlife.HOTSPOT_PROFILE"
         const val ACTION_STOP = "app.ft.carlife.STOP"
         const val ACTION_AUDIO = "app.ft.carlife.AUDIO"
         const val ACTION_SHARE_DECLINED = "app.ft.carlife.SHARE_DECLINED"
@@ -213,16 +217,21 @@ class CarLifeService : Service() {
         /** True while the service is running or has an in-flight `startForegroundService` launch. */
         val isBusy: Boolean get() = instance != null || launches.hasPending
 
+        internal fun refreshBluetoothReconnect() {
+            instance?.bluetoothReconnect?.refresh()
+        }
+
         fun startWifi(context: Context) = startAuto(context)
 
         /** Starts [CarLifeService] if the CarLife protocol and auto-connect are enabled. */
-        fun startAuto(context: Context) {
-            if (FTApp.instance.prefs.carProtocol != CarProtocol.CARLIFE) return
-            if (!FTApp.instance.prefs.autoConnect) {
+        fun startAuto(context: Context, startLocalHotspot: Boolean = false) {
+            val prefs = FTApp.instance.prefs
+            if (prefs.carProtocol != CarProtocol.CARLIFE) return
+            if (!prefs.autoConnect) {
                 DiagLog.i("CarLife", "Auto-connect is switched off, skipping CarLife service startup")
                 return
             }
-            send(context, ACTION_AUTO, foreground = true)
+            send(context, ACTION_AUTO, foreground = true, hotspotProfile = prefs.profileId.takeIf { startLocalHotspot })
         }
 
         /** Enables auto-connect and starts CarLife discovery/listening. */
@@ -257,8 +266,9 @@ class CarLifeService : Service() {
                 }
         }
 
-        private fun send(context: Context, action: String, foreground: Boolean) {
+        private fun send(context: Context, action: String, foreground: Boolean, hotspotProfile: String? = null) {
             val intent = Intent(context, CarLifeService::class.java).setAction(action)
+            if (hotspotProfile != null) intent.putExtra(EXTRA_HOTSPOT_PROFILE, hotspotProfile)
             launches.dispatch(intent)
             runCatching { if (foreground) context.startForegroundService(intent) else context.startService(intent) }
                 .onFailure {
@@ -621,6 +631,13 @@ class CarLifeService : Service() {
     private val hotspotClients by lazy {
         HotspotClients(scope, { NetUtil.hotspotAddresses(this) }, { mode == 0 && wifiLink?.connected != true }) { list -> onHotspotClients(list) }
     }
+    private val localHotspot = CarLifeHotspot(this) { status ->
+        _state.update { it.copy(localHotspot = status) }
+    }
+    private var manualHotspotProfile: String? = null
+    private var selectedLocalHotspot: Boolean? = null
+    private var hotspotSwitch: Job? = null
+    private val hotspotSwitchLock = Mutex()
     private val busyPorts: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val discovery by lazy { CarDiscovery(scope) { from -> sameWay(from) } }
     @Volatile private var p2pIface: String? = null
@@ -703,10 +720,15 @@ class CarLifeService : Service() {
             projectionAudio = ::projectionCarriesMusic,
             retainSuppressedA2dp = { prefs.soundOverBluetooth }
         ).also { it.start() }
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             combine(_state, AaHeadUnitService.state, AaHeadUnitService.busy) { car, aa, busy ->
-                (car.session !is CarLifeSession.State.Idle) to (busy || aa.connected || aa.listening)
-            }.distinctUntilChanged().collect { bluetoothReconnect?.refresh() }
+                val linked = car.session !is CarLifeSession.State.Idle
+                val hotspotCallsActive = mode == 0 &&
+                    (car.session is CarLifeSession.State.Negotiated || car.session is CarLifeSession.State.Projecting)
+                Triple(linked, busy || aa.connected || aa.listening, hotspotCallsActive)
+            }.distinctUntilChanged().collect { (_, _, hotspotCallsActive) ->
+                bluetoothReconnect?.setHotspotCallsActive(hotspotCallsActive)
+            }
         }
         watchUsb()
         progressJob = scope.launch {
@@ -799,6 +821,7 @@ class CarLifeService : Service() {
                 }
             }
             ACTION_AUTO, ACTION_WIFI, null -> {
+                intent?.getStringExtra(EXTRA_HOTSPOT_PROFILE)?.let { manualHotspotProfile = it }
                 if (intent == null) DiagLog.i(tag, "Android restarted CarLife service with null intent, resuming car discovery")
                 logEnvironment()
                 startChosenWay()
@@ -843,6 +866,9 @@ class CarLifeService : Service() {
     }
 
     private fun startChosenWayReady() {
+        if (prefs.linkMode != 0 || !useLocalHotspot() || manualHotspotProfile != prefs.profileId) {
+            manualHotspotProfile = null
+        }
         listenForTestCable()
         if (mode == 2 && usbLink != null) {
             foreground(note)
@@ -875,6 +901,7 @@ class CarLifeService : Service() {
         if (fresh) {
             if (wanted == 1) startDirect() else startHotspot()
         }
+        if (wanted == 0) applyHotspotSource()
     }
 
     private fun cableCarLife(): android.hardware.usb.UsbAccessory? {
@@ -1090,12 +1117,36 @@ class CarLifeService : Service() {
         discovery.start()
     }
 
-    private fun startHotspot() {
-        if (Root.granted) scope.launch {
-            RootPrep.ensureHotspot(this@CarLifeService, NetUtil.hotspotIpv4(this@CarLifeService) != null)
-            delay(3000)
-            RootPrep.poke()
+    private fun useLocalHotspot(): Boolean = prefs.carLifeLocalHotspot && CarLifeHotspot.supported()
+
+    private fun applyHotspotSource() {
+        val useLocal = useLocalHotspot()
+        val changed = selectedLocalHotspot != useLocal
+        selectedLocalHotspot = useLocal
+        if (!changed && (!useLocal || hotspotSwitch?.isActive == true)) return
+        hotspotSwitch?.cancel()
+        if (!useLocal) localHotspot.stop()
+        hotspotSwitch = preparationScope.launch {
+            hotspotSwitchLock.withLock {
+                if (useLocal) {
+                    if (manualHotspotProfile == prefs.profileId || CarLifeHotspot.linkedCarConnected(this@CarLifeService, prefs)) {
+                        localHotspot.start()
+                    }
+                } else if (Root.granted) {
+                    localHotspot.awaitRelease()
+                    val context = this@CarLifeService
+                    val hotspotUp = NetUtil.wifiTetheringActive(context) ?: (NetUtil.hotspotIpv4(context) != null)
+                    withContext(Dispatchers.IO) { RootPrep.ensureHotspot(context, hotspotUp) }
+                }
+            }
+            if (!useLocal && Root.granted) {
+                delay(3_000)
+                RootPrep.poke()
+            }
         }
+    }
+
+    private fun startHotspot() {
         step("Waiting for the car to join the hotspot")
         updateBeacon()
         hotspotClients.start()
@@ -1166,7 +1217,13 @@ class CarLifeService : Service() {
                     } else wireless.bluetoothDisconnected()
                     val f = finder
                     scope.launch(Dispatchers.Main) {
-                        if (mode == 1 && finder === f && bt.connectionGeneration == generation) {
+                        if (mode != 1 || finder !== f) return@launch
+                        // The close belonged to the active socket when queued. The
+                        // same car may reconnect before Main processes the event.
+                        if (name == null && wifiLink?.connected != true) {
+                            f?.onBluetoothClosed(address, generation)
+                        }
+                        if (bt.connectionGeneration == generation) {
                             _state.update { it.withBluetoothCar(name) }
                             if (name != null) {
                                 vehicleCandidates[address.uppercase(java.util.Locale.ROOT)] = VehicleCandidate(address, name, revision)
@@ -1382,6 +1439,10 @@ class CarLifeService : Service() {
     }
 
     private fun stopLink() {
+        hotspotSwitch?.cancel()
+        hotspotSwitch = null
+        selectedLocalHotspot = null
+        localHotspot.stop()
         stopCarCallRoute()
         CarAssistantPanel.close(this)
         stopAndroidAuto("the car link closed")
@@ -2018,7 +2079,7 @@ class CarLifeService : Service() {
             delay(1500)
             askAndroidAutoToConnect()
         }
-        bluetoothReconnect?.refresh()
+        scope.launch(Dispatchers.Main.immediate) { bluetoothReconnect?.refresh() }
         aaWatch?.cancel()
         aaWatch = scope.launch {
             var shown = _state.value.aaOverlay
@@ -2990,6 +3051,7 @@ class CarLifeService : Service() {
 
     private fun teardown() {
         pendingUsb = null
+        manualHotspotProfile = null
         preparation.cancel()
         aaStartJob?.cancel()
         aaStartJob = null
@@ -3292,6 +3354,7 @@ class CarLifeService : Service() {
                             pendingUsb = null
                             preparation.cancel()
                             _state.update { it.copy(aaPreparation = null) }
+                            if (usbLink == null && prefs.autoConnect) startChosenWay()
                         }
                         if (mode == 2 && usbLink != null) usbGone("the cable was unplugged")
                     }

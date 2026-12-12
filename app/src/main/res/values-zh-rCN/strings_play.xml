@@ -18,7 +18,7 @@
     <string name="about_privacy">隐私政策</string>
     <string name="about_source">源代码</string>
     <string name="about_license">许可证：Apache 2.0</string>
-    <string name="about_development_help">开发协助：%1$s</string>
+    <string name="about_development_help">开发协助</string>
     <string name="about_data">FT 无需账号，不含广告，也不进行数据分析。设置、日志和车辆配置保留在手机上。天气小组件会向 Open-Meteo 发送降低精度后的位置，以获取天气预报。诊断报告只有在你主动分享时才会离开手机。</string>
     <string name="about_permissions_title">权限及其用途</string>
     <string name="about_review_permissions">查看权限</string>

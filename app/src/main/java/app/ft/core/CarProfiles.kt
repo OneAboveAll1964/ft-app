@@ -120,9 +120,30 @@ class CarProfiles(
         true
     }
 
+    /** Android associations belong to FT as a whole and can be used by multiple car profiles. */
+    internal fun unlinkHotspotBluetooth(id: String): Boolean = synchronized(lock) {
+        val prefs = boundPrefs[id] ?: return@synchronized false
+        val address = prefs.carLifeHotspotBluetoothAddress
+        if (address.isBlank()) return@synchronized true
+        val shared = boundPrefs.any { (otherId, otherPrefs) ->
+            otherId != id && address.equals(otherPrefs.carLifeHotspotBluetoothAddress, ignoreCase = true)
+        }
+        runCatching {
+            if (!shared) {
+                CarBluetoothCompanion.create(context)?.let { companion ->
+                    companion.association(address)?.let(companion::remove)
+                }
+            }
+            prefs.carLifeHotspotBluetoothAddress = ""
+        }.onFailure {
+            DiagLog.w("BtReconnect", "Could not remove car companion association | error=${it.javaClass.simpleName}")
+        }.isSuccess
+    }
+
     /** Deletes an inactive profile [id] and its per-profile preferences, keeping at least one profile. */
     fun delete(id: String): Boolean = synchronized(lock) {
         if (switching || id == activeId || ids.size <= 1 || id !in ids || !canSwitch()) return@synchronized false
+        if (!unlinkHotspotBluetooth(id)) return@synchronized false
         val removedPrefs = boundPrefs.remove(id)
         listeners.remove(id)?.let { removedPrefs?.unregisterListener(it) }
         ids.remove(id)

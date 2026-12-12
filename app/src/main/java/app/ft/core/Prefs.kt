@@ -204,6 +204,10 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var aaCorner: Int get() = int("aaCorner", 0); set(v) = set("aaCorner", v)
     var carBackground: String get() = str("carBackground", "deep"); set(v) = set("carBackground", v)
     var carAccent: Int get() = int("carAccent", 0xFF5FE3C0.toInt()); set(v) = set("carAccent", v)
+    var carLayout: Int get() = int("carLayout", 0); set(v) = set("carLayout", v)
+    var carGlass: Boolean get() = bool("carGlass", false); set(v) = set("carGlass", v)
+    var carEco: Boolean get() = bool("carEco", true); set(v) = set("carEco", v)
+    var carLauncherScreenOff: Boolean get() = bool("carLauncherScreenOff", false); set(v) = set("carLauncherScreenOff", v)
     var carTiles: String get() = str("carTiles", "music,videos,youtube,maps,browser,apps"); set(v) = set("carTiles", v)
     var carClock24: Boolean get() = bool("carClock24", true); set(v) = set("carClock24", v)
     var carShowLink: Boolean get() = bool("carShowLink", false); set(v) = set("carShowLink", v)
@@ -219,6 +223,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
 
     var language: String get() = str("language", ""); set(v) = set("language", v)
     var modernPhoneUi: Boolean get() = bool("modernPhoneUi", false); set(v) = set("modernPhoneUi", v)
+    var glassPhoneUi: Boolean get() = bool("glassPhoneUi", false); set(v) = set("glassPhoneUi", v)
     var themeMode: Int get() = int("themeMode", 0); set(v) = set("themeMode", v)
 
     var carName: String get() = str("carName", "FT"); set(v) = set("carName", v)
@@ -226,8 +231,14 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var carProtocol: CarProtocol get() = CarProtocol.fromId(str("carProtocol", "carlife")); set(v) = set("carProtocol", v.id)
     var carP2pName: String get() = str("carP2pName", ""); set(v) = set("carP2pName", v)
     var carBtName: String get() = str("carBtName", ""); set(v) = set("carBtName", v)
+    var carLifeLocalHotspot: Boolean
+        get() = bool("carLifeLocalHotspot", false)
+        set(value) = set("carLifeLocalHotspot", value)
     var carBtAddress: String get() = str("carBtAddress", ""); set(v) = set("carBtAddress", v)
     var carBtReconnect: Boolean get() = bool("carBtReconnect", false); set(v) = set("carBtReconnect", v)
+    var carLifeHotspotBluetoothAddress: String
+        get() = str("carLifeHotspotBluetoothAddress", "")
+        set(value) = set("carLifeHotspotBluetoothAddress", value)
     val carLifeVehicleAddress: String get() = str("carLifeVehicleAddress", "")
     val carLifeVehicleName: String get() = str("carLifeVehicleName", "")
     val carLifeWifiAddress: String get() = str("carLifeWifiAddress", "")
@@ -253,7 +264,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
     /** Clears confirmed CarLife pairing addresses and bumps [carLifeVehicleRevision] to fence in-flight probes. */
     fun forgetCarLifeVehicle() = synchronized(carLifeVehicleLock) {
         sp.edit().remove("carLifeVehicleAddress").remove("carLifeVehicleName").remove("carLifeWifiAddress")
-            .remove("carBtAddress").remove("carP2pName")
+            .remove("carBtAddress").remove("carP2pName").remove("carLifeHotspotBluetoothAddress")
             .putInt("carLifeVehicleRevision", carLifeVehicleRevision + 1).apply()
     }
     /** Consent to save exact vehicle coordinates in FT diagnostic logs; off by default. */
@@ -267,6 +278,10 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var carP2pAutoRole: Boolean get() = bool("carP2pAutoRole", false); set(v) = set("carP2pAutoRole", v)
     var carP2pPhoneGroup: Boolean get() = bool("carP2pPhoneGroup", false); set(v) = set("carP2pPhoneGroup", v)
     var carWpsPin: String get() = str("carWpsPin", ""); set(v) = set("carWpsPin", v)
+    var carJoinPollSeconds: Int
+        get() = JoinWatch.pollSeconds(int("carJoinPollSeconds", JoinWatch.DEFAULT_POLL_SECONDS))
+        set(v) = set("carJoinPollSeconds", JoinWatch.pollSeconds(v))
+
     var carJoinTimeoutSeconds: Int
         get() = JoinWatch.timeoutSeconds(int("carJoinTimeoutSeconds", JoinWatch.DEFAULT_TIMEOUT_SECONDS))
         set(v) = set("carJoinTimeoutSeconds", JoinWatch.timeoutSeconds(v))
@@ -354,10 +369,11 @@ class Prefs private constructor(context: Context, val profileId: String, private
             "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
             "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
-            "carWpsPin", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",
+            "carLifeHotspotBluetoothAddress", "carLifeLocalHotspot",
+            "carWpsPin", "carJoinPollSeconds", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",
             "gearReverse", "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel",
             "pkgMaps", "pkgMusic", "pkgVideo", "pkgPhone", "openOnConnect", "openOnConnectSecond",
-            "carBackground", "carAccent", "carTiles", "carClock24", "carShowLink", "carSongInfo",
+            "carBackground", "carAccent", "carLayout", "carGlass", "carEco", "carLauncherScreenOff", "carTiles", "carClock24", "carShowLink", "carSongInfo",
             "carInfoRight", "carColumns", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
             "carWidgets", "weatherFahrenheit", "speedMph", "carDayNight", "carNightBackground", "carNightAccent",
             "supercastOn", "supercastScreenOff", "supercastApps", "supercastWay", "supercastDockHidden", "supercastSplit"
@@ -377,7 +393,8 @@ class Prefs private constructor(context: Context, val profileId: String, private
 
         // Hardware-bound addresses excluded from backup exports in [all].
         private val LOCAL_IDENTITY_KEYS = setOf(
-            "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision"
+            "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
+            "carLifeHotspotBluetoothAddress"
         )
     }
 }

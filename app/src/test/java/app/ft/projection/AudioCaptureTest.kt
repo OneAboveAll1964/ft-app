@@ -205,7 +205,12 @@ class AudioCaptureTest {
             stopper.start()
             // Current synchronous callback contract: stop cannot finish while
             // onPcm owns the monitor. This guards lifecycle ordering, not latency.
-            assertFalse(stopReturned.await(100, TimeUnit.MILLISECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (stopper.isAlive && stopper.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.sleep(1)
+            }
+            assertEquals(Thread.State.BLOCKED, stopper.state)
+            assertEquals(1L, stopReturned.count)
         } finally {
             allowCallbackReturn.countDown()
         }

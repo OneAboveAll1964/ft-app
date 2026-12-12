@@ -1,0 +1,12 @@
+<resources>
+    <string name="ft_show_examples">عرض أمثلة للشاشات</string>
+    <string name="ft_hide_examples">إخفاء الأمثلة</string>
+    <string name="ft_access_help">هل خدمات FT معطّلة في تسهيل الاستخدام؟</string>
+    <string name="ft_access_warning">يمكن لخدمات تسهيل الاستخدام قراءة الشاشة وتنفيذ إجراءات نيابة عنك. تابع فقط إذا كنت تثق بمصدر تثبيت FT.</string>
+    <string name="ft_access_menu">١. اضغط على خدمة FT المعطّلة وأغلق تحذير Android.\n\n٢. ارجع إلى هنا واضغط على «معلومات تطبيق FT» أو افتح الإعدادات ← التطبيقات ← FT.\n\n٣. من القائمة ⋮ أعلى الشاشة اختر «السماح بالإعدادات المحظورة» وأكّد. قد تختلف التسمية. تخطّ هذه الخطوة إذا كان الوصول مسموحًا.</string>
+    <string name="ft_access_return">٤. ارجع إلى تسهيل الاستخدام. فعّل «%1$s» للتحكم باللمس من شاشة السيارة و«%2$s» إذا أردت تشغيل Android Auto تلقائيًا.</string>
+    <string name="ft_access_open">معلومات تطبيق FT</string>
+    <string name="ft_protocol_hint">تحقق من قائمة السيارة. حسب التجهيزات، قد تستخدم Toyota RAV4 XA50 نظام Baidu CarLife وXA60 نظام ICCOA Carlink.</string>
+    <string name="ft_carlife_example">مثلاً Toyota RAV4 XA50 مع CarLife</string>
+    <string name="ft_iccoa_example">مثلاً Toyota RAV4 XA60 مع ICCOA Carlink</string>
+</resources>

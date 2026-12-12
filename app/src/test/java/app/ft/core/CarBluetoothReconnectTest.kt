@@ -4,6 +4,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.companion.AssociationInfo
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,7 +17,7 @@ import org.mockito.Mockito.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarBluetoothReconnectTest {
-    private class Fixture(scope: TestScope) {
+    private class Fixture(scope: TestScope, companion: CarBluetoothCompanion? = null) {
         val context = mock(Context::class.java).also { `when`(it.applicationContext).thenReturn(it) }
         val adapter = mock(BluetoothAdapter::class.java)
         val prefs = mock(Prefs::class.java)
@@ -32,7 +34,10 @@ class CarBluetoothReconnectTest {
         var retainSuppressedA2dp = true
         var address = "AA:BB:CC:DD:EE:FF"
         val requests = mutableListOf<Pair<BluetoothProfile, BluetoothDevice>>()
-        val monitor = CarBluetoothReconnect(context, prefs, adapter, scope.backgroundScope, { permission }, { projectionAudio }, { retainSuppressedA2dp }) { profile, device ->
+        val monitor = CarBluetoothReconnect(
+            context, prefs, adapter, scope.backgroundScope, { permission }, { projectionAudio },
+            { retainSuppressedA2dp }, companion
+        ) { profile, device ->
             requests += profile to device
             true
         }
@@ -41,6 +46,7 @@ class CarBluetoothReconnectTest {
             `when`(prefs.carBtReconnect).thenAnswer { enabled }
             `when`(prefs.carBtAddress).thenAnswer { address }
             `when`(prefs.carBtName).thenReturn("")
+            `when`(prefs.carLifeHotspotBluetoothAddress).thenReturn("")
             doAnswer { address = it.getArgument(0); null }.`when`(prefs).carBtAddress = anyString()
             doAnswer { preferenceListener = it.getArgument(0); null }.`when`(prefs).registerListener(
                 any<SharedPreferences.OnSharedPreferenceChangeListener>() ?: SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> }
@@ -63,6 +69,10 @@ class CarBluetoothReconnectTest {
             listeners[BluetoothProfile.A2DP]?.onServiceConnected(BluetoothProfile.A2DP, a2dp)
             listeners[BluetoothProfile.HEADSET]?.onServiceConnected(BluetoothProfile.HEADSET, headset)
         }
+        fun bindCar() {
+            `when`(prefs.carProtocol).thenReturn(CarProtocol.CARLIFE)
+            `when`(prefs.carLifeVehicleAddress).thenReturn(address)
+        }
         fun connect(id: Int = BluetoothProfile.A2DP, device: BluetoothDevice = car) =
             monitor.onConnectionChanged(id, device, BluetoothProfile.STATE_CONNECTED, BluetoothProfile.STATE_CONNECTING)
         fun drop(id: Int = BluetoothProfile.A2DP, device: BluetoothDevice = car) =
@@ -72,7 +82,9 @@ class CarBluetoothReconnectTest {
     @Test fun disabledSettingDoesNotAcquireProfilesOrSearch() = runTest {
         val f = Fixture(this)
         f.enabled = false
+        f.bindCar()
         f.start()
+        f.monitor.setHotspotCallsActive(true)
         f.drop()
         advanceTimeBy(120_000); runCurrent()
         verify(f.adapter, never()).getProfileProxy(any(), any(), anyInt())
@@ -87,6 +99,178 @@ class CarBluetoothReconnectTest {
         advanceTimeBy(120_000); runCurrent()
         verify(f.adapter, never()).startDiscovery()
         assertEquals(0, f.requests.size)
+        f.monitor.close()
+    }
+
+    @Test fun activeHotspotRequestsHfpForTheBoundCarWithoutDiscovery() = runTest {
+        val f = Fixture(this)
+        f.bindCar()
+        f.projectionAudio = true
+        f.monitor.start()
+        f.monitor.setHotspotCallsActive(true)
+        f.listeners.getValue(BluetoothProfile.HEADSET).onServiceConnected(BluetoothProfile.HEADSET, f.headset)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+
+        assertEquals(listOf(f.headset to f.car), f.requests)
+        verify(f.adapter, never()).startDiscovery()
+        f.connect(BluetoothProfile.HEADSET)
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(1, f.requests.size)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotUsesCompanionForTheConfirmedCarAfterAssociation() = runTest {
+        val companion = mock(CarBluetoothCompanion::class.java)
+        val f = Fixture(this, companion)
+        f.bindCar()
+        f.start()
+        `when`(companion.association(f.address)).thenReturn(mock(AssociationInfo::class.java))
+        f.monitor.setHotspotCallsActive(true)
+        advanceTimeBy(30_000); runCurrent()
+        verify(companion, never()).connect(f.car)
+
+        `when`(f.prefs.carLifeHotspotBluetoothAddress).thenReturn(f.address)
+        `when`(companion.connect(f.car)).thenReturn(BluetoothStatusCodes.SUCCESS)
+        f.monitor.refresh()
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        verify(companion).connect(f.car)
+        f.connect(BluetoothProfile.HEADSET)
+        advanceTimeBy(120_000); runCurrent()
+
+        verify(companion).connect(f.car)
+        verify(f.adapter, never()).startDiscovery()
+        assertEquals(emptyList<Pair<BluetoothProfile, BluetoothDevice>>(), f.requests)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotRechecksCompanionAssociationBeforeAQueuedRequest() = runTest {
+        val companion = mock(CarBluetoothCompanion::class.java)
+        val f = Fixture(this, companion)
+        f.bindCar()
+        `when`(f.prefs.carLifeHotspotBluetoothAddress).thenReturn(f.address)
+        `when`(companion.association(f.address)).thenReturn(mock(AssociationInfo::class.java))
+        f.start()
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent()
+        `when`(companion.association(f.address)).thenReturn(null)
+        advanceTimeBy(30_000); runCurrent()
+
+        verify(companion, never()).connect(f.car)
+        assertEquals(0, f.requests.size)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotOnlyProfileUsesExplicitlyLinkedCar() = runTest {
+        val companion = mock(CarBluetoothCompanion::class.java)
+        val f = Fixture(this, companion)
+        val linkedAddress = f.address
+        f.address = ""
+        `when`(f.prefs.carProtocol).thenReturn(CarProtocol.CARLIFE)
+        `when`(f.prefs.carLifeVehicleAddress).thenReturn("")
+        `when`(f.prefs.carLifeHotspotBluetoothAddress).thenReturn(linkedAddress)
+        `when`(companion.association(linkedAddress)).thenReturn(mock(AssociationInfo::class.java))
+        f.start()
+        advanceTimeBy(30_000); runCurrent()
+        verify(companion, never()).connect(f.car)
+
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        verify(companion).connect(f.car)
+        verify(f.adapter, never()).startDiscovery()
+        assertEquals("", f.address)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotWithoutAssociationStillRecoversDroppedHfpAfterDiscovery() = runTest {
+        val companion = mock(CarBluetoothCompanion::class.java)
+        val f = Fixture(this, companion)
+        f.bindCar()
+        f.start()
+        f.monitor.setHotspotCallsActive(true)
+        f.connect(BluetoothProfile.HEADSET)
+        f.drop(BluetoothProfile.HEADSET)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        verify(f.adapter).startDiscovery()
+        f.monitor.onDeviceFound(f.car); runCurrent()
+
+        verify(companion, never()).connect(f.car)
+        assertEquals(listOf(f.headset to f.car), f.requests)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotHfpRetriesAreBoundedAndStopWithTheSession() = runTest {
+        val f = Fixture(this)
+        f.bindCar()
+        f.start()
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        assertEquals(1, f.requests.size)
+
+        f.monitor.setHotspotCallsActive(false)
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(1, f.requests.size)
+
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent(); advanceTimeBy(120_000); runCurrent()
+        assertEquals(List(3) { f.headset to f.car }, f.requests)
+        verify(f.adapter, never()).startDiscovery()
+        f.monitor.close()
+    }
+
+    @Test fun hotspotCanRequestHfpAfterEarlierDiscoveryAttemptsWereExhausted() = runTest {
+        val f = Fixture(this)
+        f.bindCar()
+        f.start()
+        f.connect(BluetoothProfile.HEADSET)
+        f.drop(BluetoothProfile.HEADSET)
+        advanceTimeBy(180_000); runCurrent()
+        verify(f.adapter, times(3)).startDiscovery()
+        assertEquals(0, f.requests.size)
+
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        assertEquals(listOf(f.headset to f.car), f.requests)
+        f.monitor.close()
+    }
+
+    @Test fun hotspotHfpDoesNotSpendAttemptsWhileBluetoothIsBusy() = runTest {
+        val f = Fixture(this)
+        f.bindCar()
+        f.start()
+        f.discovering = true
+        f.monitor.setHotspotCallsActive(true)
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(0, f.requests.size)
+
+        f.discovering = false
+        `when`(f.headset.getConnectionState(f.car)).thenReturn(BluetoothProfile.STATE_CONNECTING)
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(0, f.requests.size)
+
+        `when`(f.headset.getConnectionState(f.car)).thenReturn(BluetoothProfile.STATE_DISCONNECTED)
+        advanceTimeBy(120_000); runCurrent()
+        assertEquals(List(3) { f.headset to f.car }, f.requests)
+        verify(f.adapter, never()).cancelDiscovery()
+        f.monitor.close()
+    }
+
+    @Test fun hotspotHfpRecoversAProfileThatDisconnectedWhileItsProxyWasDown() = runTest {
+        val f = Fixture(this)
+        f.bindCar()
+        f.start()
+        `when`(f.headset.connectedDevices).thenReturn(listOf(f.car))
+        f.monitor.setHotspotCallsActive(true)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+        assertEquals(0, f.requests.size)
+
+        val listener = f.listeners.getValue(BluetoothProfile.HEADSET)
+        listener.onServiceDisconnected(BluetoothProfile.HEADSET)
+        val replacement = mock(BluetoothProfile::class.java)
+        `when`(replacement.connectedDevices).thenReturn(emptyList())
+        listener.onServiceConnected(BluetoothProfile.HEADSET, replacement)
+        runCurrent(); advanceTimeBy(3_000); runCurrent()
+
+        assertEquals(listOf(replacement to f.car), f.requests)
         f.monitor.close()
     }
 

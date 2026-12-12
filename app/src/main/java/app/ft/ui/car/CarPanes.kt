@@ -7,6 +7,7 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -44,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -94,6 +96,7 @@ fun SuperCastScreen(
     full: Boolean,
     dockHidden: Boolean,
     corner: Int,
+    eco: Boolean = false,
     split: () -> Float,
     onSplit: (Float) -> Unit,
     onPick: (Int) -> Unit,
@@ -124,7 +127,7 @@ fun SuperCastScreen(
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     panes.forEachIndexed { index, pane ->
                         key(pane.name, pane.packageName) {
-                            Pane(pane, full, live != null, Modifier.weight(if (index == 0) shown else 1f - shown).fillMaxHeight()) { onClose(pane.name) }
+                            SuperCastPaneView(pane, full, live != null, eco, Modifier.weight(if (index == 0) shown else 1f - shown).fillMaxHeight()) { onClose(pane.name) }
                         }
                     }
                     if (panes.isEmpty()) {
@@ -264,7 +267,15 @@ private fun Handle(full: Boolean, gap: androidx.compose.ui.unit.Dp, width: andro
 }
 
 @Composable
-private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modifier, onClose: () -> Unit) {
+internal fun SuperCastPaneView(
+    pane: CarPane,
+    full: Boolean,
+    resizing: Boolean,
+    eco: Boolean,
+    modifier: Modifier,
+    showControls: Boolean = true,
+    onClose: () -> Unit
+) {
     val density = LocalDensity.current
     var size by remember { mutableStateOf(0 to 0) }
     val resizingNow by rememberUpdatedState(resizing)
@@ -273,7 +284,7 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
         if (!resizing) {
             waiting?.let { (texture, width, height) ->
                 waiting = null
-                open(pane, texture, width, height, density.density)
+                open(pane, texture, width, height, density.density, eco)
             }
         }
     }
@@ -282,14 +293,20 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
         if (resizing) tween(120) else tween(350, delayMillis = 300),
         label = "veil"
     )
-    Box(modifier.clip(RoundedCornerShape(if (full) 0.dp else 18.dp)).background(Color.Black)) {
+    val glassBorder = carCardBorder(LocalCarGlass.current && !full)
+    Box(
+        modifier
+            .clip(RoundedCornerShape(if (full) 0.dp else 20.dp))
+            .background(Color.Black)
+            .then(if (glassBorder != null) Modifier.border(glassBorder, RoundedCornerShape(20.dp)) else Modifier)
+    ) {
         AndroidView(
             factory = { context ->
                 TextureView(context).apply {
                     isOpaque = true
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                            open(pane, texture, width, height, density.density)
+                            open(pane, texture, width, height, density.density, eco)
                             size = width to height
                         }
 
@@ -299,7 +316,7 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
                                 waiting = Triple(texture, width, height)
                             } else {
                                 waiting = null
-                                open(pane, texture, width, height, density.density)
+                                open(pane, texture, width, height, density.density, eco)
                             }
                             size = width to height
                         }
@@ -341,7 +358,7 @@ private fun Pane(pane: CarPane, full: Boolean, resizing: Boolean, modifier: Modi
                 )
             }
         }
-        if (!full) {
+        if (!full && showControls) {
             Row(
                 Modifier.align(Alignment.TopEnd).padding(6.dp).padding(LocalPillRow.current),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -394,26 +411,52 @@ private fun DockHandle(onClick: () -> Unit) {
     }
 }
 
+internal fun scaledPaneSpec(width: Int, height: Int, density: Float, eco: Boolean): Triple<Int, Int, Int> {
+    if (!eco) return Triple(width, height, (160f * density).toInt().coerceIn(120, 640))
+    val minW = minOf(width, 480)
+    val minH = minOf(height, 320)
+    val w = (((width * 0.75f).roundToInt() / 8) * 8).coerceIn(minW, width)
+    val h = (((height * 0.75f).roundToInt() / 8) * 8).coerceIn(minH, height)
+    val ratio = w.toFloat() / width.coerceAtLeast(1).toFloat()
+    val dpi = (160f * density * ratio).toInt().coerceIn(120, 480)
+    return Triple(w, h, dpi)
+}
+
 /**
  * Binds [texture] to a SuperCast virtual display for [pane] on SuperCast's worker queue.
  * The temporary [Surface] wrapper is released once [SuperCast.openPane] duplicates/attaches it.
  */
-private fun open(pane: CarPane, texture: SurfaceTexture, width: Int, height: Int, density: Float) {
+private fun open(pane: CarPane, texture: SurfaceTexture, width: Int, height: Int, density: Float, eco: Boolean) {
     if (width <= 0 || height <= 0) return
-    texture.setDefaultBufferSize(width, height)
+    val (renderW, renderH, dpi) = scaledPaneSpec(width, height, density, eco)
+    texture.setDefaultBufferSize(renderW, renderH)
     val surface = Surface(texture)
-    val dpi = (160f * density).toInt().coerceIn(120, 640)
     SuperCast.later {
         val display = try {
-            SuperCast.openPane(pane.name, surface, width, height, dpi, pane.packageName)
+            SuperCast.openPane(pane.name, surface, renderW, renderH, dpi, pane.packageName)
         } finally {
             surface.release()
         }
         if (display >= 0) {
-            DiagLog.i("SuperCast", "Bound SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${width}x$height dpi=$dpi")
+            DiagLog.i("SuperCast", "Bound SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${renderW}x$renderH view=${width}x$height dpi=$dpi eco=$eco")
         } else {
-            DiagLog.w("SuperCast", "Failed to bind SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${width}x$height dpi=$dpi")
+            DiagLog.w("SuperCast", "Failed to bind SuperCast pane to virtual display | pane=${pane.name} pkg=${pane.packageName} displayId=$display size=${renderW}x$renderH dpi=$dpi eco=$eco")
         }
+    }
+}
+
+@Composable
+internal fun SuperCastAppIcon(packageName: String, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val px = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(24) }
+    val bitmap by produceState(AppCatalog.cachedPackageIcon(packageName, px), packageName, px) {
+        if (value == null) value = AppCatalog.packageIcon(context, packageName, px)
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(bmp, contentDescription = null, modifier = modifier.size(size).clip(RoundedCornerShape(8.dp)))
+    } else {
+        Icon(CarIcons.Apps, contentDescription = null, modifier = modifier.size(size))
     }
 }
 
@@ -456,15 +499,21 @@ private fun Dock(
                     onClick = { onPick(apps.indexOfFirst { it.first == packageName }) },
                     shape = RoundedCornerShape(16.dp),
                     color = if (running) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else LocalCarCard.current,
-                    contentColor = Color.White
+                    contentColor = Color.White,
+                    border = carCardBorder(LocalCarGlass.current)
                 ) {
-                    Box(Modifier.width(150.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Row(
+                        Modifier.width(172.dp).fillMaxHeight().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SuperCastAppIcon(packageName, 34.dp)
                         Text(
                             label,
                             style = MaterialTheme.typography.titleSmall.ownDirection(),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp)
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -479,7 +528,8 @@ private fun DockButton(icon: ImageVector, label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = LocalCarCard.current,
-        contentColor = Color.White
+        contentColor = Color.White,
+        border = carCardBorder(LocalCarGlass.current)
     ) {
         Column(
             Modifier.width(92.dp).fillMaxHeight().padding(horizontal = 6.dp),

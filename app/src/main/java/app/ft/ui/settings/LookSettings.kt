@@ -35,12 +35,14 @@ import app.ft.core.Language
 import app.ft.core.Looks
 
 /**
- * Phone-app appearance settings: classic/modern UI style, language override, light/dark/auto
- * theme mode, and (on Android 13+) a shortcut to pin FT's Quick Settings tile.
+ * Phone-app appearance settings: classic/modern UI style, independent frosted-glass toggle,
+ * language override, light/dark/auto theme mode, and (on Android 13+) a shortcut to pin FT's
+ * Quick Settings tile.
  */
 @Composable
 fun LookSettings() {
     val modern by app.ft.core.PhoneStyle.modern.collectAsState()
+    val glass by app.ft.core.PhoneStyle.glass.collectAsState()
     app.ft.ui.components.PickSetting(
         stringResource(R.string.look_phone_style),
         listOf(
@@ -50,6 +52,11 @@ fun LookSettings() {
         if (modern) 1 else 0,
         about = stringResource(R.string.look_phone_style_about)
     ) { app.ft.core.PhoneStyle.setModern(it == 1) }
+    BoolSetting(
+        stringResource(R.string.look_phone_glass),
+        glass,
+        detail = stringResource(R.string.look_phone_glass_about)
+    ) { app.ft.core.PhoneStyle.setGlass(it) }
     val language by Lang.current.collectAsState()
     val mode by Looks.mode.collectAsState()
     Text(stringResource(R.string.look_language), style = MaterialTheme.typography.labelLarge)

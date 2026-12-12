@@ -48,6 +48,7 @@ import app.ft.R
 import app.ft.supercast.Helper
 import app.ft.supercast.ShizukuSupport
 import app.ft.supercast.SuperCast
+import app.ft.ui.car.CarStyles
 import app.ft.ui.components.AppChecklist
 import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
@@ -168,6 +169,10 @@ fun SuperCastSettings() {
         Text(stringResource(R.string.apps_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
     BoolSetting(stringResource(R.string.supercast_screen_off), prefs.supercastScreenOff, stringResource(R.string.supercast_screen_off_about)) { prefs.supercastScreenOff = it }
+    BoolSetting(stringResource(R.string.car_launcher_screen_off), prefs.carLauncherScreenOff, stringResource(R.string.car_launcher_screen_off_about)) {
+        prefs.carLauncherScreenOff = it
+        CarStyles.reload()
+    }
     var chosen by remember { mutableStateOf(prefs.supercastApps.split(',').filter { it.isNotBlank() }.toSet()) }
     var picking by remember { mutableStateOf(false) }
     OptionRow(

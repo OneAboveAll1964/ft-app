@@ -58,9 +58,10 @@ internal class TouchQuad private constructor(
         return outX to outY
     }
 
+    val samples: List<TouchPoint> get() = listOf(topLeft, topRight, bottomLeft, bottomRight)
+
     /** Serializes the four corner points into a comma-separated preference string. */
-    fun serialize(): String = listOf(topLeft, topRight, bottomLeft, bottomRight)
-        .joinToString(",") { "${it.x},${it.y}" }
+    fun serialize(): String = samples.joinToString(",") { "${it.x},${it.y}" }
 
     companion object {
         /** Validates 4 calibration taps (TL, TR, BL, BR) and constructs a [TouchQuad], or `null` if degenerate. */
@@ -73,7 +74,13 @@ internal class TouchQuad private constructor(
             val minSpanY = height * 0.25
             if (tr.x - tl.x < minSpanX || br.x - bl.x < minSpanX ||
                 bl.y - tl.y < minSpanY || br.y - tr.y < minSpanY) return null
-            // Reject a folded or near-singular quadrilateral, including inverted corners.
+            // The bilinear Jacobian determinant is affine, so checking the four corners rules out a fold.
+            fun determinant(left: TouchPoint, right: TouchPoint, top: TouchPoint, bottom: TouchPoint) =
+                (right.x - left.x) * (bottom.y - top.y) - (right.y - left.y) * (bottom.x - top.x)
+            if (determinant(tl, tr, tl, bl) <= 0 ||
+                determinant(tl, tr, tr, br) <= 0 ||
+                determinant(bl, br, tl, bl) <= 0 ||
+                determinant(bl, br, tr, br) <= 0) return null
             val model = TouchQuad(tl, tr, bl, br)
             val cx = (tl.x + tr.x + bl.x + br.x) / 4
             val cy = (tl.y + tr.y + bl.y + br.y) / 4
@@ -117,21 +124,53 @@ internal data class TouchScale(val gain: Double, val offsetPx: Double) {
 }
 
 /** Progress state for the 4-point HU touch calibration wizard (`step == 0` when inactive). */
-internal data class TouchCalibrationState(val step: Int = 0, val width: Int = 0, val height: Int = 0)
+internal data class TouchCalibrationState(
+    val step: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val profileId: String? = null,
+    val retry: Boolean = false,
+    val completed: Boolean = false,
+)
 
 /** FT/phone-mirror HU calibration, independent of Android Auto's touch protocol. */
 internal object CarTouchCalibration {
     private val _state = MutableStateFlow(TouchCalibrationState())
     val state: StateFlow<TouchCalibrationState> = _state
+    private val _savedRevision = MutableStateFlow(0)
+    val savedRevision: StateFlow<Int> = _savedRevision
+    private val quadKey = Regex("""(\d+)x(\d+)_quad4""")
     private val points = mutableListOf<TouchPoint>()
     private var swallowUntilUp = false
 
+    private fun store(context: Context, vehicleProfileId: String) =
+        context.getSharedPreferences(IccoaVehicleStores.name("ft-iccoa-touch", vehicleProfileId), Context.MODE_PRIVATE)
+
+    fun saved(context: Context, vehicleProfileId: String): List<SavedTouchCalibration> =
+        store(context, vehicleProfileId).all.mapNotNull { (key, value) ->
+            val match = quadKey.matchEntire(key) ?: return@mapNotNull null
+            val width = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            val height = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+            val quad = TouchQuad.deserialize(value as? String ?: return@mapNotNull null, width, height)
+                ?: return@mapNotNull null
+            SavedTouchCalibration(width, height, quad)
+        }.sortedWith(compareBy(SavedTouchCalibration::width, SavedTouchCalibration::height))
+
+    fun save(context: Context, vehicleProfileId: String, calibrations: List<SavedTouchCalibration>) {
+        val editor = store(context, vehicleProfileId).edit()
+        calibrations.forEach { (width, height, quad) ->
+            editor.putString("${width}x${height}_quad4", quad.serialize())
+        }
+        editor.apply()
+        _savedRevision.value++
+    }
+
     /** Starts a 4-point touch calibration session for a virtual display of [width] x [height]. */
-    fun begin(width: Int, height: Int) {
+    fun begin(width: Int, height: Int, vehicleProfileId: String) {
         if (width < 200 || height < 150) return
         points.clear()
         swallowUntilUp = false
-        _state.value = TouchCalibrationState(step = 1, width = width, height = height)
+        _state.value = TouchCalibrationState(step = 1, width = width, height = height, profileId = vehicleProfileId)
     }
 
     /** Cancels an active calibration sequence without altering persisted calibration data. */
@@ -144,8 +183,9 @@ internal object CarTouchCalibration {
     fun reset(context: Context, width: Int, height: Int, vehicleProfileId: String = CarProfiles.selectedId(context)) {
         cancel()
         val key = "${width}x${height}"
-        context.getSharedPreferences(IccoaVehicleStores.name("ft-iccoa-touch", vehicleProfileId), Context.MODE_PRIVATE).edit()
+        store(context, vehicleProfileId).edit()
             .remove("${key}_quad4").remove("${key}_gain").remove("${key}_offset").apply()
+        _savedRevision.value++
         DiagLog.i("ICCOA", "Cleared saved FT touch calibration | resolution=$key")
     }
 
@@ -154,8 +194,16 @@ internal object CarTouchCalibration {
         val c = _state.value
         if (c.step !in 1..4) {
             if (!swallowUntilUp) return false
+            if (action == CarTouch.DOWN) {
+                swallowUntilUp = false
+                return false
+            }
             if (action == CarTouch.UP) swallowUntilUp = false
             return true
+        }
+        if (c.profileId != vehicleProfileId) {
+            cancel()
+            return false
         }
         if (action != CarTouch.DOWN) {
             if (action == CarTouch.UP) swallowUntilUp = false
@@ -172,13 +220,13 @@ internal object CarTouchCalibration {
         if (model == null) {
             DiagLog.w("ICCOA", "Four-point touch calibration geometry was invalid, restarting from point 1 | resolution=${c.width}x${c.height}")
             points.clear()
-            _state.value = c.copy(step = 1)
+            _state.value = c.copy(step = 1, retry = true)
         } else {
             val key = "${c.width}x${c.height}"
-            context.getSharedPreferences(IccoaVehicleStores.name("ft-iccoa-touch", vehicleProfileId), Context.MODE_PRIVATE).edit()
-                .putString("${key}_quad4", model.serialize()).apply()
+            save(context, vehicleProfileId, listOf(SavedTouchCalibration(c.width, c.height, model)))
             DiagLog.i("ICCOA", "Saved four-point X/Y touch calibration | resolution=$key")
-            cancel()
+            points.clear()
+            _state.value = c.copy(step = 0, retry = false, completed = true)
         }
         return true
     }
@@ -186,7 +234,7 @@ internal object CarTouchCalibration {
     /** Applies saved 4-point quad (or legacy X-only) touch calibration to ([x], [y]), or returns it unchanged. */
     fun correct(context: Context, x: Int, y: Int, width: Int, height: Int,
                 vehicleProfileId: String = CarProfiles.selectedId(context)): Pair<Int, Int> {
-        val prefs = context.getSharedPreferences(IccoaVehicleStores.name("ft-iccoa-touch", vehicleProfileId), Context.MODE_PRIVATE)
+        val prefs = store(context, vehicleProfileId)
         val key = "${width}x${height}"
         val saved = prefs.getString("${key}_quad4", null)
         if (saved != null) {

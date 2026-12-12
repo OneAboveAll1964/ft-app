@@ -11,7 +11,7 @@ import android.net.Uri
  */
 object DuplicateAppHelper {
     /** Package IDs used across current and legacy builds of FT. */
-    val KNOWN_VARIANTS = listOf("com.shkomaghdid.ft", "app.ft")
+    val KNOWN_VARIANTS = listOf("com.shkomaghdid.ft", "app.ft", "app.ft.rustore")
 
     /** Returns the first installed variant whose package name differs from the running app, or null. */
     fun findConflictingPackage(context: Context): String? {
@@ -20,8 +20,7 @@ object DuplicateAppHelper {
         for (pkg in KNOWN_VARIANTS) {
             if (pkg == current) continue
             try {
-                pm.getPackageInfo(pkg, 0)
-                return pkg
+                if (pm.getPackageInfo(pkg, 0) != null) return pkg
             } catch (_: PackageManager.NameNotFoundException) {
             } catch (_: Exception) {
             }

@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,12 +20,12 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 
-/** Opt-in recovery of lost classic audio profiles, shared by the projection backends.
- * A bonded-device list identifies the target; only a fresh discovery result proves proximity.
+/** Opt-in recovery of classic audio profiles, shared by the projection backends.
+ * Recovery uses fresh Bluetooth discovery, or an active CarLife hotspot session for HFP on the bound car.
  * All state is confined to the main dispatcher, including Android Bluetooth callbacks.
  */
 @SuppressLint("MissingPermission")
-class CarBluetoothReconnect(
+internal class CarBluetoothReconnect(
     context: Context,
     private val prefs: Prefs,
     private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter,
@@ -40,8 +41,10 @@ class CarBluetoothReconnect(
     private val projectionAudio: () -> Boolean = { false },
     // Keep a deferred A2DP loss only if Bluetooth music will be wanted after projection.
     private val retainSuppressedA2dp: () -> Boolean = { true },
+    private val companion: CarBluetoothCompanion? =
+        if (Build.VERSION.SDK_INT >= 37) CarBluetoothCompanion.create(context) else null,
     private val requestConnection: (BluetoothProfile, BluetoothDevice) -> Boolean = { proxy, device ->
-        // Android has no public API for initiating A2DP/HFP connections. Some phones refuse this.
+        // Used for individual profiles. Some phones refuse profile-specific requests.
         proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device) == true
     }
 ) : AutoCloseable {
@@ -63,8 +66,13 @@ class CarBluetoothReconnect(
     private var closed = false
     private var target = ""
     private var projectionAudioActive = false
+    private var hotspotCallsActive = false
+    private var hotspotHfpAttempts = 0
+    private var hotspotHasAssociation = false
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key in setOf("carBtReconnect", "carBtAddress", "carLifeVehicleAddress", "carProtocol", "soundOverBluetooth")) scope.launch { refresh() }
+        if (key == "carLifeHotspotBluetoothAddress" ||
+            key in setOf("carBtReconnect", "carBtAddress", "carLifeVehicleAddress", "carProtocol", "soundOverBluetooth")
+        ) scope.launch { refresh() }
     }
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -104,20 +112,36 @@ class CarBluetoothReconnect(
         refresh()
     }
 
+    internal fun setHotspotCallsActive(active: Boolean) {
+        val enteringHotspot = active && !hotspotCallsActive
+        hotspotCallsActive = active
+        refresh(reconcileHotspot = enteringHotspot)
+    }
+
     /** Reconciles preference state, receiver registration, profile proxies, and recovery scheduling. */
-    internal fun refresh() {
+    internal fun refresh(reconcileHotspot: Boolean = false) {
         if (closed) return
         if (!prefs.carBtReconnect) {
             disable()
             return
         }
         val address = lockedAddress().ifBlank { prefs.carBtAddress }
-        if (target != address) {
+        val targetChanged = !target.equals(address, ignoreCase = true)
+        if (targetChanged) {
             cancelRecovery()
             resetAttempts()
             connected.clear()
             target = address
         }
+        hotspotHasAssociation = companion?.takeIf {
+            isHotspotCallsTarget(BluetoothProfile.HEADSET) &&
+                target.equals(prefs.carLifeHotspotBluetoothAddress, ignoreCase = true)
+        }?.let { manager ->
+            runCatching { manager.association(target) != null }.getOrElse {
+                DiagLog.w(TAG, "Could not read car companion association | error=${it.javaClass.simpleName}")
+                false
+            }
+        } ?: false
         if (!registered) {
             runCatching {
                 ContextCompat.registerReceiver(context, receiver, IntentFilter().apply {
@@ -137,6 +161,9 @@ class CarBluetoothReconnect(
             connected.clear()
             return
         }
+        if ((targetChanged || reconcileHotspot) && hotspotCallsActive) {
+            usableProfile(BluetoothProfile.HEADSET)?.let { reconcileConnectedDevices(BluetoothProfile.HEADSET, it) }
+        }
         for (id in PROFILE_IDS) {
             if (id in listeners) continue
             val listener = object : BluetoothProfile.ServiceListener {
@@ -149,9 +176,7 @@ class CarBluetoothReconnect(
                     profiles.put(id, proxy)?.takeIf { it !== proxy }?.let {
                         runCatching { adapter?.closeProfileProxy(id, it) }
                     }
-                    runCatching {
-                        proxy.connectedDevices.forEach { onConnectionChanged(id, it, BluetoothProfile.STATE_CONNECTED, -1) }
-                    }
+                    reconcileConnectedDevices(id, proxy)
                     updateRecovery()
                 }
                 override fun onServiceDisconnected(profile: Int) {
@@ -177,6 +202,17 @@ class CarBluetoothReconnect(
         updateRecovery()
     }
 
+    private fun reconcileConnectedDevices(id: Int, proxy: BluetoothProfile) {
+        runCatching {
+            val devices = proxy.connectedDevices
+            if (isHotspotCallsTarget(id) && devices.none(::isTarget)) {
+                connected.remove(id)
+                stableConnections.remove(id)?.cancel()
+            }
+            devices.forEach { onConnectionChanged(id, it, BluetoothProfile.STATE_CONNECTED, -1) }
+        }
+    }
+
     /** Handles a profile connection transition for [car], updating recovery targets and stability timers. */
     internal fun onConnectionChanged(id: Int, car: BluetoothDevice, state: Int, previous: Int) {
         if (closed || !prefs.carBtReconnect || !available()) return
@@ -187,11 +223,17 @@ class CarBluetoothReconnect(
                 val newlyConnected = connected.add(id)
                 missing.remove(id)
                 updateRecovery()
-                if ((newlyConnected || stableConnections[id] == null) && attempts.getOrDefault(id, 0) > 0) {
+                if (newlyConnected && isHotspotCallsTarget(id)) {
+                    DiagLog.i(TAG, "Car Bluetooth calls profile connected during hotspot projection | profile=HFP")
+                }
+                val usedAttempts = attempts.getOrDefault(id, 0) > 0 ||
+                    (id == BluetoothProfile.HEADSET && hotspotHfpAttempts > 0)
+                if ((newlyConnected || stableConnections[id] == null) && usedAttempts) {
                     // Brief connections must not restart an endless series of recovery cycles.
                     stableConnections[id] = scope.launch {
                         delay(STABLE_CONNECTION_MS)
                         attempts.remove(id)
+                        if (id == BluetoothProfile.HEADSET) hotspotHfpAttempts = 0
                         stableConnections.remove(id)
                         DiagLog.i(TAG, "${profileName(id)} connection remained stable; recovery attempt budget reset | profile=${profileName(id)} profileId=$id stableSec=${STABLE_CONNECTION_MS / 1000}")
                     }
@@ -203,17 +245,23 @@ class CarBluetoothReconnect(
                 if (wasConnected || previous == BluetoothProfile.STATE_CONNECTED) {
                     if (attempts.getOrDefault(id, 0) < MAX_ATTEMPTS) {
                         missing.add(id)
-                        updateRecovery()
                     } else {
                         DiagLog.w(TAG, "Paused ${profileName(id)} recovery after reaching attempt limit; waiting for a stable connection | profile=${profileName(id)} profileId=$id attempts=$MAX_ATTEMPTS maxAttempts=$MAX_ATTEMPTS")
                     }
+                }
+                if (wasConnected || previous == BluetoothProfile.STATE_CONNECTED || canRequestDuringHotspot(id)) {
+                    updateRecovery()
                 }
             }
         }
     }
 
-    // CarLife locks Bluetooth recovery to the head unit's reported vehicle MAC when available.
-    private fun lockedAddress() = if (prefs.carProtocol == CarProtocol.CARLIFE) prefs.carLifeVehicleAddress.orEmpty() else ""
+    private fun lockedAddress(): String {
+        if (prefs.carProtocol != CarProtocol.CARLIFE) return ""
+        return prefs.carLifeVehicleAddress.orEmpty().ifBlank {
+            if (hotspotCallsActive && companion != null) prefs.carLifeHotspotBluetoothAddress.orEmpty() else ""
+        }
+    }
 
     private fun rememberCar(car: BluetoothDevice) {
         if (lockedAddress().isNotBlank()) return
@@ -244,14 +292,25 @@ class CarBluetoothReconnect(
 
     private fun usableProfile(id: Int) = profiles[id]?.takeUnless { id in unavailableProfiles }
 
-    private fun pendingProfiles() = missing.filter {
-        profileAllowed(it) && usableProfile(it) != null && attempts.getOrDefault(it, 0) < MAX_ATTEMPTS
+    private fun isHotspotCallsTarget(id: Int) = id == BluetoothProfile.HEADSET && hotspotCallsActive &&
+        target.isNotBlank() && target.equals(lockedAddress(), ignoreCase = true)
+
+    private fun canRequestDuringHotspot(id: Int) =
+        isHotspotCallsTarget(id) && (companion == null || hotspotHasAssociation)
+
+    private fun needsRecovery(id: Int) = if (canRequestDuringHotspot(id)) {
+        id !in connected
+    } else id in missing
+
+    private fun pendingProfiles() = PROFILE_IDS.filter {
+        val usedAttempts = if (canRequestDuringHotspot(it)) hotspotHfpAttempts else attempts.getOrDefault(it, 0)
+        needsRecovery(it) && profileAllowed(it) && usableProfile(it) != null && usedAttempts < MAX_ATTEMPTS
     }
 
     private fun updateRecovery() {
         if (!profileAllowed(BluetoothProfile.A2DP) && !retainSuppressedA2dp()) missing.remove(BluetoothProfile.A2DP)
         // An in-flight third attempt still counts as work even after its budget was charged.
-        val active = activeRoundProfiles.any { it in missing && profileAllowed(it) && usableProfile(it) != null }
+        val active = activeRoundProfiles.any { needsRecovery(it) && profileAllowed(it) && usableProfile(it) != null }
         if (pendingProfiles().isEmpty() && !active) cancelRecovery(clearMissing = false) else recover()
     }
 
@@ -271,38 +330,20 @@ class CarBluetoothReconnect(
                     if (!available() || target != address) break
                     refresh()
                     currentCoroutineContext().ensureActive()
-                    missing.toList().filter { usableProfile(it)?.getConnectionState(car) == BluetoothProfile.STATE_CONNECTED }
-                        .forEach { onConnectionChanged(it, car, BluetoothProfile.STATE_CONNECTED, -1) }
+                    PROFILE_IDS.filter {
+                        needsRecovery(it) && usableProfile(it)?.getConnectionState(car) == BluetoothProfile.STATE_CONNECTED
+                    }.forEach { onConnectionChanged(it, car, BluetoothProfile.STATE_CONNECTED, -1) }
                     currentCoroutineContext().ensureActive()
                     val pending = pendingProfiles()
                     if (pending.isEmpty() || car.bondState != BluetoothDevice.BOND_BONDED) break
                     activeRoundProfiles = pending.toSet()
-                    for (id in pending) attempts[id] = attempts.getOrDefault(id, 0) + 1
-                    val sighting = CompletableDeferred<Unit>()
-                    found = sighting
-                    if (adapter?.isDiscovering != true) ownDiscovery = adapter?.startDiscovery() == true
-                    val profileSummary = pending.joinToString(", ") { "${profileName(it)} (${attempts[it]}/$MAX_ATTEMPTS)" }
-                    val profileParams = pending.joinToString(",") { "${profileName(it)}:${attempts[it]}/$MAX_ATTEMPTS" }
-                    DiagLog.i(TAG, "Scanning for bonded car to recover dropped Bluetooth profiles ($profileSummary) | profiles=$profileParams discoveryStarted=$ownDiscovery")
-                    val seen = withTimeoutOrNull(15_000) { sighting.await(); true } == true
-                    found = null
-                    stopDiscovery()
-                    // Do not interrupt discovery started by another app or connect during discovery.
-                    repeat(20) { if (adapter?.isDiscovering == true) delay(100) }
-                    if (!seen || adapter?.isDiscovering == true || !available() || target != address) continue
-                    if (car.bondState != BluetoothDevice.BOND_BONDED) break
-                    for (id in pending) {
-                        if (id !in missing || !profileAllowed(id)) continue
-                        val proxy = usableProfile(id) ?: continue
-                        val state = proxy.getConnectionState(car)
-                        if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_CONNECTING) continue
-                        val accepted = runCatching { requestConnection(proxy, car) }.getOrDefault(false)
-                        val attempt = attempts[id] ?: 0
-                        DiagLog.i(
-                            TAG,
-                            if (accepted) "Requested ${profileName(id)} reconnect to car; waiting for profile connection event | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=true"
-                            else "System declined ${profileName(id)} reconnect request; will retry if budget remains | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=false"
-                        )
+                    // A paired head unit can accept a profile connection without being discoverable.
+                    val (direct, search) = pending.partition(::canRequestDuringHotspot)
+                    requestProfiles(direct, car, hotspot = true)
+                    if (search.isNotEmpty()) {
+                        for (id in search) attempts[id] = attempts.getOrDefault(id, 0) + 1
+                        if (!awaitCarDiscovery(search)) continue
+                        requestProfiles(search, car, hotspot = false)
                     }
                     // An accepted request is not a connection; wait for the real profile event.
                     delay(8_000)
@@ -320,6 +361,51 @@ class CarBluetoothReconnect(
                     job = null
                 }
             }
+        }
+    }
+
+    private suspend fun awaitCarDiscovery(pending: List<Int>): Boolean {
+        val sighting = CompletableDeferred<Unit>()
+        found = sighting
+        if (adapter?.isDiscovering != true) ownDiscovery = adapter?.startDiscovery() == true
+        val profileSummary = pending.joinToString(", ") { "${profileName(it)} (${attempts[it]}/$MAX_ATTEMPTS)" }
+        val profileParams = pending.joinToString(",") { "${profileName(it)}:${attempts[it]}/$MAX_ATTEMPTS" }
+        DiagLog.i(TAG, "Scanning for bonded car to recover dropped Bluetooth profiles ($profileSummary) | profiles=$profileParams discoveryStarted=$ownDiscovery")
+        val seen = withTimeoutOrNull(15_000) { sighting.await(); true } == true
+        found = null
+        stopDiscovery()
+        // Leave discovery started by another app alone and wait for the radio to become idle.
+        repeat(20) { if (adapter?.isDiscovering == true) delay(100) }
+        return seen
+    }
+
+    private fun requestProfiles(pending: List<Int>, car: BluetoothDevice, hotspot: Boolean) {
+        if (pending.isEmpty() || !available() || !isTarget(car) || car.bondState != BluetoothDevice.BOND_BONDED ||
+            adapter?.isDiscovering == true) return
+        for (id in pending) {
+            if (hotspot != canRequestDuringHotspot(id) || !needsRecovery(id) || !profileAllowed(id)) continue
+            val proxy = usableProfile(id) ?: continue
+            val state = proxy.getConnectionState(car)
+            if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_CONNECTING ||
+                (hotspot && state != BluetoothProfile.STATE_DISCONNECTED)) continue
+            val attempt = if (hotspot) ++hotspotHfpAttempts else attempts.getOrDefault(id, 0)
+            val manager = companion
+            if (hotspot && manager != null) {
+                val result = runCatching { manager.connect(car) }
+                val status = result.getOrNull()
+                val error = result.exceptionOrNull()?.let { (it.cause ?: it).javaClass.simpleName }
+                DiagLog.i(TAG, "Requested car Bluetooth profiles through companion association | " +
+                    "profile=HFP attempt=$attempt/$MAX_ATTEMPTS requested=${status == BluetoothStatusCodes.SUCCESS} status=$status error=$error")
+                continue
+            }
+            val result = runCatching { requestConnection(proxy, car) }
+            val accepted = result.getOrDefault(false)
+            val error = result.exceptionOrNull()?.let { " error=${(it.cause ?: it).javaClass.simpleName}" }.orEmpty()
+            DiagLog.i(
+                TAG,
+                if (accepted) "Requested ${profileName(id)} reconnect to car; waiting for profile connection event | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=true hotspot=$hotspot"
+                else "System declined ${profileName(id)} reconnect request; will retry if budget remains | profile=${profileName(id)} profileId=$id attempt=$attempt/$MAX_ATTEMPTS requested=false hotspot=$hotspot$error"
+            )
         }
     }
 
@@ -342,6 +428,7 @@ class CarBluetoothReconnect(
         stableConnections.values.forEach { it.cancel() }
         stableConnections.clear()
         attempts.clear()
+        hotspotHfpAttempts = 0
     }
 
     private fun releaseProfiles() {

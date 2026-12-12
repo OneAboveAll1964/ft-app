@@ -43,12 +43,16 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CarWidgets(style: CarStyle, modifier: Modifier = Modifier, preview: Boolean = false) {
+fun CarWidgets(style: CarStyle, modifier: Modifier = Modifier, preview: Boolean = false, compact: Boolean = false) {
     if (style.widgets.isEmpty()) return
     val vehicle by VehicleTelemetry.current.collectAsState()
-    // Tick every second so telemetry freshness and "STALE Xs" age labels update live.
-    val now by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) { delay(1_000); value = System.currentTimeMillis() }
+    val hasTelemetry = CarStyle.WIDGET_SPEED in style.widgets ||
+        CarStyle.WIDGET_COORDINATES in style.widgets ||
+        CarStyle.WIDGET_COURSE in style.widgets
+    // Only wake every second when live telemetry freshness needs per-second updates.
+    val tickMs = if (hasTelemetry) 1_000L else 30_000L
+    val now by produceState(initialValue = System.currentTimeMillis(), tickMs) {
+        while (true) { delay(tickMs); value = System.currentTimeMillis() }
     }
     val freshVehicle = vehicle?.takeIf { it.fresh(now) }
     FlowRow(
@@ -60,7 +64,7 @@ fun CarWidgets(style: CarStyle, modifier: Modifier = Modifier, preview: Boolean 
             when (key) {
                 CarStyle.WIDGET_WEATHER -> WeatherChip(style.fahrenheit, preview)
                 CarStyle.WIDGET_BATTERY -> BatteryChip(preview)
-                CarStyle.WIDGET_SPEED -> SpeedChip(style.mph, preview, freshVehicle, now)
+                CarStyle.WIDGET_SPEED -> SpeedChip(style.mph, preview, compact, freshVehicle, now)
                 CarStyle.WIDGET_COORDINATES -> CoordinatesChip(vehicle, preview, now)
                 CarStyle.WIDGET_COURSE -> CourseChip(vehicle, preview, now)
                 CarStyle.WIDGET_CALENDAR -> EventChip(style.clock24, preview)
@@ -88,7 +92,7 @@ private fun BatteryChip(preview: Boolean) {
 }
 
 @Composable
-private fun SpeedChip(mph: Boolean, preview: Boolean, vehicle: VehicleLocation?, now: Long) {
+private fun SpeedChip(mph: Boolean, preview: Boolean, compact: Boolean, vehicle: VehicleLocation?, now: Long) {
     val live by CarInfo.speed.collectAsState()
     // A displayed car speed is live only with a recent OEM GPS position.
     val carSpeed = vehicle?.takeIf { it.positionFresh(now) }?.speedKmh
@@ -96,11 +100,13 @@ private fun SpeedChip(mph: Boolean, preview: Boolean, vehicle: VehicleLocation?,
     val speed = carSpeed ?: if (live < 0f && preview) 60f else live
     if (speed < 0f) return
     val shown = if (mph) speed * 0.621371f else speed
-    val source = if (carSpeed != null) (vehicle?.source ?: "CAR") else "PHONE"
-    val raw = vehicle?.speedRaw
-    val suffix = if (carSpeed == null && raw != null) " · ${vehicle?.source} raw=$raw" else " · $source"
-    Chip(CarIcons.Speed, "${shown.roundToInt()}",
-        "${stringResource(if (mph) R.string.widget_mph else R.string.widget_kmh)}$suffix")
+    val unit = stringResource(if (mph) R.string.widget_mph else R.string.widget_kmh)
+    val suffix = if (compact) "" else {
+        val source = if (carSpeed != null) (vehicle?.source ?: "CAR") else "PHONE"
+        val raw = vehicle?.speedRaw
+        if (carSpeed == null && raw != null) " · ${vehicle?.source} raw=$raw" else " · $source"
+    }
+    Chip(CarIcons.Speed, "${shown.roundToInt()}", "$unit$suffix")
 }
 
 @Composable
@@ -182,7 +188,8 @@ private fun Chip(icon: ImageVector, value: String, detail: String?, wide: Boolea
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = LocalCarCard.current,
-        contentColor = Color.White
+        contentColor = Color.White,
+        border = carCardBorder(LocalCarGlass.current)
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = if (wide) 320.dp else 220.dp),

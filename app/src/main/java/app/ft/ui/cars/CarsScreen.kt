@@ -44,6 +44,7 @@ import app.ft.core.CarModel
 import app.ft.core.CarProfile
 import app.ft.core.CarProfiles
 import app.ft.core.CarProtocol
+import app.ft.ui.components.example
 import app.ft.ui.car.CarIcons
 import app.ft.ui.components.Option
 import app.ft.ui.components.OptionRow
@@ -185,7 +186,7 @@ fun CarsScreen(
                     CarsSection(stringResource(R.string.cars_connection)) {
                         CarsChoice(
                             title = stringResource(R.string.cars_protocol),
-                            options = CarProtocol.entries.map { Option(stringResource(it.title)) },
+                            options = CarProtocol.entries.map { Option(stringResource(it.title), it.example()) },
                             chosen = CarProtocol.entries.indexOf(profile.protocol),
                             enabled = !busy
                         ) { index ->
@@ -354,7 +355,7 @@ private fun CreateCarScreen(
             CarsSection(stringResource(R.string.cars_connection)) {
                 CarsChoice(
                     title = stringResource(R.string.cars_protocol),
-                    options = CarProtocol.entries.map { Option(stringResource(it.title)) },
+                    options = CarProtocol.entries.map { Option(stringResource(it.title), it.example()) },
                     chosen = CarProtocol.entries.indexOf(protocol)
                 ) { chosenProtocol = CarProtocol.entries[it] }
                 if (protocol == CarProtocol.CARLIFE) {
