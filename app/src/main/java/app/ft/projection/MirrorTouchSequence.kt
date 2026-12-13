@@ -21,6 +21,14 @@ internal class MirrorTouchSequence {
     private var downAtMs = 0L
     private var dragging = false
 
+    /** A pinch must commit the deferred press even if neither finger has moved yet. */
+    fun beginPinch(): Command? {
+        val start = origin ?: return null
+        if (dragging) return null
+        dragging = true
+        return start
+    }
+
     /** Clears any in-flight touch gesture state. */
     fun reset() {
         origin = null

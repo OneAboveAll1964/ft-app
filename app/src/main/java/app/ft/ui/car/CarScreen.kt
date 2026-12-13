@@ -126,6 +126,7 @@ import app.ft.core.Links
 import app.ft.media.CarPlayer
 import app.ft.media.MediaLibrary
 import app.ft.projection.CarTouchZones
+import app.ft.projection.TouchProbe
 import app.ft.projection.CarTouchCalibration
 import app.ft.projection.MirrorSink
 import app.ft.ui.theme.CarTheme
@@ -189,6 +190,7 @@ fun CarScreen() {
                             CarRoot(style, state, aa, showAa)
                         }
                         if (!state.aaOverlay && !state.mirroring) TouchCalibrationOverlay()
+                        TouchProbeOverlay(state)
                     }
                 }
             }
@@ -507,6 +509,44 @@ private fun CarRoot(style: CarStyle, state: ScreenState, aa: AaState, showAa: Bo
     }
 }
 
+@Composable
+private fun TouchProbeOverlay(screen: ScreenState) {
+    val sample by TouchProbe.state.collectAsState()
+    val s = sample ?: return
+    val calibration by CarTouchCalibration.state.collectAsState()
+    DisposableEffect(Unit) { onDispose { TouchProbe.stop() } }
+    LaunchedEffect(screen.aaOverlay, screen.mirroring, screen.waitingForShare, calibration.step) {
+        if (!screen.aaOverlay && !screen.mirroring && !screen.waitingForShare && calibration.step == 0)
+            kotlinx.coroutines.delay(30_000)
+        TouchProbe.stop()
+    }
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B1220))) {
+        Column(Modifier.align(Alignment.TopCenter).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.touch_probe_hint), textAlign = TextAlign.Center)
+            val count = if (s.touch == null) 0 else if (s.distance == null) 1 else 2
+            Text(stringResource(R.string.touch_probe_count, count, s.distance?.toString() ?: "—"),
+                style = MaterialTheme.typography.titleLarge)
+        }
+        Text(when {
+            s.pairs > 0 -> stringResource(R.string.touch_probe_span, s.spread)
+            s.sawSecond -> stringResource(R.string.touch_probe_missing)
+            else -> stringResource(R.string.touch_probe_wait)
+        }, Modifier.align(Alignment.BottomCenter).padding(12.dp), textAlign = TextAlign.Center)
+        Canvas(Modifier.fillMaxSize()) {
+            val t = s.touch ?: return@Canvas
+            fun position(x: Int, y: Int) = Offset(size.width * x / s.width, size.height * y / s.height)
+            val first = position(t.x, t.y)
+            if (s.distance != null) {
+                val second = position(t.x2, t.y2)
+                drawLine(Color.White, first, second, 2.dp.toPx())
+                drawCircle(Color(0xFF53E5BB), 18.dp.toPx(), second)
+            }
+            drawCircle(Color(0xFF429CFF), 18.dp.toPx(), first)
+        }
+    }
+}
+
 /** 4-corner touch calibration targets shown when [CarTouchCalibration] is active. */
 @Composable
 private fun TouchCalibrationOverlay() {
@@ -813,13 +853,13 @@ internal fun NowPlayingCardBody(player: CarPlayer.State, onOpen: () -> Unit, int
                 if (t != null) {
                     LeftToRight {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            MiniKey(CarIcons.Previous, 40.dp) { CarPlayer.previous() }
-                            MiniKey(if (player.playing) CarIcons.Pause else CarIcons.Play, 50.dp, filled = true) { CarPlayer.toggle() }
-                            MiniKey(CarIcons.Next, 40.dp) { CarPlayer.next() }
+                            MiniKey(CarIcons.Previous, R.string.track_previous) { CarPlayer.previous() }
+                            MiniKey(if (player.playing) CarIcons.Pause else CarIcons.Play, if (player.playing) R.string.track_pause else R.string.track_play, filled = true) { CarPlayer.toggle() }
+                            MiniKey(CarIcons.Next, R.string.track_next) { CarPlayer.next() }
                         }
                     }
                 } else {
-                    MiniKey(CarIcons.Shuffle, 50.dp, filled = true) {
+                    MiniKey(CarIcons.Shuffle, R.string.music_shuffle_all, filled = true) {
                         if (interactive) scope.launch {
                             val songs = MediaLibrary.songs(context)
                             if (songs.isEmpty()) onOpen() else {
@@ -843,15 +883,15 @@ internal fun NowPlayingCardBody(player: CarPlayer.State, onOpen: () -> Unit, int
 }
 
 @Composable
-private fun MiniKey(icon: ImageVector, size: androidx.compose.ui.unit.Dp, filled: Boolean = false, onClick: () -> Unit) {
+private fun MiniKey(icon: ImageVector, description: Int, filled: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = if (filled) MaterialTheme.colorScheme.primary else Color.Transparent,
         contentColor = if (filled) MaterialTheme.colorScheme.onPrimary else Color.White,
-        modifier = Modifier.padding(horizontal = 2.dp).size(size)
+        modifier = Modifier.size(56.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, modifier = Modifier.size(size * 0.5f)) }
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = stringResource(description), modifier = Modifier.size(if (filled) 25.dp else 20.dp)) }
     }
 }
 

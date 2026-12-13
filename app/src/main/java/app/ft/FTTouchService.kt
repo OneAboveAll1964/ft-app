@@ -4,7 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import app.ft.projection.CarTouch
+import app.ft.projection.TouchFrame
+import app.ft.projection.TouchStream
 import android.view.accessibility.AccessibilityEvent
 import app.ft.core.DiagLog
 
@@ -26,11 +30,14 @@ class FTTouchService : AccessibilityService() {
         private const val SEGMENT_MS = 32L
     }
 
-    private var stroke: GestureDescription.StrokeDescription? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val stream = TouchStream()
+    private val pending = ArrayDeque<TouchFrame>()
+    private data class Stroke(val x: Float, val y: Float, val segment: GestureDescription.StrokeDescription)
+    private val strokes = mutableMapOf<Int, Stroke>()
     private var target = 0
-    private var downAt = 0L
-    private var lastX = 0f
-    private var lastY = 0f
+    private var generation = 0
+    private var sending = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -51,6 +58,7 @@ class FTTouchService : AccessibilityService() {
 
     private fun gone() {
         if (instance !== this) return
+        resetInjection()
         instance = null
         _connected.value = false
     }
@@ -58,55 +66,71 @@ class FTTouchService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
 
-    /**
-     * Dispatches a streaming pointer event (`0` = down, `2` = move, anything else = up/cancel)
-     * as chained [GestureDescription.StrokeDescription] segments on [displayId].
-     */
-    fun inject(action: Int, x: Float, y: Float, displayId: Int = 0) {
-        target = displayId
-        when (action) {
-            0 -> {
-                // Start a continued stroke (willContinue = true) so subsequent MOVE/UP events chain seamlessly.
-                lastX = x
-                lastY = y
-                downAt = SystemClock.uptimeMillis()
-                val p = Path().apply { moveTo(x, y); lineTo(x, y) }
-                stroke = GestureDescription.StrokeDescription(p, 0L, SEGMENT_MS, true).also { dispatch(it) }
-            }
-            2 -> {
-                val previous = stroke ?: return
-                if (lastX == x && lastY == y) return
-                val p = Path().apply { moveTo(lastX, lastY); lineTo(x, y) }
-                lastX = x
-                lastY = y
-                stroke = runCatching { previous.continueStroke(p, 0L, SEGMENT_MS, true) }
-                    .getOrNull()?.also { dispatch(it) }
-            }
-            else -> {
-                // End the active stroke (willContinue = false), or synthesize a single-point up if down was lost.
-                val previous = stroke
-                val p = Path().apply { moveTo(lastX, lastY); lineTo(x, y) }
-                val last = if (previous != null) {
-                    runCatching { previous.continueStroke(p, 0L, SEGMENT_MS, false) }.getOrNull()
-                } else {
-                    GestureDescription.StrokeDescription(Path().apply { moveTo(x, y); lineTo(x, y) }, 0L, SEGMENT_MS, false)
-                }
-                stroke = null
-                lastX = x
-                lastY = y
-                last?.let { dispatch(it) }
-            }
-        }
+    private fun resetInjection() {
+        generation++
+        sending = false
+        pending.clear()
+        strokes.clear()
+        stream.reset()
     }
 
-    private fun dispatch(s: GestureDescription.StrokeDescription) {
+    /** Serialize continuations, retaining only the latest MOVE between pointer transitions. */
+    fun inject(t: CarTouch, displayId: Int = 0) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { if (instance === this) inject(t, displayId) }
+            return
+        }
+        if (t.action == CarTouch.DOWN) {
+            resetInjection()
+            target = displayId
+        }
+        if (target != displayId) return
+        stream.accept(t) { frame ->
+            if (frame.touch.action == CarTouch.MOVE && pending.lastOrNull()?.touch?.action == CarTouch.MOVE)
+                pending.removeLast()
+            pending.addLast(frame)
+        }
+        if (!sending) dispatchNext()
+    }
+
+    private fun dispatchNext() {
+        val frame = pending.removeFirstOrNull() ?: return
+        val t = frame.touch
+        val token = generation
         val ok = runCatching {
-            val b = GestureDescription.Builder().addStroke(s)
-            if (target > 0 && Build.VERSION.SDK_INT >= 30) b.setDisplayId(target)
-            dispatchGesture(b.build(), null, null)
+            val builder = GestureDescription.Builder()
+            if (target > 0 && Build.VERSION.SDK_INT >= 30) builder.setDisplayId(target)
+            fun add(id: Int, index: Int, x: Float, y: Float) {
+                val previous = strokes[id]
+                val path = Path().apply {
+                    moveTo(previous?.x ?: x, previous?.y ?: y)
+                    lineTo(x, y)
+                }
+                val keep = t.action != CarTouch.UP && t.action != CarTouch.CANCEL &&
+                    !(t.action == CarTouch.POINTER_UP && t.index == index)
+                val segment = previous?.segment?.continueStroke(path, 0L, SEGMENT_MS, keep)
+                    ?: GestureDescription.StrokeDescription(path, 0L, SEGMENT_MS, keep)
+                if (keep) strokes[id] = Stroke(x, y, segment) else strokes.remove(id)
+                builder.addStroke(segment)
+            }
+            add(frame.firstId, 0, t.x.toFloat(), t.y.toFloat())
+            if (t.x2 >= 0) add(frame.secondId, 1, t.x2.toFloat(), t.y2.toFloat())
+            sending = true
+            dispatchGesture(builder.build(), object : GestureResultCallback() {
+                override fun onCompleted(gesture: GestureDescription) {
+                    if (token != generation) return
+                    sending = false
+                    dispatchNext()
+                }
+                override fun onCancelled(gesture: GestureDescription) {
+                    if (token == generation) resetInjection()
+                }
+            }, main)
         }.getOrDefault(false)
-        // Clear the active stroke if dispatch fails so subsequent moves don't chain onto a rejected stroke.
-        if (!ok) stroke = null
+        if (!ok) {
+            DiagLog.w("Touch", "Gesture rejected | action=${t.action} display=$target")
+            resetInjection()
+        }
     }
 
     private var atomicTapAccepted = 0L
@@ -121,6 +145,7 @@ class FTTouchService : AccessibilityService() {
 
     /** A single, completed Accessibility gesture for a mirrored stationary touch. */
     fun tap(x: Float, y: Float, durationMs: Long = 50L) {
+        resetInjection()
         // Clamp below 60ms up to 60ms so Android's gesture dispatcher registers a valid tap/long-press.
         val duration = durationMs.coerceIn(60L, 1_200L)
         val path = Path().apply { moveTo(x, y); lineTo(x, y) }

@@ -10,6 +10,20 @@ import org.junit.Test
 import org.mockito.Mockito.*
 
 class CarLifeVoiceSessionTest {
+    @Test fun carLifeVoiceStartTriggersOnceAndReleaseDoesNotReopenAssistant() = runTest {
+        val session = CarLifeSession(mock(Context::class.java), mock(CarLifeLink::class.java), mock(Prefs::class.java), backgroundScope)
+        val keys = mutableListOf<Int>()
+        session.onHardKey = { keys += it }
+        val handle = CarLifeSession::class.java.getDeclaredMethod("handleCtrl", CarLifeFraming.Cmd::class.java)
+            .apply { isAccessible = true }
+        for (code in listOf(0x21, 0x22, 16, 231)) {
+            val payload = ProtoWriter().int32(1, code).toByteArray()
+            handle.invoke(session, CarLifeFraming.Cmd(CarLifeProtocol.CAR_HARD_KEY_CODE, payload))
+        }
+        assertEquals(listOf(84, 16, 231), keys)
+        session.stop()
+    }
+
     @Test fun vrModuleStartUsesTheVoiceKeyAndStopDoesNotRetriggerIt() = runTest {
         val session = CarLifeSession(mock(Context::class.java), mock(CarLifeLink::class.java), mock(Prefs::class.java), backgroundScope)
         val keys = mutableListOf<Int>()

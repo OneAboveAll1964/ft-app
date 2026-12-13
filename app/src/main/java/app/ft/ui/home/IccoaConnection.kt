@@ -191,7 +191,7 @@ internal fun IccoaConnectionControls(state: IccoaState, actions: IccoaConnection
  * Appends discovered BLE peers into the parent `LazyColumn` while idle/scanning, allowing the
  * user to connect, run GATT inspection, or trigger normal pairing with a fresh PIN.
  */
-internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wifiEnabled: Boolean) {
+internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wifiEnabled: Boolean, onToggle: () -> Unit) {
     val scan = state.discovery
     val busy = scan.phase in listOf(IccoaPhase.SCANNING, IccoaPhase.INSPECTING)
     if (!state.connected && !state.connecting && !state.pinRequired) {
@@ -201,6 +201,15 @@ internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wif
         val remembered = app.ft.iccoa.IccoaRememberedCar(FTApp.instance)
             .select(scan.peers, scan.phase == IccoaPhase.SCAN_COMPLETE)
         val carlink = scan.peers.filter { it.hint || it.address == remembered?.address }
+        if (carlink.isEmpty() && scan.peers.isNotEmpty()) {
+            item { Text(stringResource(R.string.iccoa_no_match), style = MaterialTheme.typography.bodyMedium) }
+        } else if (carlink.isNotEmpty() && carlink.size < scan.peers.size) {
+            item {
+                TextButton(onClick = onToggle) {
+                    Text(stringResource(if (showAll) R.string.iccoa_msg_carlink_only else R.string.iccoa_msg_show_all))
+                }
+            }
+        }
         val peers = if (showAll || carlink.isEmpty()) scan.peers else carlink
         items(peers, key = { it.address }) { peer ->
             val context = LocalContext.current
@@ -208,16 +217,21 @@ internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wif
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(peer.name.ifBlank { stringResource(R.string.iccoa_unnamed) }, style = MaterialTheme.typography.titleMedium)
-                    Text("${peer.address} · ${peer.rssi} dBm", style = MaterialTheme.typography.bodySmall)
+                    var details by rememberSaveable(peer.address) { mutableStateOf(false) }
                     if (peer.hint) Text(stringResource(R.string.iccoa_hint), style = MaterialTheme.typography.bodySmall)
                     if (scan.inspected == peer.address && scan.phase == IccoaPhase.GATT_COMPLETE) Text(stringResource(R.string.iccoa_inspect_complete))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(onClick = { IccoaService.connect(context, peer.address) }, enabled = canConnect) {
                             Text(stringResource(R.string.iccoa_connect))
                         }
-                        TextButton(onClick = { IccoaService.inspect(context, peer.address) }, enabled = state.running && !busy && peer.connectable) {
-                            Text(stringResource(R.string.iccoa_inspect))
+                        TextButton(onClick = { details = !details }) {
+                            Text(stringResource(if (details) R.string.action_close else R.string.device_details))
                         }
+                    }
+                    if (!details) return@Column
+                    Text("${peer.address} · ${peer.rssi} dBm", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { IccoaService.inspect(context, peer.address) }, enabled = state.running && !busy && peer.connectable) {
+                        Text(stringResource(R.string.iccoa_inspect))
                     }
                     TextButton(onClick = { IccoaService.connectNormal(context, peer.address) },
                         enabled = canConnect) {

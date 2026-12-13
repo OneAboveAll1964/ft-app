@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
@@ -58,7 +57,8 @@ data class StepItem(
     val hint: String? = null,
     val action: String? = null,
     val onAction: (() -> Unit)? = null,
-    val confirmsEarlierSteps: Boolean = false
+    val confirmsEarlierSteps: Boolean = false,
+    val pendingTitle: String? = null
 )
 
 /** Visual progression state for a [StepItem]. */
@@ -115,12 +115,10 @@ private fun StepRow(number: Int, step: StepItem, state: StepState, last: Boolean
         Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 16.dp)) {
             Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
                 Text(
-                    step.title,
+                    if (state == StepState.DONE) step.title else step.pendingTitle ?: step.title,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (state == StepState.NOW) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (state == StepState.LATER) scheme.onSurfaceVariant else scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = if (state == StepState.LATER) scheme.onSurfaceVariant else scheme.onSurface
                 )
             }
             if (state == StepState.NOW && step.hint != null) {

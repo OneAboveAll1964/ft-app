@@ -53,6 +53,7 @@ import app.ft.core.RootPrep
 import app.ft.media.CarPlayer
 import app.ft.projection.CarDisplay
 import app.ft.projection.AudioCapture
+import app.ft.projection.TouchProbe
 import app.ft.projection.CarTouchZones
 import app.ft.projection.MirrorSink
 import app.ft.projection.PhoneMirror
@@ -77,8 +78,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import app.ft.aa.AaConnectionPreparation
@@ -114,8 +113,7 @@ data class CarState(
     val notice: Int = 0,
     val usb: Boolean = false,
     val blocked: Int = 0,
-    val hotspotClients: List<String>? = null,
-    val localHotspot: CarLifeHotspotStatus = CarLifeHotspotStatus.IDLE
+    val hotspotClients: List<String>? = null
 ) {
     // Only evidence from this connection attempt counts; saved identity and HFP do not.
     val carFound: Boolean
@@ -172,7 +170,6 @@ class CarLifeService : Service() {
     companion object {
         const val ACTION_WIFI = "app.ft.carlife.WIFI"
         const val ACTION_AUTO = "app.ft.carlife.AUTO"
-        private const val EXTRA_HOTSPOT_PROFILE = "app.ft.carlife.HOTSPOT_PROFILE"
         const val ACTION_STOP = "app.ft.carlife.STOP"
         const val ACTION_AUDIO = "app.ft.carlife.AUDIO"
         const val ACTION_SHARE_DECLINED = "app.ft.carlife.SHARE_DECLINED"
@@ -224,14 +221,14 @@ class CarLifeService : Service() {
         fun startWifi(context: Context) = startAuto(context)
 
         /** Starts [CarLifeService] if the CarLife protocol and auto-connect are enabled. */
-        fun startAuto(context: Context, startLocalHotspot: Boolean = false) {
+        fun startAuto(context: Context) {
             val prefs = FTApp.instance.prefs
             if (prefs.carProtocol != CarProtocol.CARLIFE) return
             if (!prefs.autoConnect) {
                 DiagLog.i("CarLife", "Auto-connect is switched off, skipping CarLife service startup")
                 return
             }
-            send(context, ACTION_AUTO, foreground = true, hotspotProfile = prefs.profileId.takeIf { startLocalHotspot })
+            send(context, ACTION_AUTO, foreground = true)
         }
 
         /** Enables auto-connect and starts CarLife discovery/listening. */
@@ -266,9 +263,8 @@ class CarLifeService : Service() {
                 }
         }
 
-        private fun send(context: Context, action: String, foreground: Boolean, hotspotProfile: String? = null) {
+        private fun send(context: Context, action: String, foreground: Boolean) {
             val intent = Intent(context, CarLifeService::class.java).setAction(action)
-            if (hotspotProfile != null) intent.putExtra(EXTRA_HOTSPOT_PROFILE, hotspotProfile)
             launches.dispatch(intent)
             runCatching { if (foreground) context.startForegroundService(intent) else context.startService(intent) }
                 .onFailure {
@@ -631,13 +627,7 @@ class CarLifeService : Service() {
     private val hotspotClients by lazy {
         HotspotClients(scope, { NetUtil.hotspotAddresses(this) }, { mode == 0 && wifiLink?.connected != true }) { list -> onHotspotClients(list) }
     }
-    private val localHotspot = CarLifeHotspot(this) { status ->
-        _state.update { it.copy(localHotspot = status) }
-    }
-    private var manualHotspotProfile: String? = null
-    private var selectedLocalHotspot: Boolean? = null
-    private var hotspotSwitch: Job? = null
-    private val hotspotSwitchLock = Mutex()
+    private var hotspotPreparation: Job? = null
     private val busyPorts: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val discovery by lazy { CarDiscovery(scope) { from -> sameWay(from) } }
     @Volatile private var p2pIface: String? = null
@@ -821,7 +811,6 @@ class CarLifeService : Service() {
                 }
             }
             ACTION_AUTO, ACTION_WIFI, null -> {
-                intent?.getStringExtra(EXTRA_HOTSPOT_PROFILE)?.let { manualHotspotProfile = it }
                 if (intent == null) DiagLog.i(tag, "Android restarted CarLife service with null intent, resuming car discovery")
                 logEnvironment()
                 startChosenWay()
@@ -866,9 +855,6 @@ class CarLifeService : Service() {
     }
 
     private fun startChosenWayReady() {
-        if (prefs.linkMode != 0 || !useLocalHotspot() || manualHotspotProfile != prefs.profileId) {
-            manualHotspotProfile = null
-        }
         listenForTestCable()
         if (mode == 2 && usbLink != null) {
             foreground(note)
@@ -901,7 +887,6 @@ class CarLifeService : Service() {
         if (fresh) {
             if (wanted == 1) startDirect() else startHotspot()
         }
-        if (wanted == 0) applyHotspotSource()
     }
 
     private fun cableCarLife(): android.hardware.usb.UsbAccessory? {
@@ -1117,39 +1102,21 @@ class CarLifeService : Service() {
         discovery.start()
     }
 
-    private fun useLocalHotspot(): Boolean = prefs.carLifeLocalHotspot && CarLifeHotspot.supported()
-
-    private fun applyHotspotSource() {
-        val useLocal = useLocalHotspot()
-        val changed = selectedLocalHotspot != useLocal
-        selectedLocalHotspot = useLocal
-        if (!changed && (!useLocal || hotspotSwitch?.isActive == true)) return
-        hotspotSwitch?.cancel()
-        if (!useLocal) localHotspot.stop()
-        hotspotSwitch = preparationScope.launch {
-            hotspotSwitchLock.withLock {
-                if (useLocal) {
-                    if (manualHotspotProfile == prefs.profileId || CarLifeHotspot.linkedCarConnected(this@CarLifeService, prefs)) {
-                        localHotspot.start()
-                    }
-                } else if (Root.granted) {
-                    localHotspot.awaitRelease()
-                    val context = this@CarLifeService
-                    val hotspotUp = NetUtil.wifiTetheringActive(context) ?: (NetUtil.hotspotIpv4(context) != null)
-                    withContext(Dispatchers.IO) { RootPrep.ensureHotspot(context, hotspotUp) }
-                }
-            }
-            if (!useLocal && Root.granted) {
-                delay(3_000)
-                RootPrep.poke()
-            }
-        }
-    }
-
     private fun startHotspot() {
         step("Waiting for the car to join the hotspot")
         updateBeacon()
         hotspotClients.start()
+        if (Root.granted) {
+            hotspotPreparation = preparationScope.launch {
+                val context = this@CarLifeService
+                withContext(Dispatchers.IO) {
+                    val hotspotUp = NetUtil.wifiTetheringActive(context) ?: (NetUtil.hotspotIpv4(context) != null)
+                    RootPrep.ensureHotspot(context, hotspotUp)
+                }
+                delay(3_000)
+                RootPrep.poke()
+            }
+        }
     }
 
     private fun onHotspotClients(list: List<String>?) {
@@ -1439,10 +1406,8 @@ class CarLifeService : Service() {
     }
 
     private fun stopLink() {
-        hotspotSwitch?.cancel()
-        hotspotSwitch = null
-        selectedLocalHotspot = null
-        localHotspot.stop()
+        hotspotPreparation?.cancel()
+        hotspotPreparation = null
         stopCarCallRoute()
         CarAssistantPanel.close(this)
         stopAndroidAuto("the car link closed")
@@ -2145,6 +2110,7 @@ class CarLifeService : Service() {
         val (x, y) = carDisplay.toContent(raw.x, raw.y)
         val second = if (raw.x2 >= 0 && raw.y2 >= 0) carDisplay.toContent(raw.x2, raw.y2) else -1 to -1
         val t = raw.copy(x = x, y = y, x2 = second.first, y2 = second.second)
+        if (TouchProbe.consume(t, carDisplay.width, carDisplay.height)) return
         val assistantTouch = CarAssistantPanel.routesTouch(this, t.action)
         if (t.action == CarTouch.DOWN) {
             touchFt = assistantTouch || CarTouchZones.hit(x, y)
@@ -2155,23 +2121,12 @@ class CarLifeService : Service() {
             carDisplay.dispatchTouch(t)
             return
         }
-        val action = when (t.action) {
-            CarTouch.DOWN, CarTouch.UP, CarTouch.MOVE -> t.action
-            else -> -1
-        }
+        val action = t.action
         val aa = AaHeadUnitService.current
         if (st.aaOverlay && aa != null && aa.phase.value >= AaSession.Phase.DISCOVERED) {
-            if (action < 0) {
-                aaGestureViewport.reset()
-                return
-            }
-            val p = prefs
             val display = aa.displayConfig
-            val point = aaGestureViewport.map(
-                action, x, y, AaTouchViewport.bounds,
-                display?.width ?: p.aaWidth, display?.height ?: p.aaHeight
-            ) ?: return
-            aa.sendTouch(point.first, point.second, action)
+            aaGestureViewport.route(t, AaTouchViewport.bounds,
+                display?.width ?: prefs.aaWidth, display?.height ?: prefs.aaHeight, aa::sendTouch)
             return
         }
         // The mirror/FT route may resume without a new AA DOWN.
@@ -2179,9 +2134,10 @@ class CarLifeService : Service() {
         if (st.mirroring) {
             val svc = FTTouchService.instance
             if (svc != null && mirror.active) {
-                if (action < 0) return
                 if (mirror.ownDisplay) {
-                    svc.inject(action, x.toFloat().coerceIn(0f, mirror.width - 1f), y.toFloat().coerceIn(0f, mirror.height - 1f), mirror.displayId)
+                    svc.inject(t.mapped { px, py ->
+                        px.toFloat().coerceIn(0f, mirror.width - 1f) to py.toFloat().coerceIn(0f, mirror.height - 1f)
+                    }, mirror.displayId)
                 } else {
                     val w = carDisplay.width.coerceAtLeast(1).toFloat()
                     val h = carDisplay.height.coerceAtLeast(1).toFloat()
@@ -2193,7 +2149,10 @@ class CarLifeService : Service() {
                         if (touchBeside) DiagLog.i(tag, "Touch landed outside letterboxed phone mirror area, ignoring | display=$x,$y")
                     }
                     if (touchBeside) return
-                    svc.inject(action, ((x - offX) / scale).coerceIn(0f, mirror.width - 1f), ((y - offY) / scale).coerceIn(0f, mirror.height - 1f))
+                    svc.inject(t.mapped { px, py ->
+                        ((px - offX) / scale).coerceIn(0f, mirror.width - 1f) to
+                            ((py - offY) / scale).coerceIn(0f, mirror.height - 1f)
+                    })
                 }
                 return
             }
@@ -2633,7 +2592,7 @@ class CarLifeService : Service() {
     private fun handleHardKey(key: Int, mapped: Int) {
         if ((mapped == 3 || mapped == 4) && CarAssistantPanel.close(this)) return
         if (mapped == 84) {
-            voiceAssistant.press()
+            voiceAssistant.wheelPress()
             return
         }
         val st = _state.value
@@ -3051,7 +3010,6 @@ class CarLifeService : Service() {
 
     private fun teardown() {
         pendingUsb = null
-        manualHotspotProfile = null
         preparation.cancel()
         aaStartJob?.cancel()
         aaStartJob = null

@@ -13,45 +13,31 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import app.ft.FtTile
 import app.ft.R
+import app.ft.ui.components.ChoiceStrip
 import app.ft.core.Lang
 import app.ft.core.Language
 import app.ft.core.Looks
 
 /**
- * Phone-app appearance settings: classic/modern UI style, independent frosted-glass toggle,
+ * Phone-app appearance settings: independent frosted-glass toggle,
  * language override, light/dark/auto theme mode, and (on Android 13+) a shortcut to pin FT's
  * Quick Settings tile.
  */
 @Composable
 fun LookSettings() {
-    val modern by app.ft.core.PhoneStyle.modern.collectAsState()
     val glass by app.ft.core.PhoneStyle.glass.collectAsState()
-    app.ft.ui.components.PickSetting(
-        stringResource(R.string.look_phone_style),
-        listOf(
-            app.ft.ui.components.Option(stringResource(R.string.look_phone_classic)),
-            app.ft.ui.components.Option(stringResource(R.string.look_phone_modern))
-        ),
-        if (modern) 1 else 0,
-        about = stringResource(R.string.look_phone_style_about)
-    ) { app.ft.core.PhoneStyle.setModern(it == 1) }
     BoolSetting(
         stringResource(R.string.look_phone_glass),
         glass,
@@ -74,17 +60,10 @@ fun LookSettings() {
     }
     Text(stringResource(R.string.look_theme), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     val modes = listOf(Looks.AUTO to R.string.look_theme_auto, Looks.LIGHT to R.string.look_theme_light, Looks.DARK to R.string.look_theme_dark)
-    key(LocalLayoutDirection.current) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { i, (value, label) ->
-                SegmentedButton(
-                    selected = mode == value,
-                    onClick = { Looks.set(value) },
-                    shape = SegmentedButtonDefaults.itemShape(i, modes.size)
-                ) { Text(stringResource(label), maxLines = 1) }
-            }
-        }
-    }
+    ChoiceStrip(
+        labels = modes.map { stringResource(it.second) },
+        selectedIndex = modes.indexOfFirst { it.first == mode }
+    ) { Looks.set(modes[it].first) }
     Text(
         stringResource(R.string.look_note),
         style = MaterialTheme.typography.bodyMedium,
@@ -112,4 +91,10 @@ private fun name(l: Language): String = when (l) {
     Language.BADINI -> "کوردی (بادینی)"
     Language.RUSSIAN -> "Русский"
     Language.CHINESE -> "简体中文"
+    Language.GERMAN -> "Deutsch"
+    Language.SPANISH -> "Español"
+    Language.UKRAINIAN -> "Українська"
+    Language.POLISH -> "Polski"
+    Language.ITALIAN -> "Italiano"
+    Language.PORTUGUESE -> "Português (Brasil)"
 }

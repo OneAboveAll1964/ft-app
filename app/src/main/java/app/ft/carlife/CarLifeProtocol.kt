@@ -136,6 +136,8 @@ object CarLifeProtocol {
     const val TOUCH_SINGLE_CLICK = 0x00068005
     const val TOUCH_DOUBLE_CLICK = 0x00068006
     const val TOUCH_LONG_PRESS = 0x00068007
+    const val KEYCODE_VR_START = 0x21
+    const val KEYCODE_VR_STOP = 0x22
     const val CAR_HARD_KEY_CODE = 0x00068008
     const val TOUCH_UI_ACTION_BEGIN = 0x0006800A
     const val TOUCH_POINTER_DOWN = 0x0006800B

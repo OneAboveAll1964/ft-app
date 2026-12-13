@@ -42,7 +42,7 @@ internal class CarBluetoothCompanion private constructor(
 
     companion object {
         fun create(context: Context): CarBluetoothCompanion? {
-            if (Build.VERSION.SDK_INT < 33 ||
+            if (Build.VERSION.SDK_INT < 37 ||
                 !context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)
             ) return null
             val manager = context.getSystemService(CompanionDeviceManager::class.java) ?: return null

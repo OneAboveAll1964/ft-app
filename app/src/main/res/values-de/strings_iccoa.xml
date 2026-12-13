@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="iccoa_msg_connecting_bluetooth">Verbindung zu ICCOA über Bluetooth wird hergestellt…</string>
+    <string name="iccoa_msg_bluetooth_timeout">Zeitüberschreitung bei der ICCOA-Bluetooth-Verbindung</string>
+    <string name="iccoa_msg_bluetooth_connect_failed">Bluetooth-Verbindung fehlgeschlagen (%1$s)</string>
+    <string name="iccoa_msg_quick_checking">ICCOA Quick prüft das vertrauenswürdige Handy…</string>
+    <string name="iccoa_msg_quick_queue_error">QUICK: Fehler in der Bluetooth-Warteschlange</string>
+    <string name="iccoa_msg_quick_not_confirmed">Quick nicht bestätigt. Gib die aktuelle PIN vom Autodisplay ein</string>
+    <string name="iccoa_msg_quick_bluetooth_error">QUICK: Bluetooth-Fehler (%1$s)</string>
+    <string name="iccoa_msg_enter_code">Gib den sechsstelligen Code vom Autodisplay ein</string>
+    <string name="iccoa_msg_checking_code">ICCOA-Code wird geprüft…</string>
+    <string name="iccoa_msg_code_send_failed">Code konnte nicht gesendet werden. Gib die aktuelle PIN ein</string>
+    <string name="iccoa_msg_car_no_answer">Das Auto hat nicht geantwortet. Gib den aktuellen Code vom Autodisplay ein</string>
+    <string name="iccoa_msg_code_send_error">ICCOA-Code konnte nicht gesendet werden (%1$s)</string>
+    <string name="iccoa_msg_channel_closed">ICCOA-Kanal %1$d geschlossen (%2$s)</string>
+    <string name="iccoa_msg_control_queue_full">ICCOA-Steuerwarteschlange voll</string>
+    <string name="iccoa_msg_bluetooth_closed">ICCOA-Bluetooth-Verbindung geschlossen (Status=%1$d)</string>
+    <string name="iccoa_msg_no_channel">Gerät hat keinen ICCOA-Kanal bereitgestellt (%1$s)</string>
+    <string name="iccoa_msg_code_rejected">Auto hat den Code abgelehnt (Status=%1$d)</string>
+    <string name="iccoa_msg_services_request_failed">ICCOA-Dienste konnten nicht angefordert werden</string>
+    <string name="iccoa_msg_services_error">Fehler bei Bluetooth-Diensten (%1$s)</string>
+    <string name="iccoa_msg_wifi_direct_unsupported">Das Auto hat Wi-Fi Direct angefordert. Diese ICCOA-Version unterstützt nur den Access-Point-Modus (AP)</string>
+    <string name="iccoa_msg_wifi_params_invalid">Ungültige ICCOA-WLAN-Einstellungen (%1$s)</string>
+    <string name="iccoa_msg_wifi_unavailable">Verbindung zum Fahrzeug-WLAN abgebrochen oder Zeitlimit überschritten</string>
+    <string name="iccoa_msg_wifi_lost">Verbindung zum Fahrzeug-WLAN verloren</string>
+    <string name="iccoa_msg_wifi_connecting">Verbindung zum Fahrzeug-WLAN wird hergestellt. Bestätige die Android-Anfrage</string>
+    <string name="iccoa_msg_wifi_denied">Android hat die Verbindung zum Fahrzeug-WLAN blockiert (%1$s)</string>
+    <string name="iccoa_msg_wifi_request_failed">Fahrzeug-WLAN konnte nicht angefordert werden (%1$s)</string>
+    <string name="iccoa_msg_wifi_no_gateway">Fahrzeug-WLAN verbunden, aber keine bestätigte Gateway-Adresse erhalten</string>
+    <string name="iccoa_msg_wifi_no_ipv4">Keine IPv4-Adresse vom Fahrzeug-WLAN erhalten</string>
+    <string name="iccoa_msg_wifi_waiting_gateway">WLAN verbunden. Warten auf die Gateway-Adresse des Autos…</string>
+    <string name="iccoa_msg_no_auth_method">Keine bestätigte ICCOA-Anmeldemethode</string>
+    <string name="iccoa_msg_authenticating">ICCOA wird überprüft…</string>
+    <string name="iccoa_msg_auth_done">ICCOA bestätigt. Warten auf Fahrzeugkanäle…</string>
+    <string name="iccoa_msg_no_control_channel">Das Auto hat den ICCOA-Steuerkanal nicht geöffnet</string>
+    <string name="iccoa_msg_hint_pin_mac">Code und Fahrzeugantwort stimmen nicht überein. Starte eine neue Verbindung mit dem aktuellen Code</string>
+    <string name="iccoa_msg_hint_new_pin">Das Auto hat eine neue Verbindung mit Code angefordert</string>
+    <string name="iccoa_msg_hint_confirm_on_car">Das Auto verlangt eine Bestätigung auf dem Autodisplay</string>
+    <string name="iccoa_msg_hint_car_error">Das Auto hat einen internen Fehler gemeldet</string>
+    <string name="iccoa_msg_hint_mode_rejected">Das Auto hat den Verbindungsmodus abgelehnt</string>
+    <string name="iccoa_msg_hint_rejected">Das Auto hat die Verbindung abgelehnt</string>
+    <string name="iccoa_msg_hint_send_report">Bericht aus FT senden</string>
+    <string name="iccoa_msg_auth_failed">ICCOA-Fehler in Phase %1$s (%2$s). %3$s</string>
+    <string name="iccoa_msg_wifi_changed">Fahrzeug-WLAN geändert. ICCOA verbindet sich erneut…</string>
+    <string name="iccoa_msg_car_ended">Das Auto hat die ICCOA-Verbindung beendet</string>
+    <string name="iccoa_msg_send_timeout">Zeitüberschreitung bei der ICCOA-Datenübertragung</string>
+    <string name="iccoa_msg_connection_error">ICCOA-Verbindungsfehler (%1$s)</string>
+    <string name="iccoa_msg_reconnecting">%1$s. Neuer Versuch %2$d/%3$d</string>
+    <string name="iccoa_msg_retries_stopped">%1$s. Automatische Versuche beendet</string>
+    <string name="iccoa_msg_notification_title">FT · ICCOA Carlink</string>
+    <string name="iccoa_msg_notification_text">Experimentelle kabellose Projektion</string>
+    <string name="iccoa_msg_forget_body">Gespeicherten Fahrzeugschlüssel, alte PIN und ausgewähltes Gerät löschen? Beim nächsten Verbinden brauchst du einen neuen Code vom Autodisplay.</string>
+    <string name="iccoa_msg_forget_confirm">Kopplung aufheben</string>
+    <string name="iccoa_msg_cancel">Abbrechen</string>
+    <string name="iccoa_msg_forget">Vertrauenswürdiges Auto vergessen</string>
+    <string name="iccoa_msg_normal_new_pin">Normal · neue PIN</string>
+    <string name="iccoa_msg_carlink_only">Nur CarLink / ICCOA</string>
+    <string name="iccoa_msg_show_all">Alle Bluetooth-Geräte anzeigen</string>
+    <string name="iccoa_msg_timeout">Zeitlimit überschritten. Öffne ICCOA im Auto und versuche es erneut.</string>
+    <string name="iccoa_msg_linked">ICCOA verbunden · Warten auf Video · %1$d×%2$d · %3$d Bilder/s</string>
+</resources>

@@ -47,13 +47,13 @@ object CarConnection {
     }
 
     /** Starts the configured car protocol backend if auto-connect is enabled. */
-    fun startAuto(context: Context, startLocalHotspot: Boolean = false) {
+    fun startAuto(context: Context) {
         val prefs = FTApp.instance.prefs
         if (!prefs.autoConnect) return
         when (prefs.carProtocol) {
             CarProtocol.CARLIFE -> {
                 IccoaService.stop(context)
-                CarLifeService.startAuto(context, startLocalHotspot)
+                CarLifeService.startAuto(context)
             }
             CarProtocol.ICCOA -> {
                 if (CarLifeService.state.value.running) CarLifeService.stop(context)
@@ -63,9 +63,9 @@ object CarConnection {
     }
 
     /** Enables auto-connect and immediately starts the selected protocol backend. */
-    fun switchOn(context: Context, startLocalHotspot: Boolean = false) {
+    fun switchOn(context: Context) {
         FTApp.instance.prefs.autoConnect = true
-        startAuto(context, startLocalHotspot)
+        startAuto(context)
     }
 
     /** Disables auto-connect and stops every active projection, AA, and SuperCast service. */

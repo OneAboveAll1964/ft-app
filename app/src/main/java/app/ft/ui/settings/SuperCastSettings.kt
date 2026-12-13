@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +44,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.ft.FTApp
 import app.ft.R
+import app.ft.ui.components.DisclosureArrow
+import app.ft.ui.components.disclosure
 import app.ft.supercast.Helper
 import app.ft.supercast.ShizukuSupport
 import app.ft.supercast.SuperCast
@@ -337,13 +338,16 @@ private fun Way(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (best) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().clickable { onOpen() }
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+        Column {
+            Row(Modifier.fillMaxWidth().disclosure(open == index, onOpen).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                DisclosureArrow(open == index)
+            }
             AnimatedVisibility(visible = open == index) {
-                Column {
-                    Spacer(Modifier.height(6.dp))
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
                     Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (extra != null) {
                         Spacer(Modifier.height(6.dp))

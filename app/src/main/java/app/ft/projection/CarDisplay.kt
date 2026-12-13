@@ -35,9 +35,7 @@ class CarDisplay(
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: CarPresentation? = null
     private var downTime = 0L
-    private var fingers = 0
-    private var firstId = 0
-    private var second: Pair<Float, Float>? = null
+    private val pointers = TouchStream()
     private var lastX = Float.NaN
     private var lastY = Float.NaN
     private val moveLock = Any()
@@ -281,7 +279,7 @@ class CarDisplay(
         main.post {
             // A fast finger release may arrive before the coalesced MOVE runs.
             // Do not discard that MOVE: sliders and swipes need it before UP.
-            if (t.action == CarTouch.UP || t.action == CarTouch.POINTER_UP) {
+            if (t.action != CarTouch.DOWN && t.action != CarTouch.CANCEL) {
                 finalMove?.let { deliver(it) }
             }
             deliver(t)
@@ -291,71 +289,27 @@ class CarDisplay(
     private fun deliver(t: CarTouch) {
         val v = presentation?.window?.decorView ?: return
         val now = SystemClock.uptimeMillis()
-        when (t.action) {
-            CarTouch.DOWN -> {
-                downTime = now
-                fingers = 1
-                firstId = 0
-                second = null
-            }
-            CarTouch.POINTER_DOWN -> if (fingers == 1) {
-                fingers = 2
-                second = (if (t.x2 >= 0) t.x2 else t.x).toFloat() to (if (t.y2 >= 0) t.y2 else t.y).toFloat()
-            } else return
-            else -> if (downTime == 0L) {
-                downTime = now
-                fingers = 1
-            }
-        }
-        if (t.x2 >= 0 && t.y2 >= 0 && fingers == 2 && t.action == CarTouch.MOVE) second = t.x2.toFloat() to t.y2.toFloat()
-        val ev = if (fingers == 2) {
-            val s2 = second ?: (t.x.toFloat() to t.y.toFloat())
-            val action = when (t.action) {
-                CarTouch.POINTER_DOWN -> MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-                CarTouch.POINTER_UP -> MotionEvent.ACTION_POINTER_UP or (t.index.coerceIn(0, 1) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-                CarTouch.UP -> MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-                else -> MotionEvent.ACTION_MOVE
-            }
-            twoFingers(now, action, t.x.toFloat(), t.y.toFloat(), s2.first, s2.second)
-        } else {
-            val action = when (t.action) {
-                CarTouch.DOWN -> MotionEvent.ACTION_DOWN
-                CarTouch.UP -> MotionEvent.ACTION_UP
-                else -> MotionEvent.ACTION_MOVE
-            }
-            val x = t.x.toFloat()
-            val y = t.y.toFloat()
-            // Some head units jump directly to UP at the release point without a trailing MOVE.
-            if (action == MotionEvent.ACTION_UP && (x != lastX || y != lastY)) {
-                val move = oneFinger(now, MotionEvent.ACTION_MOVE, firstId, x, y)
-                v.dispatchTouchEvent(move)
-                move.recycle()
-            }
-            lastX = x
-            lastY = y
-            oneFinger(now, action, firstId, x, y)
-        }
-        v.dispatchTouchEvent(ev)
-        ev.recycle()
-        when (t.action) {
-            CarTouch.POINTER_UP -> {
-                // If pointer 0 lifted first, promote pointer 1's ID for the remaining single-finger stream.
-                if (t.index == 0) firstId = 1
-                fingers = 1
-                second = null
-            }
-            CarTouch.UP -> if (fingers == 2) {
-                // If the HU sends a single UP while two fingers are tracked, emit final ACTION_UP after POINTER_UP.
-                fingers = 1
-                second = null
-                val up = oneFinger(now, MotionEvent.ACTION_UP, firstId, t.x.toFloat(), t.y.toFloat())
-                v.dispatchTouchEvent(up)
-                up.recycle()
-                downTime = 0L
+        pointers.accept(t) { frame ->
+            val point = frame.touch
+            if (point.action == CarTouch.DOWN) downTime = now
+            val x = point.x.toFloat()
+            val y = point.y.toFloat()
+            val ev = if (point.x2 >= 0) {
+                val action = point.action or (point.index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                twoFingers(now, action, frame.firstId, x, y, point.x2.toFloat(), point.y2.toFloat())
             } else {
-                downTime = 0L
+                if (point.action == CarTouch.UP && (x != lastX || y != lastY)) {
+                    val move = oneFinger(now, MotionEvent.ACTION_MOVE, frame.firstId, x, y)
+                    v.dispatchTouchEvent(move)
+                    move.recycle()
+                }
+                oneFinger(now, point.action, frame.firstId, x, y)
             }
-            else -> Unit
+            val promoted = point.action == CarTouch.POINTER_UP && point.index == 0
+            lastX = if (promoted) point.x2.toFloat() else x
+            lastY = if (promoted) point.y2.toFloat() else y
+            v.dispatchTouchEvent(ev)
+            ev.recycle()
         }
     }
 
@@ -365,10 +319,10 @@ class CarDisplay(
         return MotionEvent.obtain(downTime, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
     }
 
-    private fun twoFingers(now: Long, action: Int, x: Float, y: Float, x2: Float, y2: Float): MotionEvent {
+    private fun twoFingers(now: Long, action: Int, firstId: Int, x: Float, y: Float, x2: Float, y2: Float): MotionEvent {
         val props = arrayOf(
-            MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
-            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            MotionEvent.PointerProperties().apply { id = firstId; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 1 - firstId; toolType = MotionEvent.TOOL_TYPE_FINGER }
         )
         val coords = arrayOf(
             MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f },
@@ -389,7 +343,7 @@ class CarDisplay(
         main.removeCallbacks(flushMove)
         synchronized(moveLock) { pendingMove = null }
         downTime = 0L
-        fingers = 0
+        pointers.reset()
         val p = presentation
         presentation = null
         val vd = virtualDisplay

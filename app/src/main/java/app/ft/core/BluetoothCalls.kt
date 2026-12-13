@@ -24,8 +24,13 @@ enum class BluetoothCallsStatus { CHECKING, CONNECTED, DISCONNECTED, OFF, PERMIS
 /** Snapshot of HFP availability and currently connected hands-free device labels. */
 data class BluetoothCallsState(
     val status: BluetoothCallsStatus = BluetoothCallsStatus.CHECKING,
-    val devices: List<String> = emptyList()
-)
+    val devices: List<String> = emptyList(),
+    val devicesByAddress: Map<String, String> = emptyMap()
+) {
+    fun carDevice(address: String): String? = devicesByAddress.entries.firstOrNull {
+        address.isNotBlank() && it.key.equals(address, ignoreCase = true)
+    }?.value
+}
 
 /**
  * Observes the real HFP profile; BLE discovery and an ACL connection are not call audio.
@@ -153,7 +158,10 @@ class BluetoothCalls(
                     }.getOrDefault(emptyList())
                     publish(BluetoothCallsState(
                         if (devices.isEmpty()) BluetoothCallsStatus.DISCONNECTED else BluetoothCallsStatus.CONNECTED,
-                        devices.map { it.name?.takeIf(String::isNotBlank) ?: it.address }.sorted()
+                        devices.map { it.name?.takeIf(String::isNotBlank) ?: it.address }.sorted(),
+                        devices.mapNotNull { device ->
+                            device.address?.let { it to (device.name?.takeIf(String::isNotBlank) ?: it) }
+                        }.toMap()
                     ), loggedDevices)
                 }
                 listener == null -> requestProfile()

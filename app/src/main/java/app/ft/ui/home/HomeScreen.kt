@@ -6,7 +6,6 @@ import app.ft.aa.AaSwitch
 import app.ft.core.DuplicateAppHelper
 import app.ft.ui.play.AccessibilityUse
 import app.ft.ui.play.rememberAccessibilityConsent
-import app.ft.core.LocalModernPhoneUi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
@@ -23,7 +22,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,9 +54,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -73,34 +68,31 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ft.FTApp
+import app.ft.ui.settings.OpenOnConnectSetting
 import app.ft.core.CarProfiles
 import app.ft.FTTouchService
 import app.ft.aa.AaInstaller
 import app.ft.aa.AaHeadUnitService
 import app.ft.ui.components.SystemReportHelp
-import app.ft.ui.components.FitText
 import app.ft.ui.components.Stepper
 import app.ft.ui.components.StepState
 import app.ft.ui.components.StepMark
 import app.ft.ui.components.AaStart
 import app.ft.ui.components.rememberRootGranted
 import app.ft.core.RootPrep
+import app.ft.core.CarBluetoothCompanion
 import app.ft.ui.components.rememberAaServerOn
 import app.ft.ui.components.StepItem
 import app.ft.carlife.CarLifeService
-import app.ft.carlife.CarLifeHotspot
-import app.ft.carlife.CarLifeHotspotStatus
 import app.ft.core.CarConnection
 import app.ft.core.CarProtocol
 import app.ft.iccoa.IccoaService
@@ -115,6 +107,9 @@ import app.ft.carlife.CarLifeSession
 import app.ft.carlife.CarState
 import androidx.compose.ui.res.stringResource
 import app.ft.R
+import app.ft.ui.components.DisclosureArrow
+import app.ft.ui.components.disclosure
+import app.ft.ui.components.ChoiceStrip
 
 /**
  * Summarized connection status for [StatusCard], where [level] drives the card's color semantics:
@@ -128,8 +123,7 @@ private data class Status(val title: String, val detail: String, val level: Int)
  * launch/server preferences.
  */
 @Composable
-fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onOpenAaSetup: () -> Unit, onOpenConnectionSettings: () -> Unit, onOpenCars: () -> Unit = {}, iccoaConnectionActions: IccoaConnectionActions? = null) {
-    val modern = LocalModernPhoneUi.current
+fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onOpenAaSetup: () -> Unit, onOpenConnectionSettings: () -> Unit, onOpenCallSettings: () -> Unit, onOpenCars: () -> Unit = {}, iccoaConnectionActions: IccoaConnectionActions? = null) {
     val context = LocalContext.current
     val app = FTApp.instance
     val prefs = app.prefs
@@ -145,16 +139,12 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     var systemHelp by rememberSaveable { mutableStateOf(false) }
     if (systemHelp) SystemReportHelp(onDismiss = { systemHelp = false })
     var autoConnect by remember(prefs) { mutableStateOf(prefs.autoConnect) }
-    var localHotspot by remember(prefs) { mutableStateOf(prefs.carLifeLocalHotspot) }
-    var linkedCar by remember(prefs) { mutableStateOf(prefs.carLifeHotspotBluetoothAddress) }
-    var aaAuto by remember(prefs) { mutableStateOf(prefs.aaAutoStart) }
+    var wantsAa by remember(prefs) { mutableStateOf(prefs.shouldAutoStartAa) }
     var aaOnly by remember(prefs) { mutableStateOf(prefs.aaOnly) }
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == "autoConnect") autoConnect = prefs.autoConnect
-            if (key == null || key == "carLifeLocalHotspot") localHotspot = prefs.carLifeLocalHotspot
-            if (key == null || key == "carLifeHotspotBluetoothAddress") linkedCar = prefs.carLifeHotspotBluetoothAddress
-            if (key == null || key == "aaAutoStart") aaAuto = prefs.aaAutoStart
+            wantsAa = prefs.shouldAutoStartAa
             if (key == null || key == "aaOnly") aaOnly = prefs.aaOnly
         }
         prefs.registerListener(listener)
@@ -194,8 +184,6 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     // Live USB attachment overrides hotspot/direct selection visually until disconnected.
     val cable = car.usb || linkMode == 2
     val direct = !cable && linkMode == 1
-    val localHotspotSupported = CarLifeHotspot.supported()
-    val useLocalHotspot = localHotspotSupported && localHotspot
     // `running` indicates the active CarLife service matches the currently displayed link mode.
     val running = car.running && if (cable) car.usb else !car.usb && car.direct == direct
     val session = car.session
@@ -233,6 +221,23 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
         on -> Status(stringResource(R.string.home_status_starting), way, 1)
         else -> Status(stringResource(R.string.home_status_off), stringResource(R.string.home_detail_off), 0)
     }
+    val history = remember(context) { context.getSharedPreferences("home_connections", android.content.Context.MODE_PRIVATE) }
+    val connectionKey = prefs.profileId + "/" + when {
+        iccoa -> "iccoa"
+        cable -> "usb"
+        direct -> "direct"
+        else -> "hotspot"
+    }
+    var known by remember(connectionKey) { mutableStateOf(history.getBoolean(connectionKey, false)) }
+    LaunchedEffect(connectionKey, projecting, running) {
+        if (projecting && (iccoa || running) && !known) {
+            history.edit().putBoolean(connectionKey, true).apply()
+            known = true
+        }
+    }
+    val showConnection = !projecting && (!known || on)
+    var connectionOpen by rememberSaveable(connectionKey, showConnection) { mutableStateOf(showConnection) }
+    val needsAaSetup = wantsAa && aaInstalled && needsStarter && !starterOn
     val aaPreparation = if (iccoa) iccoaState.aaPreparation else car.aaPreparation
 
     fun pickMode(value: Int) {
@@ -240,6 +245,21 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
         linkMode = value
         app.prefs.linkMode = value
         if (car.running) CarConnection.startAuto(context)
+    }
+
+    val hotspot = !iccoa && !direct && !cable
+    val setup = if (!hotspot) null else remember(context, prefs, resumed, connected) {
+        val companion = CarBluetoothCompanion.create(context)
+        val address = prefs.carLifeHotspotBluetoothAddress
+        val saved = prefs.carLifeVehicleAddress
+        when {
+            companion == null -> null
+            !prefs.carBtReconnect -> R.string.hotspot_calls_setup
+            address.isBlank() -> R.string.car_bt_companion_about
+            saved.isNotBlank() && !saved.equals(address, ignoreCase = true) -> R.string.car_bt_companion_mismatch
+            runCatching { companion.association(address) }.getOrNull() == null -> R.string.car_bt_companion_about
+            else -> null
+        }
     }
 
     LazyColumn(
@@ -264,8 +284,15 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             }
         }
 
+        if (iccoa || (connected && (direct || cable))) item(key = "call-status") {
+            BluetoothCallsSetting(prominent = true, projectionConnected = connected, compact = !iccoa)
+        }
+
+        val canProbe = projecting && !screenState.aaOverlay && !screenState.mirroring && !screenState.waitingForShare
         if (iccoa && activeCar != null) item(key = "touch-calibration") {
-            TouchCalibrationCard(activeCar, projecting, screenState.aaOverlay || screenState.mirroring)
+            TouchCalibrationCard(activeCar, projecting, screenState.aaOverlay || screenState.mirroring, canProbe)
+        } else if (canProbe) item(key = "touch-probe") {
+            Section(stringResource(R.string.check_touch)) { TouchProbeButton() }
         }
 
         if (conflictingPackage != null) item {
@@ -274,34 +301,11 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             }
         }
 
-        if (hasMissingPermissions) item {
-            Section(stringResource(R.string.home_finish_setup)) {
-                Text(
-                    stringResource(R.string.home_finish_setup_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                if (needsStarter) {
-                    Check(stringResource(R.string.check_starter), starterOn, openStarterSettings)
-                }
-                Check(stringResource(R.string.check_touch), touchOn, openTouchSettings)
-                Check(stringResource(R.string.check_overlay), overlayOn, onOpenOverlay)
-                Check(stringResource(R.string.check_background), backgroundOn) { Fixes.open(context, Fixes.background(context)) }
-                if (android.os.Build.VERSION.SDK_INT >= 33 && (!touchOn || (needsStarter && !starterOn))) {
-                    RestrictedSettingsHelp()
-                }
-            }
-        }
-
         if (on && aaPreparation != null) item {
             Text(stringResource(aaPreparation.message), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
         }
 
-        if (iccoa) item {
-            BluetoothCallsSetting(prominent = true, projectionConnected = connected)
-        }
 
         if (disconnectHelp) item {
             Card(Modifier.fillMaxWidth()) {
@@ -319,55 +323,44 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             }
         }
 
-        item {
-            Section(stringResource(R.string.home_connection)) {
+        item(key = "connection") {
+            Section(
+                stringResource(R.string.home_connection),
+                summary = if (iccoa) "ICCOA Carlink" else "CarLife · $way",
+                expanded = connectionOpen,
+                onExpand = { connectionOpen = it }
+            ) {
+                OpenOnConnectSetting(prefs, enabled = !aaOnly)
                 CarProtocolSetting()
                 if (iccoa) {
                     Spacer(Modifier.height(12.dp))
                     IccoaConnectionControls(iccoaState, checkNotNull(iccoaActions), wifiEnabled = radios.wifi)
                 } else {
-                    key(LocalLayoutDirection.current) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            listOf(0 to stringResource(R.string.mode_hotspot), 1 to stringResource(R.string.mode_direct), 2 to stringResource(R.string.mode_usb)).forEachIndexed { i, (value, label) ->
-                                SegmentedButton(
-                                    selected = linkMode == value,
-                                    onClick = { pickMode(value) },
-                                    shape = SegmentedButtonDefaults.itemShape(i, 3)
-                                ) { FitText(label) }
-                            }
-                        }
-                    }
+                    ChoiceStrip(
+                        labels = listOf(stringResource(R.string.mode_hotspot), stringResource(R.string.mode_direct), stringResource(R.string.mode_usb)),
+                        selectedIndex = linkMode,
+                        onSelect = ::pickMode
+                    )
+                    if (!connected) Text(
+                        stringResource(when {
+                            cable -> R.string.mode_usb_help
+                            direct -> R.string.mode_direct_help
+                            else -> R.string.mode_hotspot_help
+                        }),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                     if (direct && !radios.wifi && !connected) {
                         Notice(stringResource(R.string.connection_wifi_off), stringResource(R.string.connection_wifi_settings)) {
                             Fixes.open(context, Fixes.wifi())
                         }
-                    }
-                    if (!direct && !cable) {
-                        Spacer(Modifier.height(8.dp))
-                        HotspotControls(
-                            localSupported = localHotspotSupported,
-                            wifiAllowed = radios.wifiAllowed,
-                            useLocal = useLocalHotspot,
-                            status = car.localHotspot,
-                            onLinkCar = onOpenConnectionSettings.takeUnless {
-                                remember(context, linkedCar, resumed) { CarLifeHotspot.hasAssociation(context, linkedCar) }
-                            },
-                            onSelect = { useLocal ->
-                                if (localHotspot != useLocal) {
-                                    localHotspot = useLocal
-                                    prefs.carLifeLocalHotspot = useLocal
-                                    if (car.running) CarConnection.startAuto(context)
-                                }
-                            },
-                            onStart = { CarConnection.switchOn(context, startLocalHotspot = true) }
-                        )
                     }
                     Spacer(Modifier.height(16.dp))
                     AnimatedContent(targetState = if (cable) 2 else if (direct) 1 else 0, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "steps") { mode ->
                         val steps = when (mode) {
                             2 -> usbSteps(running, connected, projecting)
                             1 -> directSteps(context, radios, car, running, connected, projecting)
-                            else -> hotspotSteps(context, radios, running, connected, projecting, car.hotspotClients, useLocalHotspot, car.localHotspot)
+                            else -> hotspotSteps(context, radios, running, connected, projecting, car.hotspotClients)
                         }
                         Stepper(steps, running)
                     }
@@ -413,17 +406,57 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             }
         }
 
-        if (iccoa) {
-            item {
-                androidx.compose.material3.TextButton(onClick = { iccoaShowAll = !iccoaShowAll }) {
-                    Text(stringResource(if (iccoaShowAll) R.string.iccoa_msg_carlink_only else R.string.iccoa_msg_show_all))
-                }
-            }
-            iccoaDevices(iccoaState, showAll = iccoaShowAll, wifiEnabled = radios.wifi)
+        if (iccoa && connectionOpen) {
+            iccoaDevices(iccoaState, iccoaShowAll, radios.wifi) { iccoaShowAll = !iccoaShowAll }
         }
 
-        item {
-            Section(stringResource(R.string.settings_aa_title)) {
+        if (hotspot && (connected || setup != null)) item(key = "hotspot-calls") {
+            Section(stringResource(R.string.bluetooth_calls_title), expandedByDefault = on || connected) {
+                val setupHelp: @Composable () -> Unit = {
+                    if (setup != null) {
+                        val hint = if (setup == R.string.hotspot_calls_setup) {
+                            stringResource(setup, stringResource(R.string.car_bt_reconnect), stringResource(R.string.car_bt_companion_bind))
+                        } else stringResource(setup)
+                        Text(hint, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = onOpenCallSettings) {
+                            Text(stringResource(R.string.setup_calls))
+                        }
+                    }
+                }
+                if (connected) BluetoothCallsSetting(compact = true, setupHelp = setupHelp)
+                else setupHelp()
+            }
+        }
+
+        item(key = "setup") {
+            Section(
+                stringResource(R.string.ui_permissions),
+                expandedByDefault = hasMissingPermissions && (needsAaSetup || !known),
+                summary = stringResource(when {
+                    !hasMissingPermissions -> R.string.state_done
+                    needsAaSetup -> R.string.check_starter
+                    else -> R.string.ui_optional
+                })
+            ) {
+                if (needsStarter && wantsAa && aaInstalled) {
+                    Check(stringResource(R.string.check_starter), starterOn, openStarterSettings)
+                }
+                Text(stringResource(R.string.ui_optional), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                if (needsStarter && !(wantsAa && aaInstalled)) {
+                    Check(stringResource(R.string.check_starter), starterOn, openStarterSettings)
+                }
+                Check(stringResource(R.string.check_touch), touchOn, openTouchSettings)
+                Check(stringResource(R.string.check_overlay), overlayOn, onOpenOverlay)
+                Check(stringResource(R.string.check_background), backgroundOn) { Fixes.open(context, Fixes.background(context)) }
+                if (android.os.Build.VERSION.SDK_INT >= 33 && (!touchOn || (needsStarter && !starterOn))) {
+                    RestrictedSettingsHelp()
+                }
+            }
+        }
+
+        item(key = "aa") {
+            Section(stringResource(R.string.settings_aa_title), expandedByDefault = needsAaSetup || (aaOnly && !aaInstalled)) {
                 if (!aaInstalled) {
                     Text(
                         stringResource(R.string.home_aa_missing),
@@ -432,17 +465,13 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
                     )
                     TextButton(onClick = onOpenAaSetup, contentPadding = PaddingValues(horizontal = 0.dp)) { Text(stringResource(R.string.home_aa_open_settings)) }
                 }
-                if (aaInstalled) {
-                    if (!rememberRootGranted()) {
-                        AaStart(rememberAaServerOn(), aaOwnCopy)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    SwitchRow(stringResource(R.string.home_aa_start_with_car), aaOnly || aaAuto, enabled = !aaOnly) {
-                        prefs.aaAutoStart = it
-                    }
+                if (aaInstalled && !rootGranted) {
+                    AaStart(rememberAaServerOn(), aaOwnCopy)
+                    Spacer(Modifier.height(8.dp))
                 }
                 SwitchRow(
                     title = stringResource(R.string.home_aa_only),
+                    enabled = aaInstalled || aaOnly,
                     checked = aaOnly,
                     description = stringResource(R.string.home_aa_only_description)
                 ) { enabled ->
@@ -484,78 +513,25 @@ private fun usbSteps(running: Boolean, connected: Boolean, projecting: Boolean) 
 )
 
 @Composable
-private fun HotspotControls(
-    localSupported: Boolean,
-    wifiAllowed: Boolean,
-    useLocal: Boolean,
-    status: CarLifeHotspotStatus,
-    onLinkCar: (() -> Unit)?,
-    onSelect: (Boolean) -> Unit,
-    onStart: () -> Unit
-) {
-    val context = LocalContext.current
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        SegmentedButton(selected = !useLocal, onClick = { onSelect(false) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
-            FitText(stringResource(R.string.hotspot_system))
-        }
-        SegmentedButton(selected = useLocal, enabled = localSupported, onClick = { onSelect(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-            FitText(stringResource(R.string.hotspot_local))
-        }
-    }
-    Text(stringResource(R.string.hotspot_local_version), style = MaterialTheme.typography.bodySmall)
-    if (useLocal) {
-        Text(
-            text = stringResource(R.string.hotspot_local_help),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        onLinkCar?.let { TextButton(onClick = it) { Text(stringResource(R.string.car_bt_companion_bind)) } }
-        if (!wifiAllowed) {
-            Text(stringResource(R.string.car_bt_companion_permission), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { Fixes.open(context, Fixes.appSettings(context)) }) {
-                Text(stringResource(R.string.action_allow))
-            }
-            return
-        }
-        when (status) {
-            CarLifeHotspotStatus.READY -> {
-                val passphrase = remember(context) { CarLifeHotspot.passphrase(context) }
-                Text(stringResource(R.string.hotspot_local_credentials, CarLifeHotspot.SSID, passphrase), style = MaterialTheme.typography.bodyMedium)
-            }
-            CarLifeHotspotStatus.STARTING -> Text(stringResource(R.string.hotspot_local_starting), style = MaterialTheme.typography.bodyMedium)
-            else -> {
-                if (status == CarLifeHotspotStatus.FAILED) {
-                    Text(stringResource(R.string.hotspot_local_failed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                if (status == CarLifeHotspotStatus.EXISTING_HOTSPOT) {
-                    Text(stringResource(R.string.hotspot_local_existing), style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = onStart) { Text(stringResource(R.string.hotspot_local_start)) }
-            }
-        }
-    }
-}
-
-@Composable
 private fun hotspotSteps(
     context: android.content.Context,
     radios: Radios,
     running: Boolean,
     connected: Boolean,
     projecting: Boolean,
-    clients: List<String>?,
-    useLocal: Boolean,
-    localStatus: CarLifeHotspotStatus
+    clients: List<String>?
 ) = listOf(
     StepItem(
         stringResource(R.string.step_hotspot_on),
-        radios.hotspot || localStatus == CarLifeHotspotStatus.READY || !clients.isNullOrEmpty(),
-        action = if (useLocal) null else stringResource(R.string.action_turn_on),
+        radios.hotspot || !clients.isNullOrEmpty(),
+        pendingTitle = stringResource(R.string.step_enable_hotspot),
+        action = stringResource(R.string.action_turn_on),
         onAction = { Fixes.openHotspot(context) }
     ),
     StepItem(
         stringResource(R.string.step_car_connected),
         connected,
+        pendingTitle = stringResource(R.string.step_connect_car),
         confirmsEarlierSteps = true,
         hint = when {
             !running -> null
@@ -590,8 +566,9 @@ private fun directSteps(
         bluetooth,
         wifi,
         StepItem(
-            stringResource(if (carFound) R.string.step_car_found else R.string.tile_looking),
+            stringResource(R.string.step_car_found),
             carFound,
+            pendingTitle = stringResource(R.string.tile_looking),
             hint = when {
                 !running -> null
                 car.carWifiRecoveryNeeded -> stringResource(R.string.step_car_wifi_recovery)
@@ -601,6 +578,7 @@ private fun directSteps(
         StepItem(
             stringResource(R.string.step_wifi_direct_connected),
             car.wifiDirect,
+            pendingTitle = stringResource(R.string.mode_direct),
             // A P2P interface can have an IP while CarLife is still waiting for Bluetooth.
             confirmsEarlierSteps = connected,
             hint = when {
@@ -625,10 +603,6 @@ private fun directSteps(
 
 @Composable
 private fun StatusCard(status: Status, checked: Boolean, onToggle: (Boolean) -> Unit) {
-    if (!LocalModernPhoneUi.current) {
-        ClassicStatusCard(status, checked, onToggle)
-        return
-    }
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
         when (status.level) { 3 -> scheme.primaryContainer; 2 -> scheme.secondaryContainer; 1 -> scheme.tertiaryContainer; else -> scheme.surfaceContainerHigh },
@@ -733,55 +707,31 @@ private fun SwitchRow(
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    if (!LocalModernPhoneUi.current) {
-        ClassicSection(title, content)
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp))
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = app.ft.ui.theme.sectionCardColor())) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
-        }
-    }
-}
-
-@Composable
-private fun ClassicStatusCard(status: Status, checked: Boolean, onToggle: (Boolean) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        when (status.level) { 3 -> scheme.primaryContainer; 2 -> scheme.secondaryContainer; 1 -> scheme.tertiaryContainer; else -> scheme.surfaceContainerHigh },
-        label = "status"
-    )
-    val content by animateColorAsState(
-        when (status.level) { 3 -> scheme.onPrimaryContainer; 2 -> scheme.onSecondaryContainer; 1 -> scheme.onTertiaryContainer; else -> scheme.onSurface },
-        label = "statusText"
-    )
-    val dot by animateColorAsState(
-        when (status.level) { 3 -> scheme.primary; 2 -> scheme.secondary; 1 -> scheme.tertiary; else -> scheme.outline },
-        label = "dot"
-    )
-    Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = container, contentColor = content)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.width(14.dp))
+private fun Section(
+    title: String,
+    expandedByDefault: Boolean = true,
+    summary: String? = null,
+    expanded: Boolean? = null,
+    onExpand: ((Boolean) -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var localOpen by rememberSaveable(expandedByDefault) { mutableStateOf(expandedByDefault) }
+    val open = expanded ?: localOpen
+    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = app.ft.ui.theme.sectionCardColor())) {
+        Row(
+            Modifier.fillMaxWidth().disclosure(open) {
+                if (onExpand != null) onExpand(!open) else localOpen = !open
+            }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
-                Text(status.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(status.detail, style = MaterialTheme.typography.bodyMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (!open && summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.width(12.dp))
-            Switch(checked = checked, onCheckedChange = onToggle)
+            DisclosureArrow(open)
         }
-    }
-}
-
-@Composable
-private fun ClassicSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
-            content()
-        }
+        if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), content = content)
     }
 }
 

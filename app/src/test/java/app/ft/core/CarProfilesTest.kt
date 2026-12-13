@@ -85,6 +85,26 @@ class CarProfilesTest {
         assertEquals(VoiceAssistant.ALICE, first.voiceAssistant)
     }
 
+    @Test fun launchTargetHonorsLegacySwitchUntilExplicitSelection() {
+        val prefs = Installation().selected
+        prefs.aaAutoStart = true
+        assertEquals("aa", prefs.launchTarget)
+        assertTrue(prefs.shouldAutoStartAa)
+        prefs.openOnConnect = ""
+        assertFalse(prefs.aaAutoStart)
+        assertFalse(prefs.shouldAutoStartAa)
+        prefs.openOnConnect = "maps"
+        prefs.aaAutoStart = true
+        assertEquals("maps", prefs.launchTarget)
+        assertFalse(prefs.shouldAutoStartAa)
+        prefs.aaOnly = true
+        assertEquals("aa", prefs.launchTarget)
+        prefs.aaOnly = false
+        assertEquals("maps", prefs.launchTarget)
+        prefs.openOnConnect = "aa"
+        assertTrue(prefs.shouldAutoStartAa)
+    }
+
     @Test fun androidAutoPreparationIsOptInAndBoundToVehicle() {
         val i = Installation()
         val first = i.selected

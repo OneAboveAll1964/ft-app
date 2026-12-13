@@ -23,6 +23,9 @@ val hasPlayKeystore = playKeystoreProps.getProperty("storePassword") != null &&
     rootProject.file(playKeystoreProps.getProperty("storeFile", "ft-upload.jks")).exists()
 
 android {
+    // Keep every translation available offline to FT's in-app language picker.
+    bundle.language.enableSplit = false
+
     namespace = "app.ft"
     compileSdk {
         version = release(36) {
@@ -34,8 +37,8 @@ android {
         applicationId = "app.ft"
         minSdk = 29
         targetSdk = 36
-        versionCode = 224
-        versionName = "4.1.27"
+        versionCode = 226
+        versionName = "4.1.29"
     }
 
     signingConfigs {

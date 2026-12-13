@@ -195,7 +195,7 @@ private class AliceVideoView(
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (CarAssistantPanel.isCurrent(request)) {
-            SuperCast.touch(request.paneName, event.actionMasked, event.x, event.y, width, height)
+            SuperCast.touch(request.paneName, event, width, height)
         }
         return true
     }

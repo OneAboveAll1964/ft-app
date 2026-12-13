@@ -34,7 +34,7 @@ object Backup {
         "encoderSavePower", "carSizedApps", "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio",
         "aaBluetooth", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "carClock24",
         "aaStopServerOnDisconnect",
-        "carShowLink", "carSongInfo", "modernPhoneUi", "glassPhoneUi", "autoConnect", "carBtReconnect",
+        "carShowLink", "carSongInfo", "glassPhoneUi", "autoConnect", "carBtReconnect",
         "showOtherDevicesInLogs", "vehicleCoordinateLogging", "swapTrackKeys", "carP2pAutoRole", "carP2pPhoneGroup",
         "carInfoRight", "carShowClock", "carShowMusic", "carShowAa", "carShowCarHome",
         "carGlass", "carEco", "carLauncherScreenOff",

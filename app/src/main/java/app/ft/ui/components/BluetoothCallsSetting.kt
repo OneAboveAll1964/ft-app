@@ -41,7 +41,12 @@ import app.ft.ui.home.Fixes
  *   Bluetooth call audio connected.
  */
 @Composable
-fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boolean = false) {
+fun BluetoothCallsSetting(
+    prominent: Boolean = false,
+    projectionConnected: Boolean = false,
+    compact: Boolean = false,
+    setupHelp: (@Composable () -> Unit)? = null
+) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(BluetoothCallsState()) }
     var monitor by remember { mutableStateOf<BluetoothCalls?>(null) }
@@ -64,11 +69,17 @@ fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boole
     LaunchedEffect(monitor) {
         monitor?.state?.collect { state = it }
     }
-    val disconnected = state.status == BluetoothCallsStatus.DISCONNECTED || state.status == BluetoothCallsStatus.OFF
-    val attention = disconnected || state.status == BluetoothCallsStatus.PERMISSION_REQUIRED || state.status == BluetoothCallsStatus.UNAVAILABLE
+    val prefs = app.ft.FTApp.instance.prefs
+    val expected = if (prefs.carProtocol == app.ft.core.CarProtocol.CARLIFE) {
+        prefs.carLifeVehicleAddress.ifBlank { prefs.carLifeHotspotBluetoothAddress }.ifBlank { prefs.carBtAddress }
+    } else prefs.carBtAddress
+    val car = state.carDevice(expected)
+    val unverified = state.status == BluetoothCallsStatus.CONNECTED && car == null
+    val disconnected = (unverified && expected.isNotBlank()) || state.status == BluetoothCallsStatus.DISCONNECTED || state.status == BluetoothCallsStatus.OFF
+    val attention = unverified || disconnected || state.status == BluetoothCallsStatus.PERMISSION_REQUIRED || state.status == BluetoothCallsStatus.UNAVAILABLE
     val content: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!compact || attention) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (attention) Icon(Icons.Default.Warning, contentDescription = null)
                 Text(stringResource(when {
                     disconnected -> R.string.bluetooth_calls_not_connected
@@ -78,14 +89,16 @@ fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boole
             }
             Text(when (state.status) {
                 BluetoothCallsStatus.CHECKING -> stringResource(R.string.bluetooth_calls_checking)
-                BluetoothCallsStatus.CONNECTED -> stringResource(R.string.bluetooth_calls_connected, state.devices.joinToString())
+                BluetoothCallsStatus.CONNECTED -> stringResource(R.string.bluetooth_calls_connected, car ?: state.devices.joinToString())
                 BluetoothCallsStatus.DISCONNECTED -> stringResource(R.string.bluetooth_calls_disconnected)
                 BluetoothCallsStatus.OFF -> stringResource(R.string.bluetooth_calls_off)
                 BluetoothCallsStatus.PERMISSION_REQUIRED -> stringResource(R.string.bluetooth_calls_permission)
                 BluetoothCallsStatus.UNAVAILABLE -> stringResource(R.string.bluetooth_calls_unavailable)
             })
-            Text(stringResource(when {
-                disconnected && projectionConnected -> R.string.bluetooth_calls_projection_only
+            if ((compact || prominent) && !attention) return@Column
+            if (!compact || disconnected || unverified) Text(stringResource(when {
+                unverified -> R.string.bluetooth_calls_connect_help
+                disconnected && projectionConnected && !compact -> R.string.bluetooth_calls_projection_only
                 disconnected -> R.string.bluetooth_calls_connect_help
                 else -> R.string.bluetooth_calls_about
             }), style = MaterialTheme.typography.bodySmall)
@@ -96,6 +109,7 @@ fun BluetoothCallsSetting(prominent: Boolean = false, projectionConnected: Boole
             }) {
                 Text(stringResource(if (state.status == BluetoothCallsStatus.PERMISSION_REQUIRED) R.string.bluetooth_calls_allow else R.string.bluetooth_calls_settings))
             }
+            if (disconnected || unverified) setupHelp?.invoke()
         }
     }
     if (prominent) {

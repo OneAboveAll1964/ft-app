@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="car_protocol">Транспорт подключения</string>
+    <string name="car_protocol">Система автомобиля</string>
     <string name="car_protocol_about">Выберите систему подключения, указанную на экране автомобиля. Если FT включён, смена транспорта перезапустит подключение.</string>
     <string name="iccoa_title">ICCOA Carlink (экспериментальный)</string>
     <string name="iccoa_home_setup">Откройте ICCOA Carlink на экране автомобиля, затем выберите свой автомобиль ниже.</string>

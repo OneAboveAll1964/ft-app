@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="car_protocol">连接协议</string>
+    <string name="car_protocol">车机系统</string>
     <string name="car_protocol_about">选择车机屏幕上的互联协议。如果 FT 已开启，更改后会重新连接。</string>
     <string name="iccoa_title">ICCOA CarLink（试验功能）</string>
     <string name="iccoa_home_setup">请在车机上打开 ICCOA CarLink，再在下方选择车辆。</string>

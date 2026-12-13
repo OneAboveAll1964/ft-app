@@ -8,6 +8,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.widget.Toast
 import app.ft.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Launches the phone's assistant without changing AA video focus or ending its session. */
 class CarVoiceAssistant(
@@ -17,6 +19,11 @@ class CarVoiceAssistant(
     private val showAlice: (() -> Unit)? = null,
     sendAa: () -> Unit
 ) {
+    companion object {
+        private val receivedAt = MutableStateFlow<Long?>(null)
+        val lastWheelPress = receivedAt.asStateFlow()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val button = VoiceButton(
         // In AA-only mode, always route to the standard assistant behavior rather than custom phone assistants.
@@ -33,9 +40,15 @@ class CarVoiceAssistant(
     /** Handles a steering-wheel or UI voice button press via [VoiceButton] double-tap/routing rules. */
     fun press() = button.press()
 
+    fun wheelPress() {
+        receivedAt.value = SystemClock.elapsedRealtime()
+        DiagLog.i("VoiceButton", "Received steering wheel voice request")
+        press()
+    }
+
     private fun openPhone(assistant: VoiceAssistant) {
-        if (assistant == VoiceAssistant.ALICE) {
-            if (showAlice != null) {
+        if (assistant == VoiceAssistant.ALICE || assistant == VoiceAssistant.ALICE_PHONE) {
+            if (assistant == VoiceAssistant.ALICE && showAlice != null) {
                 showAlice.invoke()
                 return
             }
@@ -46,6 +59,13 @@ class CarVoiceAssistant(
             }
             DiagLog.w("VoiceButton", "Could not launch Alice assistant and will not fall back to Google | assistant=ALICE")
             Toast.makeText(context, R.string.voice_alice_unavailable, Toast.LENGTH_LONG).show()
+        } else if (assistant == VoiceAssistant.GOOGLE) {
+            val pkg = "com.google.android.googlequicksearchbox"
+            for (action in listOf(Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST,
+                android.speech.RecognizerIntent.ACTION_WEB_SEARCH)) {
+                if (launch(Intent(action).setPackage(pkg))) return
+            }
+            Toast.makeText(context, R.string.voice_google_unavailable, Toast.LENGTH_LONG).show()
         } else if (!launch(Intent(Intent.ACTION_VOICE_COMMAND))) {
             Toast.makeText(context, R.string.voice_default_unavailable, Toast.LENGTH_LONG).show()
         }
@@ -55,7 +75,7 @@ class CarVoiceAssistant(
         val targetPkg = intent.`package` ?: "system"
         return try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            DiagLog.i("VoiceButton", "Launched phone voice assistant using phone microphone without interrupting AA session | action=${intent.action} package=$targetPkg")
+            DiagLog.i("VoiceButton", "Requested phone voice assistant | action=${intent.action} package=$targetPkg")
             true
         } catch (e: ActivityNotFoundException) {
             DiagLog.w("VoiceButton", "No activity found to handle phone voice assistant intent | action=${intent.action} package=$targetPkg error=ActivityNotFoundException")

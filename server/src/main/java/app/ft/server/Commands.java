@@ -174,9 +174,16 @@ public final class Commands {
                 }
                 String name = request.getString("name", "pane");
                 int action = request.getInt("action", MotionEvent.ACTION_DOWN);
-                // Scale coordinates from the caller's reference space (from x fromHeight) to the virtual display size.
-                float x = request.getFloat("x", 0f) / Math.max(1, request.getInt("from", pane.width)) * pane.width;
-                float y = request.getFloat("y", 0f) / Math.max(1, request.getInt("fromHeight", pane.height)) * pane.height;
+                float[] xs = request.getFloatArray("xs");
+                float[] ys = request.getFloatArray("ys");
+                int[] ids = request.getIntArray("ids");
+                if (xs == null || ys == null || ids == null || ids.length < 1 || ids.length > 2
+                        || xs.length != ids.length || ys.length != ids.length
+                        || (action >>> MotionEvent.ACTION_POINTER_INDEX_SHIFT) >= ids.length) return answer;
+                for (int i = 0; i < ids.length; i++) {
+                    xs[i] = xs[i] / Math.max(1, request.getInt("from", pane.width)) * pane.width;
+                    ys[i] = ys[i] / Math.max(1, request.getInt("fromHeight", pane.height)) * pane.height;
+                }
                 long now = android.os.SystemClock.uptimeMillis();
                 if (action == MotionEvent.ACTION_DOWN) {
                     gestures.put(name, now);
@@ -189,7 +196,7 @@ public final class Commands {
                     }
                     started = now;
                 }
-                boolean sent = Input.touch(pane.id(), action, x, y, started);
+                boolean sent = Input.touch(pane.id(), action, xs, ys, ids, started);
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     gestures.remove(name);
                 }

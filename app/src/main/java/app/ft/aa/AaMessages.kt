@@ -148,17 +148,15 @@ object AaMessages {
     fun byeByeResponse(): ByteArray = ByteArray(0)
     fun avInputOpenResponse(session: Int): ByteArray = ProtoWriter().int32(1, session).int32(2, 0).toByteArray()
 
-    /** Builds a single-pointer `INPUT_EVENT_INDICATION` touch event at ([x], [y]) in AA coordinates. */
-    fun inputTouch(timestampNs: Long, x: Int, y: Int, action: Int, pointerId: Int = 0): ByteArray =
-        ProtoWriter()
-            .uint64(1, timestampNs)
-            .message(
-                3, ProtoWriter()
-                    .message(1, ProtoWriter().uint32(1, x).uint32(2, y).uint32(3, pointerId))
-                    .uint32(2, 0)
-                    .enum(3, action)
-            )
-            .toByteArray()
+    /** Repeated locations carry stable IDs. The action index refers to a slot, not its ID. */
+    internal fun inputTouch(timestampNs: Long, frame: app.ft.projection.TouchFrame): ByteArray {
+        val t = frame.touch
+        fun location(x: Int, y: Int, id: Int) = ProtoWriter().uint32(1, x).uint32(2, y).uint32(3, id)
+        val event = ProtoWriter().message(1, location(t.x, t.y, frame.firstId))
+        if (t.x2 >= 0) event.message(1, location(t.x2, t.y2, frame.secondId))
+        event.uint32(2, t.index).enum(3, t.action)
+        return ProtoWriter().uint64(1, timestampNs).message(3, event).toByteArray()
+    }
 
     /** Builds an `INPUT_EVENT_INDICATION` hardware/navigation key press or release event. */
     fun inputKey(timestampNs: Long, keycode: Int, down: Boolean): ByteArray =
