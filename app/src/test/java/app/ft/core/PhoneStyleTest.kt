@@ -38,30 +38,21 @@ class PhoneStyleTest {
     }
 
     @Test
-    fun modernAndGlassToggleIndependently() {
+    fun glassSurvivesReinitialization() {
         val (prefs, store) = realPrefs()
         PhoneStyle.init(prefs)
-        assertFalse(PhoneStyle.modern.value)
         assertFalse(PhoneStyle.glass.value)
-
         PhoneStyle.setGlass(true)
-        assertFalse(PhoneStyle.modern.value)
-        assertTrue(PhoneStyle.glass.value)
         assertEquals(true, store["glassPhoneUi"])
-
-        PhoneStyle.setModern(true)
-        assertTrue(PhoneStyle.modern.value)
+        PhoneStyle.init(prefs)
         assertTrue(PhoneStyle.glass.value)
-        assertEquals(true, store["modernPhoneUi"])
-
-        PhoneStyle.setModern(false)
-        assertFalse(PhoneStyle.modern.value)
-        assertTrue(PhoneStyle.glass.value)
+        PhoneStyle.setGlass(false)
+        assertFalse(PhoneStyle.glass.value)
     }
 
     @Test
     fun backupPreservesGlassPhoneUi() {
         val portable = Backup.portableValues(mapOf("modernPhoneUi" to false, "glassPhoneUi" to true))
-        assertEquals(mapOf("modernPhoneUi" to false, "glassPhoneUi" to true), portable)
+        assertEquals(mapOf("glassPhoneUi" to true), portable)
     }
 }

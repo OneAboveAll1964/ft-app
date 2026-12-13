@@ -40,9 +40,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -82,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import app.ft.FTApp
 import app.ft.R
+import app.ft.ui.components.ChoiceStrip
 import app.ft.core.CarInfo
 import app.ft.ui.car.AppCatalog
 import app.ft.ui.car.CarIcons
@@ -168,18 +165,11 @@ fun CarPreviewHeader(preview: CarPreviewState, pinned: Boolean) {
         }
         if (style.dayNight) {
             val modes = listOf(R.string.look_preview_day to CarIcons.Sunny, R.string.look_preview_night to CarIcons.Moon)
-            key(LocalLayoutDirection.current) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { i, (label, icon) ->
-                        SegmentedButton(
-                            selected = preview.night == (i == 1),
-                            onClick = { preview.night = i == 1 },
-                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                            icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        ) { Text(stringResource(label), maxLines = 1) }
-                    }
-                }
-            }
+            ChoiceStrip(
+                labels = modes.map { stringResource(it.first) },
+                selectedIndex = if (preview.night) 1 else 0,
+                icons = modes.map { it.second }
+            ) { preview.night = it == 1 }
         }
     }
 }
@@ -468,23 +458,32 @@ fun CarConnectSettings() {
 internal fun OpenOnConnectSetting(p: app.ft.core.Prefs = FTApp.instance.prefs, enabled: Boolean = true) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
-    var tick by remember { mutableIntStateOf(0) }
-    val chosen = remember(tick) { p.openOnConnect }
+    var chosen by remember(p) { mutableStateOf(p.launchTarget) }
+    androidx.compose.runtime.DisposableEffect(p) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == "openOnConnect" || key == "aaOnly" || key == "aaAutoStart") {
+                chosen = p.launchTarget
+            }
+        }
+        p.registerListener(listener)
+        onDispose { p.unregisterListener(listener) }
+    }
+    val editable = enabled && !p.aaOnly
     OptionRow(
         stringResource(R.string.connect_open),
         chosen.ifEmpty { null }?.let { tileLabel(context, it) } ?: stringResource(R.string.connect_open_none),
-        enabled = enabled
+        enabled = editable
     ) { picking = true }
-    if (picking && enabled) {
+    if (picking && editable) {
         TilePicker(
             pickerTitle = stringResource(R.string.connect_picker),
+            allowAa = app.ft.aa.AaInstaller.installed(context),
             current = chosen.ifEmpty { null },
             canRemove = chosen.isNotEmpty(),
             removeLabel = stringResource(R.string.connect_open_none),
             onDismiss = { picking = false },
             onPick = { key ->
                 p.openOnConnect = key.orEmpty()
-                tick++
             }
         )
     }
@@ -620,13 +619,13 @@ private fun installedApps(): List<AppCatalog.App> {
 
 /** Bottom sheet listing built-in car tiles and installed apps for assigning or removing a launcher button. */
 @Composable
-private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Unit, removeLabel: String? = null, pickerTitle: String? = null, onPick: (String?) -> Unit) {
+private fun TilePicker(current: String?, canRemove: Boolean, onDismiss: () -> Unit, removeLabel: String? = null, pickerTitle: String? = null, allowAa: Boolean = true, onPick: (String?) -> Unit) {
     val context = LocalContext.current
     val apps = installedApps()
     val title = pickerTitle ?: if (current == null) stringResource(R.string.look_add_button) else stringResource(R.string.look_change_button, tileLabel(context, current))
     val remove = removeLabel ?: stringResource(R.string.action_remove)
     var query by rememberSaveable { mutableStateOf("") }
-    val tiles = CarStyle.BUILT_IN_TILES.filter { tileLabel(context, it).contains(query.trim(), ignoreCase = true) }
+    val tiles = CarStyle.BUILT_IN_TILES.filter { (allowAa || it != "aa") && tileLabel(context, it).contains(query.trim(), ignoreCase = true) }
     val matches = apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
     ListSheet(
         title = title,

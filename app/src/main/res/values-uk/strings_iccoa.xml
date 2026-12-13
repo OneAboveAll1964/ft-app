@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="iccoa_msg_connecting_bluetooth">Підключення до ICCOA через Bluetooth…</string>
+    <string name="iccoa_msg_bluetooth_timeout">Час очікування підключення ICCOA через Bluetooth минув</string>
+    <string name="iccoa_msg_bluetooth_connect_failed">Не вдалося підключитися через Bluetooth (%1$s)</string>
+    <string name="iccoa_msg_quick_checking">ICCOA Quick: перевірка довіреного телефона…</string>
+    <string name="iccoa_msg_quick_queue_error">QUICK: помилка черги Bluetooth</string>
+    <string name="iccoa_msg_quick_not_confirmed">Quick не підтверджено. Введіть поточний PIN-код авто</string>
+    <string name="iccoa_msg_quick_bluetooth_error">QUICK: помилка Bluetooth (%1$s)</string>
+    <string name="iccoa_msg_enter_code">Введіть шестизначний код з екрана авто</string>
+    <string name="iccoa_msg_checking_code">Перевірка коду ICCOA…</string>
+    <string name="iccoa_msg_code_send_failed">Не вдалося надіслати код. Введіть поточний PIN-код</string>
+    <string name="iccoa_msg_car_no_answer">Авто не відповіло. Введіть поточний код з його екрана</string>
+    <string name="iccoa_msg_code_send_error">Не вдалося надіслати код ICCOA (%1$s)</string>
+    <string name="iccoa_msg_channel_closed">Канал ICCOA %1$d закрито (%2$s)</string>
+    <string name="iccoa_msg_control_queue_full">Черга керування ICCOA заповнена</string>
+    <string name="iccoa_msg_bluetooth_closed">З’єднання ICCOA через Bluetooth закрито (стан=%1$d)</string>
+    <string name="iccoa_msg_no_channel">Пристрій не надав канал ICCOA (%1$s)</string>
+    <string name="iccoa_msg_code_rejected">Авто відхилило код (стан=%1$d)</string>
+    <string name="iccoa_msg_services_request_failed">Не вдалося запитати служби ICCOA</string>
+    <string name="iccoa_msg_services_error">Помилка служб Bluetooth (%1$s)</string>
+    <string name="iccoa_msg_wifi_direct_unsupported">Авто запитало Wi-Fi Direct. Ця версія ICCOA підтримує лише режим точки доступу (AP)</string>
+    <string name="iccoa_msg_wifi_params_invalid">Некоректні налаштування Wi-Fi ICCOA (%1$s)</string>
+    <string name="iccoa_msg_wifi_unavailable">Підключення до Wi-Fi авто скасовано або час очікування минув</string>
+    <string name="iccoa_msg_wifi_lost">Втрачено з’єднання з Wi-Fi авто</string>
+    <string name="iccoa_msg_wifi_connecting">Підключення до Wi-Fi авто. Підтвердьте запит Android</string>
+    <string name="iccoa_msg_wifi_denied">Android заблокував підключення до Wi-Fi авто (%1$s)</string>
+    <string name="iccoa_msg_wifi_request_failed">Не вдалося запитати підключення до Wi-Fi авто (%1$s)</string>
+    <string name="iccoa_msg_wifi_no_gateway">Wi-Fi авто підключено, але підтверджену адресу шлюзу не отримано</string>
+    <string name="iccoa_msg_wifi_no_ipv4">Від Wi-Fi авто не отримано IPv4-адреси</string>
+    <string name="iccoa_msg_wifi_waiting_gateway">Wi-Fi підключено. Очікування адреси шлюзу авто…</string>
+    <string name="iccoa_msg_no_auth_method">Немає підтвердженого способу входу в ICCOA</string>
+    <string name="iccoa_msg_authenticating">Перевірка ICCOA…</string>
+    <string name="iccoa_msg_auth_done">ICCOA: перевірку пройдено, очікування каналів авто…</string>
+    <string name="iccoa_msg_no_control_channel">Авто не відкрило канал керування ICCOA</string>
+    <string name="iccoa_msg_hint_pin_mac">Код і відповідь авто не збіглися. Почніть нове підключення з поточним кодом</string>
+    <string name="iccoa_msg_hint_new_pin">Авто запитало нове підключення з кодом</string>
+    <string name="iccoa_msg_hint_confirm_on_car">Авто запитало підтвердження на своєму екрані</string>
+    <string name="iccoa_msg_hint_car_error">Авто повідомило про внутрішню помилку</string>
+    <string name="iccoa_msg_hint_mode_rejected">Авто відхилило режим підключення</string>
+    <string name="iccoa_msg_hint_rejected">Авто відхилило підключення</string>
+    <string name="iccoa_msg_hint_send_report">Надіслати звіт з FT</string>
+    <string name="iccoa_msg_auth_failed">Збій ICCOA на етапі %1$s (%2$s). %3$s</string>
+    <string name="iccoa_msg_wifi_changed">Мережа Wi-Fi авто змінилася. Відновлення з’єднання ICCOA…</string>
+    <string name="iccoa_msg_car_ended">Авто завершило з’єднання ICCOA</string>
+    <string name="iccoa_msg_send_timeout">Час очікування передачі даних ICCOA минув</string>
+    <string name="iccoa_msg_connection_error">Помилка підключення ICCOA (%1$s)</string>
+    <string name="iccoa_msg_reconnecting">%1$s. Повторне підключення %2$d/%3$d</string>
+    <string name="iccoa_msg_retries_stopped">%1$s. Автоматичні спроби припинено</string>
+    <string name="iccoa_msg_notification_title">FT · ICCOA Carlink</string>
+    <string name="iccoa_msg_notification_text">Експериментальна бездротова проєкція</string>
+    <string name="iccoa_msg_forget_body">Видалити збережений ключ авто, старий PIN-код і вибраний пристрій? Для наступного підключення потрібен новий код з екрана авто.</string>
+    <string name="iccoa_msg_forget_confirm">Розірвати пару</string>
+    <string name="iccoa_msg_cancel">Скасувати</string>
+    <string name="iccoa_msg_forget">Забути довірене авто</string>
+    <string name="iccoa_msg_normal_new_pin">Звичайний режим · новий PIN-код</string>
+    <string name="iccoa_msg_carlink_only">Лише CarLink / ICCOA</string>
+    <string name="iccoa_msg_show_all">Показати всі пристрої Bluetooth</string>
+    <string name="iccoa_msg_timeout">Час очікування підключення минув. Відкрийте ICCOA в авто й повторіть спробу.</string>
+    <string name="iccoa_msg_linked">ICCOA підключено · очікування відео · %1$d×%2$d · %3$d кадрів/с</string>
+</resources>

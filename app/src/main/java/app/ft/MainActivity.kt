@@ -2,7 +2,6 @@ package app.ft
 
 import app.ft.ui.play.PermissionsDisclosure
 import app.ft.core.LocalGlassPhoneUi
-import app.ft.core.LocalModernPhoneUi
 import androidx.compose.ui.unit.sp
 import app.ft.ui.components.FitText
 import app.ft.ui.components.LocalBarsBackdrop
@@ -296,13 +295,11 @@ fun runtimePermissions(context: Context): Array<String> {
 /** Root composable providing phone UI styling locals to the app navigation scaffold. */
 @Composable
 fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: () -> Unit, showAaHelp: Boolean = true) {
-    val modern by app.ft.core.PhoneStyle.modern.collectAsState()
     val glass by app.ft.core.PhoneStyle.glass.collectAsState()
     val barsBackdrop = if (glass) rememberHazeState() else null
     val sheetBackdrop = if (glass) rememberHazeState() else null
     val sheetHost = remember { SheetHostState() }
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalModernPhoneUi provides modern,
         LocalGlassPhoneUi provides glass,
         LocalBarsBackdrop provides barsBackdrop,
         LocalSheetBackdrop provides sheetBackdrop,
@@ -324,7 +321,7 @@ fun FTRoot(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: (
 private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> Unit, onExit: () -> Unit, showAaHelp: Boolean) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-    var vehicleSettings by rememberSaveable { mutableStateOf(false) }
+    var vehicleSettings by rememberSaveable { mutableStateOf(true) }
     var settingsOrigin by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var homeMenu by rememberSaveable { mutableStateOf(false) }
@@ -430,7 +427,7 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                             ReportButton()
                             IconButton(onClick = { confirmClear = true }) { Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.cd_clear_log)) }
                         }
-                        if (!LocalModernPhoneUi.current || screen == Screen.SETTINGS) RootChip()
+                        if (screen == Screen.SETTINGS) RootChip()
                         if (screen == Screen.HOME) {
                             Box {
                                 IconButton(onClick = { homeMenu = true }) {
@@ -528,6 +525,11 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
                     onOpenConnectionSettings = {
                         settingsOrigin = Screen.HOME
                         settingsPage = SettingsPage.CAR
+                        screen = Screen.SETTINGS
+                    },
+                    onOpenCallSettings = {
+                        settingsOrigin = Screen.HOME
+                        settingsPage = SettingsPage.CALLS
                         screen = Screen.SETTINGS
                     },
                     onOpenAaSetup = {

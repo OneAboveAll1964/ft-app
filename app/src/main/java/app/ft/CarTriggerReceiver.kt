@@ -5,9 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import app.ft.carlife.CarLifeHotspot
 import app.ft.core.CarConnection
-import app.ft.core.CarProtocol
 import app.ft.core.DiagLog
 import app.ft.core.Prefs
 
@@ -36,11 +34,7 @@ class CarTriggerReceiver : BroadcastReceiver() {
                 }
                 // Empty carBtName acts as a wildcard matching any connected Bluetooth device.
                 val want = prefs.carBtName.trim()
-                val startHotspot = dev != null && prefs.carProtocol == CarProtocol.CARLIFE &&
-                    prefs.linkMode == 0 && prefs.carLifeLocalHotspot && CarLifeHotspot.supported() &&
-                    prefs.carLifeHotspotBluetoothAddress.equals(dev.address, ignoreCase = true) &&
-                    CarLifeHotspot.hasAssociation(context, dev.address)
-                if (startHotspot || want.isEmpty() || name.contains(want, true)) {
+                if (want.isEmpty() || name.contains(want, true)) {
                     DiagLog.i("Trigger", "Target Bluetooth device connected, starting auto-connect | device=${name.ifBlank { "unknown" }}")
                     CarConnection.startAuto(context)
                 }

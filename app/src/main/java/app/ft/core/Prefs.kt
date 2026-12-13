@@ -198,7 +198,8 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var aaAutoStart: Boolean get() = bool("aaAutoStart", false); set(v) = set("aaAutoStart", v)
     var aaOnly: Boolean get() = bool("aaOnly", false); set(v) = set("aaOnly", v)
     val shouldAutoStartAa: Boolean
-        get() = openOnConnect.trim().let { aaOnly || it == "aa" || (it.isEmpty() && aaAutoStart) }
+        get() = launchTarget == "aa"
+    val launchTarget: String get() = if (aaOnly) "aa" else openOnConnect
     var aaPrepareBeforeConnect: Boolean get() = bool("aaPrepareBeforeConnect", false); set(v) = set("aaPrepareBeforeConnect", v)
     var aaShowReturnButton: Boolean get() = bool("aaShowReturnButton", true); set(v) = set("aaShowReturnButton", v)
     var aaCorner: Int get() = int("aaCorner", 0); set(v) = set("aaCorner", v)
@@ -222,7 +223,6 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var carSongInfo: Boolean get() = bool("carSongInfo", true); set(v) = set("carSongInfo", v)
 
     var language: String get() = str("language", ""); set(v) = set("language", v)
-    var modernPhoneUi: Boolean get() = bool("modernPhoneUi", false); set(v) = set("modernPhoneUi", v)
     var glassPhoneUi: Boolean get() = bool("glassPhoneUi", false); set(v) = set("glassPhoneUi", v)
     var themeMode: Int get() = int("themeMode", 0); set(v) = set("themeMode", v)
 
@@ -231,9 +231,6 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var carProtocol: CarProtocol get() = CarProtocol.fromId(str("carProtocol", "carlife")); set(v) = set("carProtocol", v.id)
     var carP2pName: String get() = str("carP2pName", ""); set(v) = set("carP2pName", v)
     var carBtName: String get() = str("carBtName", ""); set(v) = set("carBtName", v)
-    var carLifeLocalHotspot: Boolean
-        get() = bool("carLifeLocalHotspot", false)
-        set(value) = set("carLifeLocalHotspot", value)
     var carBtAddress: String get() = str("carBtAddress", ""); set(v) = set("carBtAddress", v)
     var carBtReconnect: Boolean get() = bool("carBtReconnect", false); set(v) = set("carBtReconnect", v)
     var carLifeHotspotBluetoothAddress: String
@@ -319,7 +316,12 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var gearReverseLevel: Int get() = int("gearReverseLevel", 20); set(v) = set("gearReverseLevel", v)
     var gearParkLevel: Int get() = int("gearParkLevel", 20); set(v) = set("gearParkLevel", v)
 
-    var openOnConnect: String get() = str("openOnConnect", ""); set(v) = set("openOnConnect", v)
+    // Older profiles used a separate switch when no explicit target was selected.
+    var openOnConnect: String
+        get() = str("openOnConnect", "").trim().ifEmpty { if (aaAutoStart) "aa" else "" }
+        set(value) {
+            sp.edit().putString("openOnConnect", value).remove("aaAutoStart").apply()
+        }
     var openOnConnectSecond: String get() = str("openOnConnectSecond", ""); set(v) = set("openOnConnectSecond", v)
 
     var weatherCelsius: Float get() = flt("weatherCelsius", 0f); set(v) = set("weatherCelsius", v)
@@ -369,7 +371,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
             "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
             "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
-            "carLifeHotspotBluetoothAddress", "carLifeLocalHotspot",
+            "carLifeHotspotBluetoothAddress",
             "carWpsPin", "carJoinPollSeconds", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",
             "gearReverse", "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel",
             "pkgMaps", "pkgMusic", "pkgVideo", "pkgPhone", "openOnConnect", "openOnConnectSecond",

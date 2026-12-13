@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ft_show_examples">显示示例截图</string>
+    <string name="ft_hide_examples">收起示例</string>
+    <string name="ft_access_help">无障碍设置中的 FT 服务是灰色的？</string>
+    <string name="ft_access_warning">无障碍服务可以读取屏幕内容并代您执行操作。请仅在信任 FT 安装来源时继续。</string>
+    <string name="ft_access_menu">1. 在无障碍设置中点按灰色的 FT 服务，然后关闭 Android 警告。\n\n2. 返回此处，点按“FT 应用信息”，或打开“设置 → 应用 → FT”。\n\n3. 点按右上角的 ⋮，选择“允许受限设置”并确认。不同手机上的名称可能有所不同。若已允许，请跳过此步。</string>
+    <string name="ft_access_return">4. 返回无障碍设置。启用“%1$s”即可从车机屏幕进行触控。如需自动启动 Android Auto，请启用“%2$s”。</string>
+    <string name="ft_access_open">FT 应用信息</string>
+    <string name="ft_protocol_hint">请查看车机菜单。根据配置，丰田 RAV4 XA50 可能配备百度 CarLife，XA60 可能配备 ICCOA Carlink。</string>
+    <string name="ft_carlife_example">例如，配备 CarLife 的丰田 RAV4 XA50</string>
+    <string name="ft_iccoa_example">例如，配备 ICCOA Carlink 的丰田 RAV4 XA60</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ft_show_examples">Mostrar pantallas de ejemplo</string>
+    <string name="ft_hide_examples">Ocultar ejemplos</string>
+    <string name="ft_access_help">¿Los servicios de FT aparecen en gris en Accesibilidad?</string>
+    <string name="ft_access_warning">Los servicios de accesibilidad pueden leer la pantalla y realizar acciones en tu nombre. Continúa solo si confías en la fuente de la que instalaste FT.</string>
+    <string name="ft_access_menu">1. Toca el servicio de FT que aparece en gris en Accesibilidad y cierra el aviso de Android.\n\n2. Vuelve aquí y toca «Información de FT» o abre Ajustes → Aplicaciones → FT.\n\n3. Toca ⋮ arriba a la derecha, elige «Permitir ajustes restringidos» y confirma. El nombre puede variar según el teléfono. Si ya tienes acceso, omite este paso.</string>
+    <string name="ft_access_return">4. Vuelve a Accesibilidad. Activa «%1$s» para usar el control táctil desde la pantalla del coche. Activa «%2$s» si quieres que Android Auto se inicie automáticamente.</string>
+    <string name="ft_access_open">Información de FT</string>
+    <string name="ft_protocol_hint">Consulta el menú del coche. Según el equipamiento, un Toyota RAV4 XA50 puede tener Baidu CarLife y un XA60, ICCOA Carlink.</string>
+    <string name="ft_carlife_example">Por ejemplo, Toyota RAV4 XA50 con CarLife</string>
+    <string name="ft_iccoa_example">Por ejemplo, Toyota RAV4 XA60 con ICCOA Carlink</string>
+</resources>

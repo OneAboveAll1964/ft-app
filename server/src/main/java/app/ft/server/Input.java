@@ -90,11 +90,28 @@ public final class Input {
      * @return {@code true} if the event was accepted for injection.
      */
     public static boolean touch(int displayId, int action, float x, float y, long downTime) {
+        return touch(displayId, action, new float[]{x}, new float[]{y}, new int[]{0}, downTime);
+    }
+
+    static boolean touch(int displayId, int action, float[] xs, float[] ys, int[] ids, long downTime) {
         if (!ready()) {
             return false;
         }
         long now = SystemClock.uptimeMillis();
-        MotionEvent event = MotionEvent.obtain(downTime <= 0 ? now : downTime, now, action, x, y, 0);
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[ids.length];
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            props[i] = new MotionEvent.PointerProperties();
+            props[i].id = ids[i];
+            props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = xs[i];
+            coords[i].y = ys[i];
+            coords[i].pressure = 1f;
+            coords[i].size = 1f;
+        }
+        MotionEvent event = MotionEvent.obtain(downTime <= 0 ? now : downTime, now, action,
+                ids.length, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
         event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
         boolean sent = send(event, displayId);
         event.recycle();

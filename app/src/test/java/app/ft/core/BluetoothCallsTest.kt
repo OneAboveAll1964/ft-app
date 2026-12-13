@@ -80,6 +80,23 @@ class BluetoothCallsTest {
         monitor.close()
     }
 
+    @Test fun matchesTheVehicleByAddressEvenWithAnotherHandsFreeDevice() {
+        val headset = mock(BluetoothDevice::class.java)
+        `when`(headset.name).thenReturn("Headphones")
+        `when`(headset.address).thenReturn("BC:7F:7B:11:22:33")
+        val car = mock(BluetoothDevice::class.java)
+        `when`(car.name).thenReturn("Toyota")
+        `when`(car.address).thenReturn("64:FE:15:28:C8:E4")
+        `when`(profile.connectedDevices).thenReturn(listOf(headset))
+        connectProfile()
+        assertEquals(null, monitor.state.value.carDevice("64:FE:15:28:C8:E4"))
+        assertEquals(null, monitor.state.value.carDevice(""))
+        `when`(profile.connectedDevices).thenReturn(listOf(headset, car))
+        monitor.refresh()
+        assertEquals("Toyota", monitor.state.value.carDevice("64:fe:15:28:c8:e4"))
+        monitor.close()
+    }
+
     @Test fun reportsActualHfpDevicesAndUpdatesOnDisconnect() {
         val headphones = mock(BluetoothDevice::class.java)
         `when`(headphones.name).thenReturn("Headphones")

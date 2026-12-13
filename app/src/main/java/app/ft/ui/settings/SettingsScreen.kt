@@ -1,6 +1,5 @@
 package app.ft.ui.settings
 
-import app.ft.core.LocalModernPhoneUi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import app.ft.ui.components.InkText
@@ -108,6 +107,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import app.ft.R
+import app.ft.ui.components.DisclosureArrow
+import app.ft.ui.components.disclosure
 
 /** Top-level destinations in the Settings navigation hierarchy. */
 enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int, val showsProfile: Boolean = false, private val carLifeOnly: Boolean = false) {
@@ -117,6 +118,7 @@ enum class SettingsPage(@StringRes val title: Int, @StringRes val about: Int, va
     ADVANCED(R.string.settings_advanced_title, R.string.settings_diagnostics_about),
     BACKUP(R.string.settings_backup_title, R.string.backup_about),
     ABOUT(R.string.settings_about_title, R.string.settings_about_about),
+    CALLS(R.string.bluetooth_calls_title, R.string.car_bt_reconnect, true),
     CAR(R.string.settings_car_title, R.string.settings_car_about, true),
     CONTROLS(R.string.settings_controls, R.string.controls_about, true, true),
     PICTURE(R.string.settings_picture_title, R.string.settings_picture_about, true),
@@ -141,7 +143,7 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
     SettingsPage.PICTURE -> CarIcons.Tune
     SettingsPage.SOUND -> CarIcons.Music
     SettingsPage.CONTROLS -> CarIcons.Car
-    SettingsPage.CAR -> Icons.Filled.Share
+    SettingsPage.CALLS, SettingsPage.CAR -> Icons.Filled.Share
     SettingsPage.AA_SETUP, SettingsPage.ANDROID_AUTO -> CarIcons.AndroidAuto
     SettingsPage.SUPERCAST -> CarIcons.Apps
     SettingsPage.PORTS, SettingsPage.ADVANCED -> Icons.Filled.Build
@@ -155,12 +157,13 @@ private fun SettingsPage.icon(): ImageVector = when (this) {
  */
 @Composable
 fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolean, onScope: (Boolean) -> Unit, onOpen: (SettingsPage) -> Unit) {
-    val modern = LocalModernPhoneUi.current
+    val context = LocalContext.current
     val defaults = FTApp.instance.cars.newCarDefaults
     var defaultProtocol by remember(defaults) { mutableStateOf(defaults.carProtocol) }
     val protocol = rememberCarProtocol()
     val profiles by FTApp.instance.cars.state.collectAsStateWithLifecycle()
     val vehicle = profiles.profiles.firstOrNull { it.id == profiles.activeId }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val carPage = page == SettingsPage.CAR_SCREEN
     val preview = rememberCarPreviewState()
     val list = remember(page) { LazyListState() }
@@ -180,32 +183,50 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolea
         when {
             page == null -> {
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !vehicleScope, onClick = { onScope(false) },
-                            label = { Text(stringResource(R.string.settings_general)) })
-                        if (vehicle != null) FilterChip(selected = vehicleScope, onClick = { onScope(true) },
-                            label = { Text(vehicle.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
+                    OutlinedTextField(query, { query = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+                        placeholder = { Text(stringResource(R.string.ui_search)) },
+                        trailingIcon = { if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, stringResource(R.string.cd_clear_log)) } })
                 }
-                item {
-                    val pages = if (vehicleScope) SettingsPage.forVehicle(protocol) else SettingsPage.entries.filter {
-                        !it.showsProfile && (it != SettingsPage.ABOUT || app.ft.BuildConfig.PLAY)
+                val byCar = vehicleScope && vehicle != null
+                if (query.isBlank()) item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (vehicle != null) FilterChip(selected = byCar, onClick = { onScope(true) },
+                            label = { Text(stringResource(R.string.ui_car)) })
+                        FilterChip(selected = !byCar, onClick = { onScope(false) },
+                            label = { Text(stringResource(R.string.settings_general)) })
                     }
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (modern) app.ft.ui.theme.sectionCardColor() else MaterialTheme.colorScheme.surfaceContainer
-                        )
-                    ) {
-                        pages.forEachIndexed { index, p ->
-                            PageButton(p) { onOpen(p) }
-                            if (index < pages.lastIndex) HorizontalDivider(
-                                modifier = Modifier.padding(start = if (modern) 68.dp else 76.dp, end = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
+                    Text(if (byCar) stringResource(R.string.ui_current, vehicle.displayName()) else stringResource(R.string.ui_all),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                val sections = listOf(
+                    R.string.ui_connect to listOf(SettingsPage.CAR, SettingsPage.CALLS, SettingsPage.ANDROID_AUTO),
+                    R.string.ui_display to listOf(SettingsPage.CAR_SCREEN, SettingsPage.PICTURE, SettingsPage.SOUND, SettingsPage.CONTROLS, SettingsPage.SUPERCAST, SettingsPage.CAR_BACKUP),
+                    R.string.ui_app to listOf(SettingsPage.LOOK, SettingsPage.NEW_CAR_DEFAULTS, SettingsPage.AA_SETUP, SettingsPage.ABOUT),
+                    R.string.ui_data to listOf(SettingsPage.BACKUP, SettingsPage.ADVANCED)
+                )
+                var found = false
+                for ((heading, pages) in sections) {
+                    val filtered = pages.filter { p ->
+                        (if (p.showsProfile) vehicle != null && p in SettingsPage.forVehicle(protocol)
+                        else p != SettingsPage.ABOUT || app.ft.BuildConfig.PLAY) &&
+                        if (query.isBlank()) byCar == p.showsProfile
+                        else (context.getString(p.title) + " " + context.getString(p.about) + " " + p.keywords(context, protocol)).contains(query.trim(), true)
+                    }
+                    if (filtered.isEmpty()) continue
+                    found = true
+                    item {
+                        Text(stringResource(heading), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+                        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = app.ft.ui.theme.sectionCardColor())) {
+                            filtered.forEachIndexed { index, p ->
+                                PageButton(p) { onOpen(p) }
+                                if (index < filtered.lastIndex) HorizontalDivider(modifier = Modifier.padding(start = 60.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            }
                         }
                     }
                 }
+                if (!found) item { Text(stringResource(R.string.ui_empty)) }
                 item { MadeBy() }
             }
             page == SettingsPage.NEW_CAR_DEFAULTS -> {
@@ -278,20 +299,19 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolea
 }
 
 @Composable
-private fun PageButton(page: SettingsPage, onClick: () -> Unit) {
-    if (!LocalModernPhoneUi.current) {
-        ClassicPageButton(page, onClick)
-        return
-    }
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun PageButton(page: SettingsPage, expanded: Boolean? = null, onClick: () -> Unit) {
+    val action = if (expanded == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+        else Modifier.disclosure(expanded, onClick)
+    Row(Modifier.fillMaxWidth().then(action).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
             Icon(page.icon(), contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp))
         }
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
             Text(stringResource(page.title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(page.about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(page.about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (expanded != null) DisclosureArrow(expanded)
+        else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -411,19 +431,16 @@ private fun PageContent(page: SettingsPage) {
         SettingsPage.CAR -> {
             val protocol = CarProtocolSetting()
             AaPreparationSetting()
-            VoiceAssistantSetting(p)
-            var reconnectEnabled by remember(p) { mutableStateOf(p.carBtReconnect) }
-            BoolSetting(stringResource(R.string.car_bt_reconnect), reconnectEnabled,
-                detail = stringResource(R.string.car_bt_reconnect_about)) {
-                p.carBtReconnect = it
-                reconnectEnabled = it
-            }
-            if (protocol == CarProtocol.ICCOA) {
-                Text(stringResource(R.string.iccoa_settings_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                BluetoothCallsSetting()
-                IccoaMicrophoneGainSetting(p.iccoaMicGain) { p.iccoaMicGain = it }
-            } else {
-                RememberedCarSetting(reconnectEnabled)
+            if (protocol == CarProtocol.ICCOA) VoiceAssistantSetting(p)
+            else {
+                var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().disclosure(expanded) { expanded = !expanded }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.settings_advanced_title), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    DisclosureArrow(expanded)
+                }
+                var showPorts by remember { mutableStateOf(false) }
+                if (!expanded) return
                 TextSetting(stringResource(R.string.car_name_label), p.carName) { p.carName = it }
                 TextSetting(stringResource(R.string.car_p2p_label), p.carP2pName) { p.carP2pName = it }
                 TextSetting(stringResource(R.string.car_bt_label), p.carBtName) { p.carBtName = it }
@@ -444,13 +461,34 @@ private fun PageContent(page: SettingsPage) {
                     presets = JoinWatch.POLL_SECONDS,
                     range = JoinWatch.POLL_RANGE
                 ) { p.carJoinPollSeconds = it }
+                PageButton(SettingsPage.PORTS, expanded = showPorts) { showPorts = !showPorts }
+                if (showPorts) PageContent(SettingsPage.PORTS)
                 BoolSetting(stringResource(R.string.car_p2p_auto_role), p.carP2pAutoRole,
                     detail = stringResource(R.string.car_p2p_auto_role_about)) { p.carP2pAutoRole = it }
                 BoolSetting(stringResource(R.string.car_p2p_phone_group), p.carP2pPhoneGroup,
                     detail = stringResource(R.string.car_p2p_phone_group_about)) { p.carP2pPhoneGroup = it }
             }
         }
-        SettingsPage.CONTROLS -> ControlSettings(p)
+        SettingsPage.CALLS -> {
+            val protocol = rememberCarProtocol()
+            var reconnectEnabled by remember(p) { mutableStateOf(p.carBtReconnect) }
+            BoolSetting(stringResource(R.string.car_bt_reconnect), reconnectEnabled,
+                detail = stringResource(R.string.car_bt_reconnect_about)) {
+                p.carBtReconnect = it
+                reconnectEnabled = it
+            }
+            BluetoothCallsSetting()
+            if (protocol == CarProtocol.ICCOA) {
+                Text(stringResource(R.string.iccoa_settings_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IccoaMicrophoneGainSetting(p.iccoaMicGain) { p.iccoaMicGain = it }
+            } else {
+                RememberedCarSetting(reconnectEnabled)
+            }
+        }
+        SettingsPage.CONTROLS -> {
+            VoiceAssistantSetting(p)
+            ControlSettings(p)
+        }
         SettingsPage.ANDROID_AUTO -> AndroidAutoSettings(p)
         SettingsPage.ADVANCED -> {
             BoolSetting(
@@ -930,10 +968,32 @@ private const val DEFAULT_FLOOR = 22
 private fun VoiceAssistantSetting(prefs: Prefs) {
     var chosen by remember(prefs) { mutableStateOf(prefs.voiceAssistant) }
     val context = LocalContext.current
+    val press by CarVoiceAssistant.lastWheelPress.collectAsStateWithLifecycle()
+    var detected by remember { mutableStateOf(false) }
+    LaunchedEffect(press) {
+        val remaining = press?.let { 30_000L - (android.os.SystemClock.elapsedRealtime() - it) } ?: 0L
+        detected = remaining > 0
+        if (detected) {
+            kotlinx.coroutines.delay(remaining)
+            detected = false
+        }
+    }
+    if (detected) Text(stringResource(R.string.voice_wheel_received), color = MaterialTheme.colorScheme.primary)
+    if (prefs.aaOnly) {
+        Text(stringResource(R.string.voice_aa_only), style = MaterialTheme.typography.bodyMedium)
+        return
+    }
     val preview = remember(context, prefs) { CarVoiceAssistant(context, { prefs }, { false }) {} }
     PickSetting(
         stringResource(R.string.voice_assistant_title),
-        listOf(Option(stringResource(R.string.voice_assistant_default)), Option(stringResource(R.string.voice_assistant_alice))),
+        VoiceAssistant.entries.map { assistant ->
+            Option(stringResource(when (assistant) {
+                VoiceAssistant.DEFAULT -> R.string.voice_assistant_default
+                VoiceAssistant.ALICE -> R.string.voice_alice_panel
+                VoiceAssistant.ALICE_PHONE -> R.string.voice_alice_phone
+                VoiceAssistant.GOOGLE -> R.string.voice_google
+            }))
+        },
         VoiceAssistant.entries.indexOf(chosen),
         about = stringResource(R.string.voice_assistant_about)
     ) { index ->
@@ -947,7 +1007,11 @@ private fun VoiceAssistantSetting(prefs: Prefs) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         SuperCastComputerCommand()
-        TextButton(onClick = { preview.press() }) { Text(stringResource(R.string.voice_alice_test)) }
+    }
+    if (chosen != VoiceAssistant.DEFAULT) {
+        TextButton(onClick = { preview.press() }) {
+            Text(stringResource(if (chosen == VoiceAssistant.GOOGLE) R.string.voice_google_test else R.string.voice_alice_test))
+        }
     }
 }
 
@@ -1033,16 +1097,15 @@ private fun wheelIcon(action: Int): ImageVector = when (action) {
     else -> Icons.Filled.Close
 }
 
-@Composable
-private fun ClassicPageButton(page: SettingsPage, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-            Icon(page.icon(), contentDescription = null, modifier = Modifier.padding(10.dp).size(24.dp))
-        }
-        Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text(stringResource(page.title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(page.about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SettingsPage.keywords(context: android.content.Context, protocol: CarProtocol): String {
+    val assistant = listOf(R.string.voice_assistant_title, R.string.voice_assistant_alice, R.string.voice_assistant_about)
+    val ids = when (this) {
+        SettingsPage.CAR -> if (protocol == CarProtocol.ICCOA) assistant else
+            listOf(R.string.settings_ports_title, R.string.car_join_timeout, R.string.car_pin_label, R.string.car_join_poll)
+        SettingsPage.CALLS -> listOf(R.string.car_bt_companion_bind, R.string.car_bt_reconnect_about)
+        SettingsPage.CONTROLS -> assistant
+        SettingsPage.LOOK -> listOf(R.string.look_language, R.string.look_theme, R.string.look_phone_glass)
+        else -> emptyList()
     }
+    return ids.joinToString(" ") { context.getString(it) }
 }

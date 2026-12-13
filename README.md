@@ -5,7 +5,7 @@
 
 FT turns an Android phone into the phone side of Baidu CarLife (or, experimentally, ICCOA Carlink), so a Chinese-market head unit shows FT's own launcher on the car screen. From there the car can show your phone's real Android Auto, mirror any phone app, or run real phone apps side by side while the phone screen stays dark.
 
-FT runs in English, Arabic, Kurdish Sorani, Kurdish Badini, Russian and Simplified Chinese, in a light, dark or automatic look.
+FT supports English, Arabic, Kurdish Sorani, Kurdish Badini, Russian, Simplified Chinese, German, Spanish, Ukrainian, Polish, Italian and Brazilian Portuguese. You can choose a light, dark or automatic theme.
 
 ## Connecting
 

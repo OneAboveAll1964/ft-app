@@ -794,9 +794,9 @@ class CarLifeSession(
                 val index = (raw shr 8) and 0xFF
                 val second = px != 0 || py != 0
                 when (action) {
-                    CarTouch.DOWN, CarTouch.UP, CarTouch.MOVE ->
+                    CarTouch.DOWN, CarTouch.UP, CarTouch.MOVE, CarTouch.CANCEL ->
                         touch(CarTouch(action, x, y, if (second) px else -1, if (second) py else -1))
-                    CarTouch.POINTER_DOWN -> touch(CarTouch(action, x, y, if (second) px else x, if (second) py else y, index.coerceAtLeast(1)))
+                    CarTouch.POINTER_DOWN -> touch(CarTouch(action, x, y, if (second) px else -1, if (second) py else -1, 1))
                     CarTouch.POINTER_UP -> touch(CarTouch(action, x, y, if (second) px else -1, if (second) py else -1, index))
                     else -> oddTouch("touch action $raw")
                 }
@@ -824,7 +824,7 @@ class CarLifeSession(
                     touch(CarTouch(CarTouch.UP, x, y))
                 }
             }
-            CarLifeProtocol.TOUCH_POINTER_DOWN -> point(c.payload) { x, y -> touch(CarTouch(CarTouch.POINTER_DOWN, x, y, x, y, 1)) }
+            CarLifeProtocol.TOUCH_POINTER_DOWN -> point(c.payload) { x, y -> touch(CarTouch(CarTouch.POINTER_DOWN, x, y, -1, -1, 1)) }
             CarLifeProtocol.TOUCH_POINTER_UP -> point(c.payload) { x, y -> touch(CarTouch(CarTouch.POINTER_UP, x, y, -1, -1, 0)) }
             CarLifeProtocol.TOUCH_OTHERPOINTER_UP -> point(c.payload) { x, y -> touch(CarTouch(CarTouch.POINTER_UP, x, y, -1, -1, 1)) }
             CarLifeProtocol.TOUCH_UI_ACTION_BEGIN -> Unit
@@ -832,7 +832,11 @@ class CarLifeSession(
                 val r2 = ProtoReader(c.payload)
                 val key = r2.int(1, -1)
                 DiagLog.i(tag, "Received steering wheel / hardware key from head unit | key=$key(${hardKeyName(key)}) payload=${c.payload.joinToString("") { b -> "%02X".format(b) }}")
-                if (key >= 0) onHardKey?.invoke(key)
+                when (key) {
+                    CarLifeProtocol.KEYCODE_VR_START -> onHardKey?.invoke(84)
+                    CarLifeProtocol.KEYCODE_VR_STOP -> Unit // Release must not toggle the assistant again.
+                    else -> if (key >= 0) onHardKey?.invoke(key)
+                }
             }
             else -> {
                 DiagLog.d(tag, "Received unhandled control channel message | service=${CarLifeProtocol.name(c.serviceId)} bytes=${c.payload.size}")
@@ -1133,6 +1137,8 @@ class CarLifeSession(
         14, 79, 85 -> "play/pause"
         15, 88 -> "prev"
         16, 87 -> "next"
+        CarLifeProtocol.KEYCODE_VR_START -> "voice start"
+        CarLifeProtocol.KEYCODE_VR_STOP -> "voice stop"
         84, 219, 231 -> "voice"
         126 -> "play"
         127 -> "pause"

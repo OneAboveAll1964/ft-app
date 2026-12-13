@@ -1,5 +1,9 @@
 package app.ft.aa
 
+import app.ft.projection.CarTouch
+import app.ft.projection.TouchFrame
+import app.ft.projection.TouchStream
+
 /** Physical screen rectangle (in host/car display pixels) occupied by the AA video viewport. */
 data class AaViewport(val left: Int, val top: Int, val width: Int, val height: Int) {
     /** Returns true if physical display coordinate ([x], [y]) lies inside this viewport. */
@@ -29,6 +33,19 @@ object AaTouchViewport {
  * into a different coordinate space. New geometry applies to the next DOWN.
  */
 internal class AaTouchGestureViewport {
+    private val pointers = TouchStream()
+
+    fun route(t: CarTouch, viewport: AaViewport?, width: Int, height: Int, send: (TouchFrame) -> Unit) {
+        val primary = map(when (t.action) {
+            CarTouch.POINTER_DOWN, CarTouch.POINTER_UP, CarTouch.CANCEL -> CarTouch.MOVE
+            else -> t.action
+        }, t.x, t.y, viewport, width, height) ?: return
+        val second = if (t.x2 >= 0 && t.y2 >= 0) active?.map(t.x2, t.y2, targetWidth, targetHeight) else null
+        pointers.accept(t.copy(x = primary.first, y = primary.second,
+            x2 = second?.first ?: -1, y2 = second?.second ?: -1), send)
+        if (t.action == CarTouch.CANCEL) reset()
+    }
+
     private var active: AaViewport? = null
     private var targetWidth = 0
     private var targetHeight = 0
@@ -60,5 +77,5 @@ internal class AaTouchGestureViewport {
     }
 
     /** Clears any captured in-progress gesture geometry. */
-    fun reset() { active = null }
+    fun reset() { active = null; pointers.reset() }
 }

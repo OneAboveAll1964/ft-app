@@ -18,6 +18,7 @@ import app.ft.FTTouchService
 import app.ft.ShareActivity
 import app.ft.aa.AaHeadUnitService
 import app.ft.aa.AaSession
+import app.ft.aa.AaTouchGestureViewport
 import app.ft.aa.AaTouchViewport
 import app.ft.core.CarAssistantPanel
 import app.ft.core.CarVoiceAssistant
@@ -30,6 +31,7 @@ import app.ft.projection.AudioCapture
 import app.ft.projection.CarControls
 import app.ft.projection.CarDisplay
 import app.ft.projection.CarTouch
+import app.ft.projection.TouchProbe
 import app.ft.projection.CarTouchZones
 import app.ft.projection.CarTouchCalibration
 import app.ft.projection.MirrorSink
@@ -89,6 +91,7 @@ class IccoaProjection(
     private var pendingLaunch: Pair<Intent, String>? = null
     // Track whether the active touch gesture (DOWN..UP) was captured by FT controls or outside an overlay viewport.
     private var touchFt = false
+    private val aaGestureViewport = AaTouchGestureViewport()
     private var touchBeside = false
     private val mirrorTouches = MirrorTouchSequence()
     private var active = false
@@ -216,8 +219,10 @@ class IccoaProjection(
         val (mappedX2, mappedY2) = if (applyCalibration && second.first >= 0 && second.second >= 0)
             CarTouchCalibration.correct(context, second.first, second.second, display.width, display.height, prefs.profileId) else second
         val t = raw.copy(x = mappedX, y = mappedY, x2 = mappedX2, y2 = mappedY2)
+        if (TouchProbe.consume(t, display.width, display.height)) return@onMain
         val assistantTouch = CarAssistantPanel.routesTouch(this, t.action)
         if (t.action == CarTouch.DOWN) touchFt = assistantTouch || CarTouchZones.hit(mappedX, mappedY)
+        if (touchFt || !state.value.aaOverlay) aaGestureViewport.reset()
         if (touchFt) {
             if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "Routing car touch DOWN to FT controls | route=FT content=$mappedX,$mappedY")
             display.dispatchTouch(t)
@@ -226,23 +231,12 @@ class IccoaProjection(
         val aa = AaHeadUnitService.current
         when {
             state.value.aaOverlay && aa != null && aa.phase.value >= AaSession.Phase.DISCOVERED -> {
-                if (t.action !in 0..2) return@onMain
-                val viewport = AaTouchViewport.bounds ?: return@onMain
-                if (t.action == CarTouch.DOWN) touchBeside = !viewport.contains(mappedX, mappedY)
-                if (touchBeside) {
-                    if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA", "Ignored car touch DOWN outside Android Auto viewport | content=$mappedX,$mappedY viewport=$viewport")
-                    return@onMain
-                }
-                val display = aa.displayConfig
-                val targetWidth = display?.width ?: prefs.aaWidth
-                val targetHeight = display?.height ?: prefs.aaHeight
-                val point = viewport.map(mappedX, mappedY, targetWidth, targetHeight)
-                if (t.action == CarTouch.DOWN) DiagLog.i("ICCOA",
-                    "Routing car touch DOWN to Android Auto | route=AA content=$mappedX,$mappedY viewport=$viewport target=${targetWidth}x${targetHeight} mapped=${point.first},${point.second}")
-                aa.sendTouch(point.first, point.second, t.action)
+                val config = aa.displayConfig
+                aaGestureViewport.route(t, AaTouchViewport.bounds,
+                    config?.width ?: prefs.aaWidth, config?.height ?: prefs.aaHeight, aa::sendTouch)
             }
             state.value.mirroring -> {
-                if (!mirror.active || t.action !in 0..2) return@onMain
+                if (!mirror.active) return@onMain
                 val frame = MirrorSink.frame.value
                 val viewport = MirrorTouchMap(
                     display.width, display.height, frame.width, frame.height,
@@ -256,10 +250,19 @@ class IccoaProjection(
                         "source=${mirror.width}x${mirror.height} surface=${frame.width}x${frame.height}")
                 }
                 if (!touchBeside && mapped != null) {
-                    val injector = FTTouchService.instance
-                    mirrorTouches.accept(t.action, mapped.first, mapped.second, android.os.SystemClock.uptimeMillis()).forEach { cmd ->
-                        if (cmd.action == MirrorTouchSequence.TAP) injector?.tap(cmd.x, cmd.y, cmd.durationMs)
-                        else injector?.inject(cmd.action, cmd.x, cmd.y)
+                    val injector = FTTouchService.instance ?: return@onMain
+                    fun mappedTouch() = t.mapped { px, py -> viewport.map(px, py, true) ?: mapped }
+                    if (t.action == CarTouch.CANCEL) {
+                        mirrorTouches.reset()
+                        injector.inject(mappedTouch())
+                    } else if (t.action == CarTouch.POINTER_DOWN || t.action == CarTouch.POINTER_UP || t.x2 >= 0) {
+                        mirrorTouches.beginPinch()?.let { injector.inject(CarTouch(it.action, it.x.toInt(), it.y.toInt())) }
+                        injector.inject(mappedTouch())
+                    } else {
+                        mirrorTouches.accept(t.action, mapped.first, mapped.second, android.os.SystemClock.uptimeMillis()).forEach { cmd ->
+                            if (cmd.action == MirrorTouchSequence.TAP) injector.tap(cmd.x, cmd.y, cmd.durationMs)
+                            else injector.inject(CarTouch(cmd.action, cmd.x.toInt(), cmd.y.toInt()))
+                        }
                     }
                 }
             }
@@ -277,7 +280,7 @@ class IccoaProjection(
         }
         // Standard Android voice/search/assist keycodes trigger FT's voice assistant handler.
         if (code == 84 || code == 219 || code == 231) {
-            voiceAssistant.press()
+            voiceAssistant.wheelPress()
         } else if (state.value.aaOverlay) {
             AaHeadUnitService.current?.sendKey(code)
         } else if (!prefs.aaOnly) when (code) {
@@ -450,6 +453,7 @@ class IccoaProjection(
             AaHeadUnitService.state.collect { aa ->
                 val connected = aa.connected
                 if (mutableState.value.aaOverlay != aa.showProjection) {
+                    aaGestureViewport.reset()
                     DiagLog.i("ICCOA", "Android Auto overlay visibility changed (${if (aa.showProjection) "shown" else "hidden"}) | visible=${aa.showProjection} connected=$connected focus=${aa.videoFocus}")
                     if (aa.showProjection) CarTouchCalibration.cancel()
                     mutableState.update { it.copy(aaOverlay = aa.showProjection) }

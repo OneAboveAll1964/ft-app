@@ -206,7 +206,13 @@ object SuperCast {
     private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** Forwards a pointer event in view coordinates to the helper for injection on pane [name]. */
-    fun touch(name: String, action: Int, x: Float, y: Float, fromWidth: Int, fromHeight: Int) {
+    fun touch(name: String, event: android.view.MotionEvent, fromWidth: Int, fromHeight: Int) {
+        // Snapshot synchronously, Compose recycles the MotionEvent after the callback.
+        if (event.pointerCount !in 1..2) return
+        val action = event.action
+        val xs = FloatArray(event.pointerCount) { event.getX(it) }
+        val ys = FloatArray(event.pointerCount) { event.getY(it) }
+        val ids = IntArray(event.pointerCount) { event.getPointerId(it) }
         if (server == null) return
         val expected = generation.get()
         val moving = action == android.view.MotionEvent.ACTION_MOVE
@@ -220,8 +226,9 @@ object SuperCast {
                     ask("touch") {
                         putString("name", name)
                         putInt("action", action)
-                        putFloat("x", x)
-                        putFloat("y", y)
+                        putFloatArray("xs", xs)
+                        putFloatArray("ys", ys)
+                        putIntArray("ids", ids)
                         putInt("from", fromWidth)
                         putInt("fromHeight", fromHeight)
                     }

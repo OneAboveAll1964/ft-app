@@ -8,8 +8,10 @@ package app.ft.core
 enum class VoiceAssistant(val stored: Int) {
     /** Route to Android Auto when visible, otherwise the phone's default voice assistant. */
     DEFAULT(0),
-    /** Always launch Yandex Alice on the phone. */
-    ALICE(1);
+    /** Alice in a SuperCast panel on the car screen. */
+    ALICE(1),
+    ALICE_PHONE(2),
+    GOOGLE(3);
 
     companion object {
         /** Maps a persisted integer back to [VoiceAssistant], defaulting unknown values to [DEFAULT]. */
@@ -34,8 +36,8 @@ internal class VoiceButton(
     /**
      * Handles a voice button event, ignoring duplicates within 500 ms.
      *
-     * Routes to [sendAa] only when [VoiceAssistant.DEFAULT] is chosen and Android Auto is visible;
-     * otherwise delegates to [openPhone].
+     * Google uses the native Android Auto voice key when available.
+     * Both Alice modes bypass the Android Auto voice key.
      */
     @Synchronized fun press() {
         val time = now()
@@ -43,7 +45,7 @@ internal class VoiceButton(
         if (lastPress?.let { time - it in 0 until 500 } == true) return
         lastPress = time
         val assistant = selected()
-        if (assistant == VoiceAssistant.DEFAULT && aaVisible()) sendAa()
+        if ((assistant == VoiceAssistant.DEFAULT || assistant == VoiceAssistant.GOOGLE) && aaVisible()) sendAa()
         else openPhone(assistant)
     }
 }

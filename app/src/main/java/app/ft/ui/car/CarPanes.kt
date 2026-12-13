@@ -338,7 +338,7 @@ internal fun SuperCastPaneView(
             modifier = Modifier.fillMaxSize().pointerInteropFilter { event ->
                 val (width, height) = size
                 if (width > 0 && height > 0) {
-                    SuperCast.touch(pane.name, event.actionMasked, event.x, event.y, width, height)
+                    SuperCast.touch(pane.name, event, width, height)
                 }
                 true
             }

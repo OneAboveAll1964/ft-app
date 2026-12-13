@@ -795,15 +795,10 @@ class AaSession(
         }
     }
 
-    /** Translates a CarLife-mapped touch event (`0`=down, `1`=up, else=move) into AA input coordinates. */
-    fun sendTouch(x: Int, y: Int, action: Int) {
+    internal fun sendTouch(frame: app.ft.projection.TouchFrame) {
         if (_phase.value < Phase.DISCOVERED || AaProtocol.CH_INPUT !in openChannels) return
-        val aaAction = when (action) {
-            0 -> AaProtocol.POINTER_DOWN
-            1 -> AaProtocol.POINTER_UP
-            else -> AaProtocol.POINTER_MOVED
-        }
-        sendEnc(AaProtocol.CH_INPUT, AaProtocol.INPUT_EVENT_INDICATION, AaMessages.inputTouch(System.nanoTime(), x, y, aaAction))
+        sendEnc(AaProtocol.CH_INPUT, AaProtocol.INPUT_EVENT_INDICATION,
+            AaMessages.inputTouch(System.nanoTime(), frame))
     }
 
     /** Sends a key down+up pair for Android [keycode] on the AA input channel. */

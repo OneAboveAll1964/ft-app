@@ -49,6 +49,23 @@ class VoiceButtonTest {
         assertEquals(listOf("ALICE"), events)
     }
 
+    @Test fun googleUsesNativeAutoKeyAndPhoneGoogleOutsideAuto() {
+        choice = VoiceAssistant.fromStored(3)
+        button.press()
+        time += 500
+        aaVisible = false
+        button.press()
+        assertEquals(listOf("aa", "GOOGLE"), events)
+    }
+
+    @Test fun phoneAliceBypassesAutoAndIgnoresDuplicateVoiceSignals() {
+        choice = VoiceAssistant.fromStored(2)
+        button.press()
+        time += 100
+        button.press()
+        assertEquals(listOf("ALICE_PHONE"), events)
+    }
+
     @Test fun unknownSavedValueKeepsTheDefaultAssistant() {
         assertEquals(VoiceAssistant.DEFAULT, VoiceAssistant.fromStored(0))
         assertEquals(VoiceAssistant.ALICE, VoiceAssistant.fromStored(1))

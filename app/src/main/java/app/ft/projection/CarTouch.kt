@@ -11,10 +11,18 @@ package app.ft.projection
  * @property index Pointer index associated with [POINTER_DOWN] or [POINTER_UP].
  */
 data class CarTouch(val action: Int, val x: Int, val y: Int, val x2: Int = -1, val y2: Int = -1, val index: Int = 0) {
+    internal fun mapped(transform: (Int, Int) -> Pair<Float, Float>): CarTouch {
+        val a = transform(x, y)
+        val b = if (x2 >= 0 && y2 >= 0) transform(x2, y2) else null
+        return copy(x = a.first.toInt(), y = a.second.toInt(),
+            x2 = b?.first?.toInt() ?: -1, y2 = b?.second?.toInt() ?: -1)
+    }
+
     companion object {
         const val DOWN = 0
         const val UP = 1
         const val MOVE = 2
+        const val CANCEL = 3
         const val POINTER_DOWN = 5
         const val POINTER_UP = 6
     }
