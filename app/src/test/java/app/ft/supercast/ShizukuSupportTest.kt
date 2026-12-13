@@ -40,6 +40,22 @@ class ShizukuSupportTest {
     }
 
     @Test
+    fun killPatternFindsTheHelperButNotTheShellRunningIt() {
+        val pattern = Regex(Helper.KILL.substringAfter("'").substringBefore("'"))
+        assertTrue(pattern.containsMatchIn("app_process / ${Helper.ENTRY} ${Helper.MAIN} token=abc"))
+        assertTrue(pattern.containsMatchIn("app_process / ${Helper.MAIN} token=abc"))
+        assertFalse(pattern.containsMatchIn("sh -c ${Helper.KILL}"))
+    }
+
+    @Test
+    fun shizukuLaunchLineHasNoKillThatWouldEndItsOwnShell() {
+        val line = ShizukuSupport.launchLine("/data/app/ft/base.apk", "abc")
+        assertFalse(line.contains("pkill"))
+        assertTrue(line.contains("${Helper.ENTRY} ${Helper.MAIN} token=abc"))
+        assertTrue(line.startsWith("rm -f ${Helper.LOG}; setsid nohup "))
+    }
+
+    @Test
     fun isRunningReturnsFalseWhenShizukuNotActiveInTest() {
         // In unit test environment, Shizuku binder is not running
         assertFalse(ShizukuSupport.isRunning())

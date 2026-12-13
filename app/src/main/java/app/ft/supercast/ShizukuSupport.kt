@@ -68,6 +68,10 @@ object ShizukuSupport {
         return method.invoke(null, cmd, env, dir) as Process
     }
 
+    /** Shell line that starts the helper detached from the shell, logging to [Helper.LOG]. */
+    internal fun launchLine(apk: String, token: String): String =
+        "rm -f ${Helper.LOG}; setsid nohup ${Helper.viaEnv(apk, token)} >${Helper.LOG} 2>&1 </dev/null &"
+
     /**
      * Spawns the SuperCast helper process through Shizuku, replacing any existing instance and
      * detaching it with `setsid nohup` so it outlives the spawning shell process.
@@ -78,9 +82,10 @@ object ShizukuSupport {
             return false
         }
         val apk = Helper.apkPath(context) ?: return false
-        val cmd = "pkill -f ${Helper.MAIN}; rm -f ${Helper.LOG}; setsid nohup ${Helper.viaEnv(apk, token)} >${Helper.LOG} 2>&1 </dev/null &"
         return runCatching {
-            val process = newProcess(arrayOf("sh", "-c", cmd))
+            // A pkill in the launch line would match that line's own shell and kill it before the launch.
+            newProcess(arrayOf("sh", "-c", Helper.KILL)).waitFor()
+            val process = newProcess(arrayOf("sh", "-c", launchLine(apk, token)))
             // Wait only for the detached wrapper shell to exit, not the long-lived helper itself.
             val exitCode = process.waitFor()
             DiagLog.i(TAG, "Dispatched SuperCast helper launch command via Shizuku; awaiting Binder handshake | exitCode=$exitCode")

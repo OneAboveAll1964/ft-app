@@ -17,6 +17,12 @@ object Helper {
     const val ENTRY = "app.ft.supercast.HelperMain"
     // MAIN stays on the line so `pgrep -f`/`pkill -f` on MAIN keep finding the helper.
     private const val START = "$ENTRY $MAIN"
+    /**
+     * Stops running helpers from a shell. `pkill -f` also matches the `sh -c` line that runs it, so the
+     * pattern is bracketed to never match its own text; it must still run in its own shell, apart from
+     * any line that contains [MAIN].
+     */
+    const val KILL = "pkill -f 'app.ft.server.Mai[n]'"
     const val LOG = "/data/local/tmp/ft-helper.log"
     const val OPEN_BRIDGE = "adb tcpip 5555"
     private const val SHELL_UID = 2000
@@ -108,7 +114,7 @@ object Helper {
                 AdbClient.Result.NOT_ALLOWED -> return Adb.NOT_ALLOWED
                 else -> return Adb.NO_BRIDGE
             }
-            client.shell("pkill -f $MAIN")
+            client.shell(KILL)
             client.shell("rm -f $LOG; setsid nohup ${viaEnv(apk, token)} >$LOG 2>&1 </dev/null &", waitMs = 2000)
             // Closing the bridge at once can kill the child before it has left the shell's session.
             repeat(24) {
