@@ -1,6 +1,7 @@
 package app.ft.ui.settings
 
 import androidx.compose.ui.unit.sp
+import app.ft.ui.components.titleProbe
 import app.ft.ui.components.FitText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -381,7 +382,7 @@ fun CarWidgetSettings() {
     var permissionTick by remember { mutableIntStateOf(0) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissionTick++ }
 
-    Section(stringResource(R.string.look_widgets), stringResource(R.string.look_widgets_about))
+    Section(stringResource(R.string.look_widgets))
     fun widget(key: String, on: Boolean) {
         val list = style.widgets.toMutableList()
         if (on) { if (key !in list) list += key } else list.remove(key)
@@ -436,14 +437,11 @@ fun CarCornerSettings(preview: CarPreviewState) {
     val corners = listOf(R.string.corner_top_left, R.string.corner_top_right, R.string.corner_bottom_left, R.string.corner_bottom_right, R.string.corner_above_microphone)
     PickSetting(
         stringResource(R.string.corner_place),
-        corners.map { Option(stringResource(it)) },
+        corners.map { Option(stringResource(it), if (it == R.string.corner_above_microphone) stringResource(R.string.corner_above_microphone_about) else null) },
         style.corner
     ) { index ->
         save { p.aaCorner = index }
         preview.pillTick++
-    }
-    if (style.corner == 4) {
-        Text(stringResource(R.string.corner_above_microphone_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -491,10 +489,7 @@ internal fun OpenOnConnectSetting(p: app.ft.core.Prefs = FTApp.instance.prefs, e
 
 @Composable
 private fun Section(title: String, about: String? = null) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    if (about != null) {
-        Text(about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    app.ft.ui.components.TitleWithHelp(title, about, style = MaterialTheme.typography.titleMedium)
 }
 
 /**
@@ -584,10 +579,7 @@ private fun Toggle(label: String, initial: Boolean, about: String? = null, onCha
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).clickable { on = !on; onChange(on) },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (about != null) Text(about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        app.ft.ui.components.TitleWithHelp(label, about, Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = on, onCheckedChange = { on = it; onChange(it) })
     }
 }
@@ -685,7 +677,7 @@ private fun AppRow(a: AppCatalog.App, chosen: Boolean, onClick: () -> Unit) {
         if (value == null) value = AppCatalog.icon(context, a, px)
     }
     ListItem(
-        headlineContent = { Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe) },
         leadingContent = {
             val i = icon
             if (i != null) Image(i, contentDescription = null, modifier = Modifier.size(32.dp))

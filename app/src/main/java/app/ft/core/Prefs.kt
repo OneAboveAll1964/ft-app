@@ -197,10 +197,13 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var aaServerStopLabel: String get() = str("aaServerStopLabel", ""); set(v) = set("aaServerStopLabel", v)
     var aaAutoStart: Boolean get() = bool("aaAutoStart", false); set(v) = set("aaAutoStart", v)
     var aaOnly: Boolean get() = bool("aaOnly", false); set(v) = set("aaOnly", v)
+    var analytics: Boolean get() = bool("analytics", true); set(v) = set("analytics", v)
+    var updateCheckedAt: Long get() = lng("update_checked_at", 0L); set(v) = set("update_checked_at", v)
+    var updateSkipped: String get() = str("update_skipped", ""); set(v) = set("update_skipped", v)
     val shouldAutoStartAa: Boolean
         get() = launchTarget == "aa"
     val launchTarget: String get() = if (aaOnly) "aa" else openOnConnect
-    var aaPrepareBeforeConnect: Boolean get() = bool("aaPrepareBeforeConnect", false); set(v) = set("aaPrepareBeforeConnect", v)
+    var aaPrepareBeforeConnect: Boolean get() = bool("aaPrepareBeforeConnect", true); set(v) = set("aaPrepareBeforeConnect", v)
     var aaShowReturnButton: Boolean get() = bool("aaShowReturnButton", true); set(v) = set("aaShowReturnButton", v)
     var aaCorner: Int get() = int("aaCorner", 0); set(v) = set("aaCorner", v)
     var carBackground: String get() = str("carBackground", "deep"); set(v) = set("carBackground", v)

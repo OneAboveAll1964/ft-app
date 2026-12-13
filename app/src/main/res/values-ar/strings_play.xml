@@ -2,7 +2,7 @@
 <resources>
     <!-- Shown only in the Google Play build. -->
     <string name="play_perm_title">قبل أن يطلب FT الأذونات</string>
-    <string name="play_perm_intro">يعرض FT هاتفك على شاشة سيارتك. سيطلب منك Android الآن الأذونات أدناه. لا يوجد في FT حساب ولا إعلانات ولا تحليلات، وكل ما يستخدمه يبقى على هاتفك.</string>
+    <string name="play_perm_intro">يعرض FT هاتفك على شاشة سيارتك. سيطلب منك Android الآن الأذونات أدناه. لا يوجد في FT حساب ولا إعلانات، ولا يرسل سوى إحصاءات استخدام مجهولة الهوية يمكنك إيقافها من الإعدادات.</string>
     <string name="play_perm_more">يمكنك تغيير هذه الأذونات في أي وقت من إعدادات Android. وفي «الإعدادات ← حول FT» شرح لكل إذن.</string>
     <string name="play_perm_continue">متابعة</string>
     <string name="play_perm_later">ليس الآن</string>
@@ -10,19 +10,18 @@
     <string name="play_touch_title">اسمح لشاشة اللمس في السيارة بالتحكم بهاتفك</string>
     <string name="play_touch_body">يستخدم FT خدمة إمكانية وصول باسم «FT – لمس السيارة» لكي تصل لمساتك وسحباتك على شاشة اللمس في السيارة إلى الهاتف عندما تُعرض شاشة هاتفك أو أحد تطبيقات الهاتف على السيارة، ولكي تتمكن أزرار السيارة من الضغط على «رجوع» و«الرئيسية» و«التطبيقات الأخيرة» وفتح الإشعارات.\n\nولهذا تستطيع الخدمة تنفيذ الإيماءات ومعرفة النافذة الظاهرة على الشاشة. لا يستخدمها FT إلا أثناء عرض هاتفك على السيارة. وهي لا تجمع أي شيء مما يظهر على شاشتك ولا تخزّنه ولا تشاركه، ولا يخرج أي شيء من هاتفك.\n\nيمكنك إيقافها في أي وقت من إعدادات إمكانية الوصول في Android.</string>
     <string name="play_starter_title">اسمح لـ FT بتشغيل خادم head unit في Android Auto</string>
-    <string name="play_starter_body">لا يتصل Android Auto بـ FT إلا أثناء عمل «خادم head unit» الخاص به، ويوقفه Android بعد إعادة تشغيل الهاتف أو تحديث Android Auto. ويمكن لخدمة إمكانية وصول منفصلة باسم «FT — خادم Android Auto» أن تعيد تشغيله لك.\n\nعندما تشغّل Android Auto من FT، تفتح الخدمة إعدادات Android Auto، وتقرأ تلك الشاشة لتجد «Start head unit server»، فتختاره ثم تعود إلى FT. وهي لا تعمل إلا داخل تطبيق Android Auto، وفقط عندما تطلب ذلك، ولمدة ثماني ثوانٍ على الأكثر. ولا يمكنها تنفيذ الإيماءات. وهي لا تجمع أي شيء مما تقرؤه ولا تخزّنه ولا تشاركه، ولا يخرج أي شيء من هاتفك.\n\nيمكنك إيقافها في أي وقت من إعدادات إمكانية الوصول في Android.</string>
+    <string name="play_starter_body">لا يتصل Android Auto بـ FT إلا أثناء عمل «خادم head unit» الخاص به، ويوقفه Android بعد إعادة تشغيل الهاتف أو تحديث Android Auto. ويمكن لخدمة إمكانية وصول منفصلة باسم «FT — خادم Android Auto» أن تعيد تشغيله لك.\n\nعندما تشغّل Android Auto من FT، أو قبيل اتصال FT بسيارتك عندما يكون «تشغيل خادم Android Auto قبل الاتصال» مفعّلًا (وهو مفعّل افتراضيًا)، تفتح الخدمة إعدادات Android Auto، وتقرأ تلك الشاشة لتجد «Start head unit server»، فتختاره ثم تعود إلى FT. وهي لا تعمل إلا داخل تطبيق Android Auto، ولمدة ثماني ثوانٍ على الأكثر في كل مرة. ولا يمكنها تنفيذ الإيماءات. وهي لا تجمع أي شيء مما تقرؤه ولا تخزّنه ولا تشاركه، ولا يخرج أي شيء من هاتفك.\n\nيمكنك إيقافها في أي وقت من إعدادات إمكانية الوصول في Android.</string>
     <string name="play_disclosure_agree">الموافقة وفتح الإعدادات</string>
     <string name="play_disclosure_decline">لا، شكرًا</string>
 
     <string name="settings_about_title">حول FT</string>
-    <string name="settings_about_about">الإصدار وسياسة الخصوصية وسبب طلب FT لكل إذن</string>
+    <string name="settings_about_about">الإصدار، الخصوصية، الأذونات</string>
     <string name="about_version">الإصدار %1$s (%2$d)</string>
     <string name="about_edition">نسخة Google Play</string>
     <string name="about_privacy">سياسة الخصوصية</string>
     <string name="about_source">الشيفرة المصدرية</string>
     <string name="about_license">الترخيص: Apache 2.0</string>
-    <string name="about_development_help">المساعدة في التطوير</string>
-    <string name="about_data">لا يوجد في FT حساب ولا إعلانات ولا تحليلات. تبقى إعداداتك وسجلاتك وملفات تعريف سياراتك على هاتفك. ترسل بطاقة الطقس موقعًا تقريبيًا إلى Open-Meteo للحصول على توقعات الطقس. ولا يخرج تقرير التشخيص من هاتفك إلا عندما تشاركه بنفسك.</string>
+    <string name="about_data">لا يوجد في FT حساب ولا إعلانات. يرسل إحصاءات استخدام مجهولة الهوية إلى Google Analytics، ويمكنك إيقافها من الإعدادات. تبقى إعداداتك وسجلاتك وملفات تعريف سياراتك على هاتفك. ترسل بطاقة الطقس موقعًا تقريبيًا إلى Open-Meteo. ولا يخرج تقرير التشخيص من هاتفك إلا عندما تشاركه.</string>
     <string name="about_permissions_title">الأذونات وسبب طلب FT لها</string>
     <string name="about_review_permissions">مراجعة الأذونات</string>
     <string name="about_trademarks">FT تطبيق مستقل، وهو غير تابع لـ Google أو Baidu أو Huawei أو Toyota وغير معتمد منها. Android Auto علامة تجارية لشركة Google LLC. وCarLife علامة تجارية لشركة Baidu.</string>

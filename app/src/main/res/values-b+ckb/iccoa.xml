@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">سیستەمی ئۆتۆمبێل</string>
+    <string name="car_protocol_about">ئەو سیستەمە هەڵبژێرە کە شاشەی ئۆتۆمبێلەکەت پیشانی دەدات. گۆڕینی، پەیوەندییەکە لە نوێوە دەست پێدەکاتەوە.</string>
+    <string name="iccoa_experimental_body">ICCOA Carlink لەسەر ئۆتۆمبێلەکە بکەرەوە و لە خوارەوە هەڵیبژێرە. Bluetooth، Wi-Fi و شوێن هەڵکراو بهێڵەوە.</string>
+    <string name="iccoa_device_help">ئۆتۆمبێلەکەت هەڵبژێرە. لەوانەیە ئامێرەکانی تری Bluetoothیش دەربکەون.</string>
+    <string name="iccoa_pin_help">ئەو کۆدەی لەسەر شاشەی ئۆتۆمبێلە، لەگەڵ ئەو سفرانەی لە سەرەتایدان.</string>
+    <string name="iccoa_connected_help">پەیوەست بوو. FT لەسەر ئۆتۆمبێل دەردەکەوێت. ئەگەر Android داوای هاوبەشکردنی شاشەی کرد، «تەواوی شاشە» هەڵبژێرە.</string>
+    <string name="bluetooth_calls_projection_only">پەیوەندییە تەلەفۆنییەکان پەیوەست نین. لە ڕێکخستنەکانی Bluetooth، ئۆتۆمبێلەکەت هەڵبژێرە و «پەیوەندییە تەلەفۆنییەکان» هەڵبکە.</string>
+    <string name="bluetooth_calls_about">پەیوەندییە تەلەفۆنییەکان Bluetooth بەکاردەهێنن، جیا لە ICCOA. لە ڕێکخستنەکانی Bluetooth، ئۆتۆمبێلەکەت هەڵبژێرە و «پەیوەندییە تەلەفۆنییەکان» هەڵبکە.</string>
 </resources>

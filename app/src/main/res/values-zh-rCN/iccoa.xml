@@ -1,12 +1,11 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="car_protocol">车机系统</string>
-    <string name="car_protocol_about">选择车机屏幕上的互联协议。如果 FT 已开启，更改后会重新连接。</string>
+    <string name="car_protocol_about">选择车机屏幕上显示的系统。更改后会重新连接。</string>
     <string name="iccoa_title">ICCOA CarLink（试验功能）</string>
     <string name="iccoa_home_setup">请在车机上打开 ICCOA CarLink，再在下方选择车辆。</string>
-    <string name="iccoa_settings_about">通过蓝牙和 Wi-Fi 无线连接。请在首页搜索车辆并输入配对码。</string>
     <string name="iccoa_experimental">无线投屏（试验功能）</string>
-    <string name="iccoa_experimental_body">在车机上打开 ICCOA CarLink，然后在下方连接对应设备。请保持蓝牙、Wi-Fi 和定位开启。Android 可能会请求连接车机 Wi-Fi。</string>
+    <string name="iccoa_experimental_body">在车机上打开 ICCOA Carlink，然后在下方选择。请保持蓝牙、Wi-Fi 和定位开启。</string>
     <string name="iccoa_ready">可以连接</string>
     <string name="iccoa_scanning">正在查找车机，最多等待 60 秒</string>
     <string name="iccoa_scan_complete">搜索完成，请在下方选择车辆</string>
@@ -21,7 +20,7 @@
     <string name="iccoa_scan_again">重新扫描</string>
     <string name="iccoa_device_count">附近的设备：%1$d</string>
     <string name="iccoa_report">向开发者发送报告 →</string>
-    <string name="iccoa_device_help">车机打开 ICCOA CarLink 后，请选择你的车辆。列表也可能显示附近的其他蓝牙设备。</string>
+    <string name="iccoa_device_help">选择你的车辆。也可能显示其他蓝牙设备。</string>
     <string name="iccoa_unnamed">未命名的设备</string>
     <string name="iccoa_hint">可能是 CarLink 设备</string>
     <string name="iccoa_inspect">检查服务</string>
@@ -29,21 +28,21 @@
     <string name="iccoa_disconnect">断开连接</string>
     <string name="iccoa_cancel">取消连接</string>
     <string name="iccoa_pin">车机显示的 6 位配对码</string>
-    <string name="iccoa_pin_help">请输入车机屏幕上当前显示的 6 位配对码，开头的 0 也要输入。</string>
+    <string name="iccoa_pin_help">车机屏幕上的配对码，开头的 0 也要输入。</string>
     <string name="iccoa_submit_pin">确认配对码</string>
-    <string name="iccoa_connected_help">连接已就绪，请等待车机显示 FT。如果 Android 为音频或屏幕镜像请求共享屏幕，请选择整个屏幕并确认。</string>
+    <string name="iccoa_connected_help">已连接。FT 将显示在车机上。如果 Android 请求共享屏幕，请选择「整个屏幕」。</string>
     <string name="bluetooth_calls_title">蓝牙通话</string>
     <string name="bluetooth_calls_checking">正在检查通话连接…</string>
     <string name="bluetooth_calls_connected">通话已连接：%1$s</string>
     <string name="bluetooth_calls_disconnected">蓝牙通话（HFP）未连接。</string>
     <string name="bluetooth_calls_not_connected">车载通话未连接</string>
     <string name="bluetooth_calls_not_checked">尚未验证通话连接</string>
-    <string name="bluetooth_calls_projection_only">ICCOA 投屏已连接，但车载通话不可用。请在蓝牙设置中选择你的车辆，并启用「通话」（HFP）。</string>
+    <string name="bluetooth_calls_projection_only">通话未连接。请在蓝牙设置中选择你的车辆，并开启「通话」。</string>
     <string name="bluetooth_calls_connect_help">要通过车机接听电话，请在蓝牙设置中选择车辆，并启用「通话」（HFP）。</string>
     <string name="bluetooth_calls_off">蓝牙已关闭</string>
     <string name="bluetooth_calls_permission">请允许 FT 访问附近的设备，以便检查通话连接。</string>
     <string name="bluetooth_calls_unavailable">无法检查通话连接，请在蓝牙设置中查看。</string>
-    <string name="bluetooth_calls_about">通话音频单独通过蓝牙传输。请在蓝牙设置中选择你的车辆，启用「通话」，并确认这里显示的已连接设备就是你的车。</string>
+    <string name="bluetooth_calls_about">通话通过蓝牙传输，与 ICCOA 分开。请在蓝牙设置中选择你的车辆，并开启「通话」。</string>
     <string name="bluetooth_calls_settings">蓝牙设置</string>
     <string name="bluetooth_calls_allow">允许检查连接</string>
 </resources>

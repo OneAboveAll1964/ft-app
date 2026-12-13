@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">نظام السيارة</string>
+    <string name="car_protocol_about">اختر النظام الذي تعرضه شاشة سيارتك. تغييره يعيد تشغيل الاتصال.</string>
+    <string name="iccoa_experimental_body">افتح ICCOA Carlink على السيارة واخترها أدناه. أبقِ Bluetooth وWi-Fi والموقع قيد التشغيل.</string>
+    <string name="iccoa_device_help">اختر سيارتك. قد تظهر أجهزة Bluetooth أخرى أيضًا.</string>
+    <string name="iccoa_pin_help">الرمز الظاهر على شاشة السيارة، بما في ذلك الأصفار في بدايته.</string>
+    <string name="iccoa_connected_help">تم الاتصال. سيظهر FT على السيارة. إذا طلب Android مشاركة الشاشة، فاختر «الشاشة بالكامل».</string>
+    <string name="bluetooth_calls_projection_only">المكالمات غير متصلة. في إعدادات Bluetooth، اختر سيارتك وفعّل «المكالمات الهاتفية».</string>
+    <string name="bluetooth_calls_about">تستخدم المكالمات Bluetooth بشكل منفصل عن ICCOA. في إعدادات Bluetooth، اختر سيارتك وفعّل «المكالمات الهاتفية».</string>
 </resources>

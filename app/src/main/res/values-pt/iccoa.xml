@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">Sistema do carro</string>
-    <string name="car_protocol_about">Escolha o sistema de conexão exibido na tela do carro. Se o FT estiver ativo, a conexão será reiniciada ao trocar de sistema.</string>
+    <string name="car_protocol_about">Escolha o sistema exibido na tela do carro. Trocar reinicia a conexão.</string>
     <string name="iccoa_title">ICCOA Carlink (experimental)</string>
     <string name="iccoa_home_setup">Abra o ICCOA Carlink no carro e escolha seu carro abaixo.</string>
-    <string name="iccoa_settings_about">Conexão sem fio por Bluetooth e Wi-Fi. Busque seu carro e digite o código na aba Início.</string>
     <string name="iccoa_experimental">Projeção sem fio experimental</string>
-    <string name="iccoa_experimental_body">Abra o ICCOA Carlink no carro e conecte-se ao dispositivo correspondente abaixo. Mantenha o Bluetooth, o Wi-Fi e a localização ativados. O Android pode pedir que você se conecte ao Wi-Fi do carro.</string>
+    <string name="iccoa_experimental_body">Abra o ICCOA Carlink no carro e escolha-o abaixo. Mantenha o Bluetooth, o Wi-Fi e a localização ativados.</string>
     <string name="iccoa_ready">Pronto para conectar</string>
     <string name="iccoa_scanning">Buscando o carro… Pode levar até 60 segundos</string>
     <string name="iccoa_scan_complete">Busca concluída. Escolha seu carro abaixo</string>
@@ -21,7 +20,7 @@
     <string name="iccoa_scan_again">Buscar novamente</string>
     <string name="iccoa_device_count">Dispositivos próximos: %1$d</string>
     <string name="iccoa_report">Enviar relatório ao desenvolvedor →</string>
-    <string name="iccoa_device_help">Escolha o carro com o ICCOA Carlink aberto na tela dele. Outros dispositivos Bluetooth próximos também podem aparecer.</string>
+    <string name="iccoa_device_help">Escolha seu carro. Outros dispositivos Bluetooth também podem aparecer.</string>
     <string name="iccoa_unnamed">Dispositivo sem nome</string>
     <string name="iccoa_hint">Possível dispositivo Carlink</string>
     <string name="iccoa_inspect">Verificar serviços</string>
@@ -29,21 +28,21 @@
     <string name="iccoa_disconnect">Desconectar</string>
     <string name="iccoa_cancel">Cancelar conexão</string>
     <string name="iccoa_pin">Código de 6 dígitos do carro</string>
-    <string name="iccoa_pin_help">Digite o código de seis dígitos exibido na tela do carro. Use o código atual, incluindo os zeros à esquerda.</string>
+    <string name="iccoa_pin_help">O código na tela do carro, incluindo zeros à esquerda.</string>
     <string name="iccoa_submit_pin">Confirmar código</string>
-    <string name="iccoa_connected_help">Conexão pronta. Aguarde o FT aparecer na tela do carro. Se o Android pedir para compartilhar a tela para transmitir o som ou espelhar o celular, escolha a tela inteira e confirme.</string>
+    <string name="iccoa_connected_help">Conectado. O FT vai aparecer no carro. Se o Android pedir para compartilhar a tela, escolha “Tela inteira”.</string>
     <string name="bluetooth_calls_title">Chamadas por Bluetooth</string>
     <string name="bluetooth_calls_checking">Verificando a conexão para chamadas…</string>
     <string name="bluetooth_calls_connected">Conectado para chamadas: %1$s</string>
     <string name="bluetooth_calls_disconnected">O perfil de chamadas Bluetooth (HFP) não está conectado.</string>
     <string name="bluetooth_calls_not_connected">Sem conexão para chamadas no carro</string>
     <string name="bluetooth_calls_not_checked">A conexão para chamadas não foi verificada</string>
-    <string name="bluetooth_calls_projection_only">A projeção ICCOA está conectada, mas as chamadas pelo carro estão indisponíveis. Nas configurações de Bluetooth, selecione seu carro e ative “Chamadas telefônicas” (HFP).</string>
+    <string name="bluetooth_calls_projection_only">As chamadas não estão conectadas. Nas configurações de Bluetooth, selecione seu carro e ative “Chamadas telefônicas”.</string>
     <string name="bluetooth_calls_connect_help">Para ouvir as chamadas pelo carro, selecione-o nas configurações de Bluetooth e ative “Chamadas telefônicas” (HFP).</string>
     <string name="bluetooth_calls_off">Bluetooth desativado</string>
     <string name="bluetooth_calls_permission">Permita que o FT acesse dispositivos próximos para verificar a conexão para chamadas.</string>
     <string name="bluetooth_calls_unavailable">Não foi possível verificar a conexão para chamadas. Confira nas configurações de Bluetooth.</string>
-    <string name="bluetooth_calls_about">O áudio das chamadas usa o Bluetooth separadamente do ICCOA. Nas configurações de Bluetooth, selecione seu carro e ative “Chamadas telefônicas”. Confira se o dispositivo conectado exibido aqui é o seu carro.</string>
+    <string name="bluetooth_calls_about">As chamadas usam o Bluetooth, separado do ICCOA. Nas configurações de Bluetooth, selecione seu carro e ative “Chamadas telefônicas”.</string>
     <string name="bluetooth_calls_settings">Configurações de Bluetooth</string>
     <string name="bluetooth_calls_allow">Permitir verificação da conexão</string>
 </resources>

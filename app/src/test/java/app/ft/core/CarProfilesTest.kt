@@ -105,22 +105,22 @@ class CarProfilesTest {
         assertTrue(prefs.shouldAutoStartAa)
     }
 
-    @Test fun androidAutoPreparationIsOptInAndBoundToVehicle() {
+    @Test fun androidAutoPreparationIsOnByDefaultAndBoundToVehicle() {
         val i = Installation()
         val first = i.selected
-        assertFalse(first.aaPrepareBeforeConnect)
-        first.aaPrepareBeforeConnect = true
+        assertTrue(first.aaPrepareBeforeConnect)
+        first.aaPrepareBeforeConnect = false
         i.create()
-        assertFalse(i.selected.aaPrepareBeforeConnect)
+        assertTrue(i.selected.aaPrepareBeforeConnect)
         assertFalse(i.selected.aaAutoStart)
         i.selected.aaAutoStart = true
-        assertTrue(first.aaPrepareBeforeConnect)
+        assertFalse(first.aaPrepareBeforeConnect)
         assertFalse(first.aaAutoStart)
-        Backup.restore(i.selected, Backup.write(mapOf("aaPrepareBeforeConnect" to true)))
-        assertTrue(i.selected.aaPrepareBeforeConnect)
-        assertEquals(true, i.selected.all["aaPrepareBeforeConnect"])
-        first.aaPrepareBeforeConnect = false
-        assertTrue(i.selected.aaPrepareBeforeConnect)
+        Backup.restore(i.selected, Backup.write(mapOf("aaPrepareBeforeConnect" to false)))
+        assertFalse(i.selected.aaPrepareBeforeConnect)
+        assertEquals(false, i.selected.all["aaPrepareBeforeConnect"])
+        first.aaPrepareBeforeConnect = true
+        assertFalse(i.selected.aaPrepareBeforeConnect)
     }
 
     @Test fun androidAutoDrivingRestrictionsDefaultToOffAndAreSavedPerVehicle() {

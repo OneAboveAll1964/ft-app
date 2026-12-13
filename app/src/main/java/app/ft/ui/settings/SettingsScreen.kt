@@ -1,8 +1,12 @@
 package app.ft.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import app.ft.ui.components.titleProbe
 import androidx.compose.foundation.clickable
 import app.ft.ui.components.InkText
+import app.ft.ui.components.TitleWithHelp
+import app.ft.ui.components.HelpTip
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -44,6 +48,7 @@ import app.ft.ui.cars.title
 import app.ft.ui.cars.displayName
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -192,12 +197,10 @@ fun SettingsScreen(pad: PaddingValues, page: SettingsPage?, vehicleScope: Boolea
                 if (query.isBlank()) item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (vehicle != null) FilterChip(selected = byCar, onClick = { onScope(true) },
-                            label = { Text(stringResource(R.string.ui_car)) })
+                            label = { Text(vehicle.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe) })
                         FilterChip(selected = !byCar, onClick = { onScope(false) },
                             label = { Text(stringResource(R.string.settings_general)) })
                     }
-                    Text(if (byCar) stringResource(R.string.ui_current, vehicle.displayName()) else stringResource(R.string.ui_all),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 val sections = listOf(
                     R.string.ui_connect to listOf(SettingsPage.CAR, SettingsPage.CALLS, SettingsPage.ANDROID_AUTO),
@@ -307,8 +310,8 @@ private fun PageButton(page: SettingsPage, expanded: Boolean? = null, onClick: (
             Icon(page.icon(), contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp))
         }
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
-            Text(stringResource(page.title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(page.about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(page.title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(page.about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe)
         }
         if (expanded != null) DisclosureArrow(expanded)
         else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -317,28 +320,7 @@ private fun PageButton(page: SettingsPage, expanded: Boolean? = null, onClick: (
 
 @Composable
 private fun MadeBy() {
-    val context = LocalContext.current
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
-    }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        TextButton(onClick = {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.ft.core.Links.GITHUB)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        }) {
-            Text(stringResource(R.string.made_by, "OneAboveAll1964"), style = MaterialTheme.typography.titleSmall)
-        }
-        app.ft.ui.play.ContributorCredit()
-        if (version.isNotBlank() && app.ft.BuildConfig.PLAY) {
-            // Google Play builds update only through Play, so the version does not link to other downloads.
-            Text("FT $version", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(8.dp))
-        } else if (version.isNotBlank()) {
-            TextButton(onClick = { app.ft.core.Links.openOnPhone(context, app.ft.core.Links.RELEASES) }) {
-                Text("FT $version", style = MaterialTheme.typography.labelMedium)
-            }
-        }
-    }
+    app.ft.ui.components.MadeByLine(Modifier.padding(top = 8.dp))
 }
 
 
@@ -371,14 +353,7 @@ private fun AaSetup(p: Prefs) {
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Checkbox(checked = stopOnDisconnect, onCheckedChange = null)
-        Column {
-            Text(stringResource(R.string.aa_stop_server_on_disconnect), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                stringResource(R.string.aa_stop_server_on_disconnect_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        TitleWithHelp(stringResource(R.string.aa_stop_server_on_disconnect), stringResource(R.string.aa_stop_server_on_disconnect_body))
     }
     if (installed) AaCommandSettings(p)
 }
@@ -388,8 +363,7 @@ private fun AaCommandSettings(p: Prefs) {
     val context = LocalContext.current
     var start by remember { mutableStateOf(p.aaServerStartLabel) }
     var stop by remember { mutableStateOf(p.aaServerStopLabel) }
-    Text(stringResource(R.string.aa_command_names), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.aa_command_names_body), style = MaterialTheme.typography.bodyMedium)
+    TitleWithHelp(stringResource(R.string.aa_command_names), stringResource(R.string.aa_command_names_body), style = MaterialTheme.typography.titleMedium)
     OutlinedButton(onClick = { AaInstaller.openSettings(context) }) {
         Text(stringResource(R.string.aa_open_aa))
     }
@@ -436,7 +410,7 @@ private fun PageContent(page: SettingsPage) {
                 var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().disclosure(expanded) { expanded = !expanded }.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.settings_advanced_title), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.settings_advanced_title), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
                     DisclosureArrow(expanded)
                 }
                 var showPorts by remember { mutableStateOf(false) }
@@ -479,7 +453,6 @@ private fun PageContent(page: SettingsPage) {
             }
             BluetoothCallsSetting()
             if (protocol == CarProtocol.ICCOA) {
-                Text(stringResource(R.string.iccoa_settings_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 IccoaMicrophoneGainSetting(p.iccoaMicGain) { p.iccoaMicGain = it }
             } else {
                 RememberedCarSetting(reconnectEnabled)
@@ -502,6 +475,10 @@ private fun PageContent(page: SettingsPage) {
                 detail = stringResource(R.string.vehicle_coordinate_log_about)
             ) { p.vehicleCoordinateLogging = it }
             QuietShareSetting()
+            BoolSetting(stringResource(R.string.analytics_share), p.analytics, detail = stringResource(R.string.analytics_share_about)) {
+                p.analytics = it
+                app.ft.core.Analytics.apply(it)
+            }
         }
         SettingsPage.PORTS -> {
             Text(stringResource(R.string.adv_ports), style = MaterialTheme.typography.labelLarge)
@@ -545,7 +522,7 @@ private fun RememberedCarSetting(reconnectEnabled: Boolean) {
         onDispose { p.unregisterListener(listener) }
     }
     Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.car_remembered), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.car_remembered), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleSmall)
         Text(
             if (savedAddress.isBlank()) stringResource(R.string.car_remembered_empty)
             else listOf(savedName, savedAddress).filter { it.isNotBlank() }.joinToString("\n"),
@@ -582,7 +559,7 @@ private val GUIDANCE = listOf(
 
 @Composable
 private fun TemplateSectionTitle(@StringRes title: Int) {
-    Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
@@ -592,11 +569,11 @@ private fun SoundSettings(p: Prefs, protocol: CarProtocol, showSession: Boolean 
     BoolSetting(stringResource(R.string.sound_silence_phone), p.muteWhileProjecting) { p.muteWhileProjecting = it }
     Text(stringResource(R.string.sound_music_section), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     if (protocol == CarProtocol.CARLIFE) {
-        val about = stringResource(R.string.car_audio_buffer_about)
         val advice = if (showSession) MusicBufferAdvice(p) else null
         SecondsSetting(
             title = stringResource(R.string.car_audio_buffer),
-            about = if (advice == null) about else "$about\n$advice",
+            about = stringResource(R.string.car_audio_buffer_about),
+            detail = advice,
             inputLabel = stringResource(R.string.car_audio_buffer_input),
             initial = p.carAudioBufferSeconds,
             presets = Prefs.AUDIO_BUFFER_SECONDS,
@@ -630,20 +607,10 @@ private fun MusicBufferAdvice(p: Prefs): String {
 @Composable
 private fun ControlSettings(p: Prefs) {
     BoolSetting(stringResource(R.string.car_swap_keys), p.swapTrackKeys) { p.swapTrackKeys = it }
-    Text(stringResource(R.string.wheel_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-    Text(
-        stringResource(R.string.wheel_about),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    TitleWithHelp(stringResource(R.string.wheel_title), stringResource(R.string.wheel_about), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
     WheelSetting(stringResource(R.string.wheel_next_again), p.wheelLongNext) { p.wheelLongNext = it }
     WheelSetting(stringResource(R.string.wheel_prev_again), p.wheelLongPrev) { p.wheelLongPrev = it }
-    Text(stringResource(R.string.gear_title), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-    Text(
-        stringResource(R.string.gear_about),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    TitleWithHelp(stringResource(R.string.gear_title), stringResource(R.string.gear_about), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
     GearSetting(stringResource(R.string.gear_reverse), p.gearReverse) { p.gearReverse = it }
     GearSoundSetting(stringResource(R.string.gear_reverse_sound), p.gearReverseSound, p.gearReverseLevel, { p.gearReverseSound = it }) { p.gearReverseLevel = it }
     GearSetting(stringResource(R.string.gear_park), p.gearPark) { p.gearPark = it }
@@ -662,11 +629,10 @@ private fun AndroidAutoSettings(p: Prefs, active: Boolean = true) {
         detail = stringResource(R.string.aa_cluster_navigation_body)) { p.aaClusterNavigation = it }
     BoolSetting(stringResource(R.string.aa_driving_restrictions), p.aaDrivingRestrictions,
         detail = stringResource(R.string.aa_driving_restrictions_body)) { p.aaDrivingRestrictions = it }
-    BoolSetting(stringResource(R.string.aa_show_return_button), p.aaShowReturnButton) {
+    BoolSetting(stringResource(R.string.aa_show_return_button), p.aaShowReturnButton, stringResource(R.string.aa_show_return_button_about)) {
         p.aaShowReturnButton = it
         if (active) CarStyles.reload()
     }
-    Text(stringResource(R.string.aa_show_return_button_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     BoolSetting(stringResource(R.string.aa_match_car), p.aaMatchCar) { p.aaMatchCar = it }
     BoolSetting(stringResource(R.string.aa_controls_left), p.aaControlsLeft) { p.aaControlsLeft = it }
     IntSetting(stringResource(R.string.aa_port), p.aaPort) { p.aaPort = it }
@@ -676,9 +642,9 @@ private fun AndroidAutoSettings(p: Prefs, active: Boolean = true) {
     PickSetting(
         stringResource(R.string.aa_fps),
         listOf(Option("30"), Option("60")),
-        if (fps == 60) 1 else 0
+        if (fps == 60) 1 else 0,
+        about = stringResource(R.string.aa_fps_body)
     ) { index -> fps = if (index == 1) 60 else 30; p.aaFps = fps }
-    Text(stringResource(R.string.aa_fps_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     IntSetting(stringResource(R.string.aa_density), p.aaDensity) { p.aaDensity = it }
 }
 
@@ -696,7 +662,6 @@ private fun GuidanceSetting(p: Prefs, active: Boolean) {
         p.guidanceMode = value
         if (active) CarAudioBus.guidance = value
     }
-    Text(stringResource(GUIDANCE[chosen].third), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /**
@@ -792,11 +757,8 @@ private fun TextSetting(label: String, initial: String, onChange: (String) -> Un
 @Composable
 internal fun BoolSetting(label: String, initial: Boolean, detail: String? = null, onChange: (Boolean) -> Unit) {
     var on by remember(initial) { mutableStateOf(initial) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        TitleWithHelp(label, detail, Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         Switch(checked = on, onCheckedChange = { on = it; onChange(it) })
     }
@@ -876,8 +838,8 @@ private fun PictureSettings(p: Prefs = FTApp.instance.prefs, showSession: Boolea
             saved?.takeIf { it.settingsKey == p.videoSettingsKey })
     }
     val defaults = size == VideoPlans.SIZE_CAR && fps == 0 && rate == VideoPlans.DEFAULT_BITRATE && p.videoMinFps == 0 && floor == DEFAULT_FLOOR && !savePower
-    if (showSession) Text(
-        stringResource(if (defaults) R.string.picture_defaults_body else R.string.picture_changed_body),
+    if (showSession && !defaults) Text(
+        stringResource(R.string.picture_changed_body),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -937,13 +899,13 @@ private fun PictureSettings(p: Prefs = FTApp.instance.prefs, showSession: Boolea
 private fun VideoStatus(current: VideoPlan?, saved: VideoProfile?) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.picture_stream_now), style = MaterialTheme.typography.titleSmall)
+            TitleWithHelp(stringResource(R.string.picture_stream_now), stringResource(R.string.picture_stream_note), style = MaterialTheme.typography.titleSmall)
             Text(if (current != null) videoSummary(current) else stringResource(R.string.picture_stream_inactive))
             if (current != null && current == saved?.plan) {
                 Text(stringResource(R.string.picture_stream_using_saved), color = MaterialTheme.colorScheme.primary)
             } else {
                 HorizontalDivider()
-                Text(stringResource(R.string.picture_stream_saved), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.picture_stream_saved), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleSmall)
                 Text(if (saved != null) videoSummary(saved.plan) else stringResource(R.string.picture_stream_unsaved))
             }
             if (saved != null) {
@@ -951,8 +913,6 @@ private fun VideoStatus(current: VideoPlan?, saved: VideoProfile?) {
                     stringResource(if (saved.automaticSize) R.string.choice_auto else R.string.picture_stream_manual),
                     stringResource(if (saved.automaticFps) R.string.choice_auto else R.string.picture_stream_manual)))
             }
-            Text(stringResource(R.string.picture_stream_note), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

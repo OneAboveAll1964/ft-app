@@ -1,11 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="cars_title">我的车辆</string>
-    <string name="cars_backup_about">为所选车辆保存或恢复设置。完整备份可在「常规设置」中找到。</string>
     <string name="cars_backup_full_in_general">请在「常规设置 → 备份」中恢复此完整备份。</string>
     <string name="cars_backup_idle">恢复设置前，请断开连接并保持当前车辆为选中状态。</string>
     <string name="cars_my_car">我的车</string>
-    <string name="cars_about">为每辆车单独保存连接、画面、声音和车机界面设置。</string>
     <string name="cars_add">添加车辆</string>
     <string name="cars_selected">已选中</string>
     <string name="cars_profile">车辆配置</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">编辑车辆</string>
     <string name="cars_save">保存</string>
     <string name="cars_create">创建车辆</string>
-    <string name="cars_name_required">请输入车辆名称</string>
     <string name="cars_connection">连接</string>
     <string name="cars_protocol">协议</string>
     <string name="cars_protocol_carlife">百度 CarLife</string>
@@ -27,7 +24,6 @@
     <string name="cars_iccoa_transport">ICCOA 使用无线连接。此车的 CarLife 连接方式仍会保留。</string>
     <string name="cars_autoconnect">自动连接</string>
     <string name="cars_settings">车辆设置</string>
-    <string name="cars_selected_about">改动会应用于此车辆并自动保存。</string>
     <string name="cars_unselected_about">你可以在这里编辑车辆配置和连接设置。选择此车辆后可打开其他设置。</string>
     <string name="cars_select">选择车辆</string>
     <string name="cars_connect">连接</string>

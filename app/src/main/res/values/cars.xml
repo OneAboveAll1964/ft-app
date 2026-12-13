@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">My cars</string>
-    <string name="cars_backup_about">Save or restore the selected car’s settings. Find the full backup under General settings.</string>
     <string name="cars_backup_full_in_general">Open Backup under General settings to restore this full backup.</string>
     <string name="cars_backup_idle">Disconnect and keep the same car selected before restoring settings.</string>
     <string name="cars_my_car">My car</string>
-    <string name="cars_about">Keep connection, picture, sound and car screen settings for each car.</string>
     <string name="cars_add">Add car</string>
     <string name="cars_selected">Selected</string>
     <string name="cars_profile">Car profile</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">Edit car</string>
     <string name="cars_save">Save</string>
     <string name="cars_create">Create car</string>
-    <string name="cars_name_required">Enter a car name</string>
     <string name="cars_connection">Connection</string>
     <string name="cars_protocol">Protocol</string>
     <string name="cars_protocol_carlife">Baidu CarLife</string>
@@ -24,11 +21,10 @@
     <string name="cars_transport_direct">Wi-Fi + Bluetooth</string>
     <string name="cars_transport_usb">USB cable</string>
     <string name="cars_transport_wireless">Wireless</string>
-    <string name="cars_iccoa_transport">ICCOA uses a wireless connection. The CarLife connection method is kept for this car.</string>
+    <string name="cars_iccoa_transport">ICCOA is always wireless.</string>
     <string name="cars_autoconnect">Connect automatically</string>
     <string name="cars_settings">Car settings</string>
-    <string name="cars_selected_about">Changes apply to this car and are saved automatically.</string>
-    <string name="cars_unselected_about">You can edit the profile and its connection settings here. Select this car to open the other settings.</string>
+    <string name="cars_unselected_about">Select this car to change its other settings.</string>
     <string name="cars_select">Select car</string>
     <string name="cars_connect">Connect</string>
     <string name="cars_select_connect">Select and connect</string>
@@ -38,7 +34,7 @@
     <string name="cars_delete_last">Keep at least one car. Add another car before deleting this one.</string>
     <string name="cars_delete_selected">Select another car before deleting this one.</string>
     <string name="cars_locked_title">Connection is active</string>
-    <string name="cars_locked_about">Disconnect before adding, selecting or deleting a car. This keeps the current connection settings together.</string>
+    <string name="cars_locked_about">Disconnect first to add, select or delete a car.</string>
     <string name="cars_disconnect">Disconnect</string>
     <string name="cars_operation_failed">The car could not be changed. Disconnect and try again.</string>
     <string name="cars_model_rav4_xa50">Toyota RAV4 XA50</string>

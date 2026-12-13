@@ -1,5 +1,7 @@
 package app.ft
 
+import app.ft.core.Updater
+import app.ft.ui.components.UpdateDialog
 import app.ft.ui.play.PermissionsDisclosure
 import app.ft.core.LocalGlassPhoneUi
 import androidx.compose.ui.unit.sp
@@ -168,6 +170,7 @@ open class MainActivity : ComponentActivity() {
         requestRuntimePermissions()
         handleIntent(intent)
         if (app.prefs.autoConnect) CarConnection.startAuto(this)
+        Updater.autoCheck(this)
         setContent {
             val exitRequest = exitState.request
             LaunchedEffect(exitRequest) {
@@ -201,6 +204,7 @@ open class MainActivity : ComponentActivity() {
                             if (exitState.request == null) exitState.request = CarConnection.shutDownForExit(this)
                         }
                     )
+                    UpdateDialog()
                     if (exitRequest != null) {
                         AlertDialog(
                             onDismissRequest = {},
@@ -222,6 +226,11 @@ open class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
         window.isNavigationBarContrastEnforced = false
         window.isStatusBarContrastEnforced = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Updater.resume(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -333,6 +342,13 @@ private fun FTRootContent(onOpenAccessibility: () -> Unit, onOpenOverlay: () -> 
     val inPage = screen == Screen.SETTINGS && settingsPage != null
     val inCar = screen == Screen.CARS && carPage != null
     val inSub = inPage || inCar
+    androidx.compose.runtime.LaunchedEffect(screen, settingsPage, carPage) {
+        app.ft.core.Analytics.screen(when {
+            screen == Screen.SETTINGS && settingsPage != null -> "settings_" + settingsPage!!.name
+            screen == Screen.CARS && carPage != null -> "car_profile"
+            else -> screen.name
+        })
+    }
     fun back() {
         if (inPage) {
             screen = settingsOrigin

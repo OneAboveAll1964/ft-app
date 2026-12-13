@@ -1,6 +1,8 @@
 package app.ft.ui.play
 
 import android.content.Intent
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,27 +130,8 @@ private val allExplained = listOf(
 @Composable
 private fun Reason(@StringRes title: Int, @StringRes why: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleSmall)
         Text(stringResource(why), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-fun ContributorCredit() {
-    val context = LocalContext.current
-    TextButton(
-        onClick = { Links.openOnPhone(context, Links.CONTRIBUTOR) },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                stringResource(R.string.about_development_help),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Text("Nikolay Kulikov (@mykolaq)", style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
-        }
     }
 }
 
@@ -175,7 +158,7 @@ fun AboutSettings() {
     FilledTonalButton(onClick = { open(PlayLinks.PRIVACY) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_privacy)) }
     OutlinedButton(onClick = { open(PlayLinks.SOURCE) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_source)) }
     OutlinedButton(onClick = { open(PlayLinks.LICENSE) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.about_license)) }
-    ContributorCredit()
+    app.ft.ui.components.MadeByLine(showVersion = false)
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
     Text(stringResource(R.string.about_permissions_title), style = MaterialTheme.typography.labelLarge)
     allExplained.forEach { (title, why) -> Reason(title, why) }

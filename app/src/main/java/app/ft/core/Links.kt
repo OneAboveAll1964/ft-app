@@ -10,7 +10,7 @@ import android.view.Display
 object Links {
     const val GITHUB = "https://github.com/OneAboveAll1964"
     const val CONTRIBUTOR = "https://github.com/mykolaq"
-    const val RELEASES = "https://github.com/mykolaq/ft-app/releases"
+    const val RELEASES = "https://github.com/OneAboveAll1964/ft-app/releases"
     const val NEW_ISSUE = "https://github.com/OneAboveAll1964/ft-app/issues/new"
 
     /**

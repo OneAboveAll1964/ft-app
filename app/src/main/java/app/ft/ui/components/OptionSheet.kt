@@ -313,7 +313,7 @@ data class Option(val label: String, val detail: String? = null, val icon: Image
  * chevron arrow.
  */
 @Composable
-fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detail: String? = null, help: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
         modifier
             .fillMaxWidth()
@@ -324,7 +324,7 @@ fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detai
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            TitleWithHelp(title, help)
             Text(
                 value,
                 style = MaterialTheme.typography.bodyMedium,
@@ -345,11 +345,11 @@ fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, detai
  * Setting row paired with a modal [OptionSheet] picker for selecting one item from [options].
  */
 @Composable
-fun PickSetting(title: String, options: List<Option>, chosen: Int, modifier: Modifier = Modifier, about: String? = null, onPick: (Int) -> Unit) {
+fun PickSetting(title: String, options: List<Option>, chosen: Int, modifier: Modifier = Modifier, about: String? = null, detail: String? = null, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OptionRow(title, options.getOrNull(chosen)?.label.orEmpty(), modifier) { open = true }
+    OptionRow(title, options.getOrNull(chosen)?.label.orEmpty(), modifier, detail = detail, help = about) { open = true }
     if (open) {
-        OptionSheet(title, options, chosen, about = about, onDismiss = { open = false }) { index ->
+        OptionSheet(title, options, chosen, onDismiss = { open = false }) { index ->
             onPick(index)
         }
     }
@@ -371,7 +371,7 @@ fun OptionSheet(
     PickerSheet(onDismiss) { close ->
         Localized {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
                 if (about != null) {
                     Text(
                         about,
@@ -420,7 +420,7 @@ fun ListSheet(title: String, onDismiss: () -> Unit, header: (@Composable () -> U
     PickerSheet(onDismiss) { close ->
         Localized {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.size(8.dp))
                 header?.invoke()
                 Box(Modifier.weight(1f, fill = false)) {
@@ -474,7 +474,7 @@ fun AppChecklist(chosen: Set<String>, onDismiss: () -> Unit, onChange: (Set<Stri
             ) {
                 Checkbox(checked = on, onCheckedChange = null)
                 Spacer(Modifier.width(16.dp))
-                Text(app.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(app.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe)
             }
         }
     }

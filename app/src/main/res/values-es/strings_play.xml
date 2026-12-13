@@ -1,25 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="play_perm_title">Antes de que FT solicite permisos</string>
-    <string name="play_perm_intro">FT muestra tu teléfono en la pantalla del coche. Android te pedirá los siguientes permisos. FT no usa cuentas, publicidad ni analíticas. Los datos que utiliza se quedan en tu teléfono.</string>
+    <string name="play_perm_intro">FT muestra tu teléfono en la pantalla del coche. Ahora Android te pedirá los siguientes permisos. FT no tiene cuentas ni anuncios y solo envía estadísticas de uso anónimas, que puedes desactivar en Ajustes.</string>
     <string name="play_perm_more">Puedes cambiar los permisos en cualquier momento en los ajustes de Android. En Ajustes → Acerca de FT se explica cada permiso.</string>
     <string name="play_perm_continue">Continuar</string>
     <string name="play_perm_later">Ahora no</string>
     <string name="play_touch_title">Permitir que la pantalla táctil del coche controle tu teléfono</string>
     <string name="play_touch_body">FT usa un servicio de accesibilidad llamado «FT — Control táctil en el coche». Cuando ves la pantalla del teléfono o una de sus aplicaciones en el coche, el servicio transmite al teléfono los toques y deslizamientos en la pantalla del coche. También permite usar los botones del coche para volver atrás, ir al inicio, ver aplicaciones recientes y abrir las notificaciones.\n\nPara ello, el servicio puede realizar gestos y ver qué ventana está en pantalla. FT solo lo usa mientras se muestra el teléfono en el coche. No recopila, almacena ni comparte el contenido de tu pantalla. Ningún dato sale del teléfono.\n\nPuedes desactivarlo en cualquier momento en los ajustes de accesibilidad de Android.</string>
     <string name="play_starter_title">Permitir que FT inicie el servidor de la unidad principal de Android Auto</string>
-    <string name="play_starter_body">Android Auto solo se conecta a FT mientras su «servidor de la unidad principal» está activo. Android lo desactiva al reiniciar el teléfono o actualizar Android Auto. Un servicio de accesibilidad independiente llamado «FT — Servidor de Android Auto» puede volver a activarlo por ti.\n\nCuando inicias Android Auto desde FT, el servicio abre los ajustes de Android Auto, lee esa pantalla para buscar «Iniciar servidor de la unidad principal», selecciona la opción y vuelve a FT. Solo funciona en la aplicación Android Auto, cuando lo solicitas y durante un máximo de ocho segundos. No puede realizar gestos. No recopila, almacena ni comparte lo que lee. Ningún dato sale del teléfono.\n\nPuedes desactivarlo en cualquier momento en los ajustes de accesibilidad de Android.</string>
+    <string name="play_starter_body">Android Auto solo se conecta a FT mientras su «servidor de la unidad principal» está activo. Android lo desactiva al reiniciar el teléfono o actualizar Android Auto. Un servicio de accesibilidad independiente llamado «FT — Servidor de Android Auto» puede volver a activarlo por ti.\n\nCuando inicias Android Auto desde FT, o justo antes de que FT se conecte a tu coche si «Iniciar el servidor de Android Auto antes de conectar» está activado (lo está de forma predeterminada), el servicio abre los ajustes de Android Auto, lee esa pantalla para buscar «Iniciar servidor de la unidad principal», selecciona la opción y vuelve a FT. Solo funciona en la aplicación Android Auto y durante un máximo de ocho segundos cada vez. No puede realizar gestos. No recopila, almacena ni comparte lo que lee. Ningún dato sale del teléfono.\n\nPuedes desactivarlo en cualquier momento en los ajustes de accesibilidad de Android.</string>
     <string name="play_disclosure_agree">Aceptar y abrir ajustes</string>
     <string name="play_disclosure_decline">No, gracias</string>
     <string name="settings_about_title">Acerca de FT</string>
-    <string name="settings_about_about">Versión, política de privacidad y motivo de cada permiso solicitado por FT</string>
+    <string name="settings_about_about">Versión, privacidad, permisos</string>
     <string name="about_version">Versión %1$s (%2$d)</string>
     <string name="about_edition">Edición de Google Play</string>
     <string name="about_privacy">Política de privacidad</string>
     <string name="about_source">Código fuente</string>
     <string name="about_license">Licencia: Apache 2.0</string>
-    <string name="about_development_help">Colaboración en el desarrollo</string>
-    <string name="about_data">FT no usa cuentas, publicidad ni analíticas. Los ajustes, registros y perfiles de coche se guardan en el teléfono. El widget del tiempo envía una ubicación aproximada a Open-Meteo para obtener el pronóstico. Los informes de diagnóstico solo salen del teléfono cuando decides compartirlos.</string>
+    <string name="about_data">FT no tiene cuentas ni anuncios. Envía estadísticas de uso anónimas a Google Analytics, que puedes desactivar en Ajustes. Tus ajustes, registros y perfiles de coche se quedan en el teléfono. El widget del tiempo envía una ubicación aproximada a Open-Meteo. Un informe de diagnóstico solo sale del teléfono cuando lo compartes.</string>
     <string name="about_permissions_title">Permisos y motivos por los que FT los solicita</string>
     <string name="about_review_permissions">Revisar permisos</string>
     <string name="about_trademarks">FT es una aplicación independiente sin afiliación ni respaldo de Google, Baidu, Huawei o Toyota. Android Auto es una marca comercial de Google LLC. CarLife es una marca comercial de Baidu.</string>

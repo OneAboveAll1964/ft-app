@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">سیستەمێ ترومبێلێ</string>
+    <string name="car_protocol_about">ئەو سیستەمێ شاشەیا ترومبێلا تە نیشان ددەت هەلبژێرە. گوهۆڕینا وی گرێدانێ ژ نوی ڤە دەست پێ دکەت.</string>
+    <string name="iccoa_experimental_body">ICCOA Carlink ل سەر ترومبێلێ ڤەکە و ل خوارێ هەلبژێرە. Bluetooth، Wi-Fi و جه ڤەکری بهێلە.</string>
+    <string name="iccoa_device_help">ترومبێلا خۆ هەلبژێرە. دبیت ئامیرێن دی یێن Bluetooth ژی دیار ببن.</string>
+    <string name="iccoa_pin_help">ئەو کۆدێ ل سەر شاشەیا ترومبێلێ، دگەل وان سفران یێن د دەستپێکێ دا.</string>
+    <string name="iccoa_connected_help">گرێدا. FT دێ ل سەر ترومبێلێ دیار بیت. ئەگەر Android داخوازا پارڤەکرنا شاشێ کر، «هەمی شاشێ» هەلبژێرە.</string>
+    <string name="bluetooth_calls_projection_only">پەیوەندیێن تەلەفۆنێ گرێدای نینن. د رێکخستنێن Bluetooth دا، ترومبێلا خۆ هەلبژێرە و «پەیوەندیێن تەلەفۆنێ» ڤەکە.</string>
+    <string name="bluetooth_calls_about">پەیوەندیێن تەلەفۆنێ Bluetooth ب کار دئینن، ب جودا ژ ICCOA. د رێکخستنێن Bluetooth دا، ترومبێلا خۆ هەلبژێرە و «پەیوەندیێن تەلەفۆنێ» ڤەکە.</string>
 </resources>

@@ -58,25 +58,15 @@ fun LookSettings() {
             }
         }
     }
-    Text(stringResource(R.string.look_theme), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    app.ft.ui.components.TitleWithHelp(stringResource(R.string.look_theme), stringResource(R.string.look_note), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge)
     val modes = listOf(Looks.AUTO to R.string.look_theme_auto, Looks.LIGHT to R.string.look_theme_light, Looks.DARK to R.string.look_theme_dark)
     ChoiceStrip(
         labels = modes.map { stringResource(it.second) },
         selectedIndex = modes.indexOfFirst { it.first == mode }
     ) { Looks.set(modes[it].first) }
-    Text(
-        stringResource(R.string.look_note),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val context = LocalContext.current
         Text(stringResource(R.string.tile_add), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
-        Text(
-            stringResource(R.string.tile_add_about),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         FilledTonalButton(onClick = { FtTile.offer(context) }) { Text(stringResource(R.string.tile_add_do)) }
     }
 }

@@ -29,11 +29,12 @@ import app.ft.ui.theme.Localized
 @Composable
 internal fun SecondsSetting(
     title: String,
-    about: String,
+    about: String?,
     inputLabel: String,
     initial: Int,
     presets: List<Int>,
     range: IntRange,
+    detail: String? = null,
     onChange: (Int) -> Unit
 ) {
     var current by remember(initial) { mutableIntStateOf(initial) }
@@ -42,7 +43,7 @@ internal fun SecondsSetting(
     val custom = if (preset < 0) stringResource(R.string.car_join_timeout_custom_value, current)
         else stringResource(R.string.car_join_timeout_custom)
     val options = listOf(Option(custom)) + presets.map { Option(stringResource(R.string.car_join_timeout_seconds, it)) }
-    PickSetting(title, options, preset + 1, about = about) { index ->
+    PickSetting(title, options, preset + 1, about = about, detail = detail) { index ->
         if (index == 0) {
             editing = true
         } else {

@@ -1,6 +1,8 @@
 package app.ft.ui.settings
 
 import android.content.ClipData
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -153,12 +155,7 @@ fun SuperCastSettings() {
     }
 
     if (!onCar) {
-        BoolSetting(stringResource(R.string.apps_car_size), prefs.carSizedApps) { prefs.carSizedApps = it }
-        Text(
-            stringResource(R.string.apps_car_size_about),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        BoolSetting(stringResource(R.string.apps_car_size), prefs.carSizedApps, stringResource(R.string.apps_car_size_about)) { prefs.carSizedApps = it }
         return
     }
 
@@ -178,8 +175,7 @@ fun SuperCastSettings() {
     var picking by remember { mutableStateOf(false) }
     OptionRow(
         stringResource(R.string.supercast_which_apps),
-        if (chosen.isEmpty()) stringResource(R.string.supercast_all_apps) else stringResource(R.string.supercast_some_apps, chosen.size),
-        detail = stringResource(R.string.supercast_which_about)
+        if (chosen.isEmpty()) stringResource(R.string.supercast_all_apps) else stringResource(R.string.supercast_some_apps, chosen.size)
     ) { picking = true }
     if (picking) {
         AppChecklist(chosen, onDismiss = { picking = false }) { now ->
@@ -343,7 +339,7 @@ private fun Way(
         Column {
             Row(Modifier.fillMaxWidth().disclosure(open == index, onOpen).padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 DisclosureArrow(open == index)
             }
             AnimatedVisibility(visible = open == index) {

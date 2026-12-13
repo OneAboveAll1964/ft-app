@@ -1,6 +1,7 @@
 package app.ft.ui.components
 
 import android.Manifest
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -85,7 +86,7 @@ fun BluetoothCallsSetting(
                     disconnected -> R.string.bluetooth_calls_not_connected
                     attention -> R.string.bluetooth_calls_not_checked
                     else -> R.string.bluetooth_calls_title
-                }), style = MaterialTheme.typography.titleMedium)
+                }), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
             }
             Text(when (state.status) {
                 BluetoothCallsStatus.CHECKING -> stringResource(R.string.bluetooth_calls_checking)

@@ -27,11 +27,6 @@ internal fun CarProtocol.example(): String = stringResource(
 internal fun CarProtocolSetting(): CarProtocol {
     val context = LocalContext.current
     val protocol = rememberCarProtocol()
-    Text(
-        stringResource(R.string.ft_protocol_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
     PickSetting(
         title = stringResource(R.string.car_protocol),
         options = listOf(

@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">System samochodu</string>
-    <string name="car_protocol_about">Wybierz system widoczny na ekranie auta. Jeśli FT jest włączone, zmiana uruchomi połączenie ponownie.</string>
+    <string name="car_protocol_about">Wybierz system widoczny na ekranie auta. Zmiana uruchamia połączenie ponownie.</string>
     <string name="iccoa_title">ICCOA Carlink (eksperymentalny)</string>
     <string name="iccoa_home_setup">Otwórz ICCOA Carlink w aucie, a następnie wybierz auto poniżej.</string>
-    <string name="iccoa_settings_about">Połączenie bezprzewodowe przez Bluetooth i Wi-Fi. Wyszukaj auto i wpisz jego kod na karcie Start.</string>
     <string name="iccoa_experimental">Eksperymentalna projekcja bezprzewodowa</string>
-    <string name="iccoa_experimental_body">Otwórz ICCOA Carlink w aucie i połącz się z nim poniżej. Pozostaw włączone Bluetooth, Wi-Fi i lokalizację. Android może poprosić o połączenie z Wi-Fi auta.</string>
+    <string name="iccoa_experimental_body">Otwórz ICCOA Carlink w aucie i wybierz je poniżej. Pozostaw włączone Bluetooth, Wi-Fi i lokalizację.</string>
     <string name="iccoa_ready">Można nawiązać połączenie</string>
     <string name="iccoa_scanning">Wyszukiwanie auta — do 60 sekund</string>
     <string name="iccoa_scan_complete">Wyszukiwanie zakończone — wybierz auto poniżej</string>
@@ -21,7 +20,7 @@
     <string name="iccoa_scan_again">Szukaj ponownie</string>
     <string name="iccoa_device_count">Urządzenia w pobliżu: %1$d</string>
     <string name="iccoa_report">Wyślij raport do programisty →</string>
-    <string name="iccoa_device_help">Wybierz auto, gdy na jego ekranie jest otwarty ICCOA Carlink. Na liście mogą pojawić się też inne urządzenia Bluetooth w pobliżu.</string>
+    <string name="iccoa_device_help">Wybierz swoje auto. Mogą się też pojawić inne urządzenia Bluetooth.</string>
     <string name="iccoa_unnamed">Urządzenie bez nazwy</string>
     <string name="iccoa_hint">Możliwe urządzenie Carlink</string>
     <string name="iccoa_inspect">Sprawdź usługi</string>
@@ -29,21 +28,21 @@
     <string name="iccoa_disconnect">Rozłącz</string>
     <string name="iccoa_cancel">Anuluj połączenie</string>
     <string name="iccoa_pin">6-cyfrowy kod auta</string>
-    <string name="iccoa_pin_help">Wpisz aktualny sześciocyfrowy kod z ekranu auta, również zera na początku.</string>
+    <string name="iccoa_pin_help">Kod z ekranu auta, razem z zerami na początku.</string>
     <string name="iccoa_submit_pin">Potwierdź kod</string>
-    <string name="iccoa_connected_help">Połączenie gotowe. Poczekaj na FT na ekranie auta. Jeśli Android poprosi o udostępnienie ekranu w celu przesyłania dźwięku lub obrazu telefonu, wybierz cały ekran i potwierdź.</string>
+    <string name="iccoa_connected_help">Połączono. FT pojawi się w aucie. Jeśli Android poprosi o udostępnienie ekranu, wybierz Cały ekran.</string>
     <string name="bluetooth_calls_title">Rozmowy przez Bluetooth</string>
     <string name="bluetooth_calls_checking">Sprawdzanie połączenia do rozmów…</string>
     <string name="bluetooth_calls_connected">Połączono do rozmów: %1$s</string>
     <string name="bluetooth_calls_disconnected">Profil rozmów Bluetooth (HFP) nie jest połączony.</string>
     <string name="bluetooth_calls_not_connected">Rozmowy przez zestaw auta są niedostępne</string>
     <string name="bluetooth_calls_not_checked">Nie zweryfikowano połączenia do rozmów</string>
-    <string name="bluetooth_calls_projection_only">Projekcja ICCOA działa, ale rozmowy przez zestaw auta są niedostępne. W ustawieniach Bluetooth wybierz auto i włącz połączenia telefoniczne (HFP).</string>
+    <string name="bluetooth_calls_projection_only">Rozmowy nie są połączone. W ustawieniach Bluetooth wybierz auto i włącz Połączenia telefoniczne.</string>
     <string name="bluetooth_calls_connect_help">Aby słyszeć rozmowy w aucie, wybierz je w ustawieniach Bluetooth i włącz połączenia telefoniczne (HFP).</string>
     <string name="bluetooth_calls_off">Bluetooth jest wyłączony</string>
     <string name="bluetooth_calls_permission">Zezwól FT na dostęp do urządzeń w pobliżu, aby sprawdzić połączenie do rozmów.</string>
     <string name="bluetooth_calls_unavailable">Nie udało się sprawdzić połączenia do rozmów. Sprawdź je w ustawieniach Bluetooth.</string>
-    <string name="bluetooth_calls_about">Dźwięk rozmów jest przesyłany przez Bluetooth niezależnie od ICCOA. W ustawieniach Bluetooth wybierz auto i włącz połączenia telefoniczne. Upewnij się, że widoczne tu urządzenie to Twoje auto.</string>
+    <string name="bluetooth_calls_about">Rozmowy idą przez Bluetooth, niezależnie od ICCOA. W ustawieniach Bluetooth wybierz auto i włącz Połączenia telefoniczne.</string>
     <string name="bluetooth_calls_settings">Ustawienia Bluetooth</string>
     <string name="bluetooth_calls_allow">Zezwól na sprawdzenie połączenia</string>
 </resources>

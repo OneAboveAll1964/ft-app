@@ -1,6 +1,8 @@
 package app.ft.ui.settings
 
 import android.Manifest
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothManager
@@ -140,7 +142,7 @@ internal fun CarBluetoothCompanionSetting(prefs: Prefs, confirmedAddress: String
     val wrongCar = association != null && confirmedAddress.isNotBlank() &&
         !confirmedAddress.equals(linkedAddress, ignoreCase = true)
     Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.car_bt_companion_title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.car_bt_companion_title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleSmall)
         Text(
             stringResource(message ?: when {
                 wrongCar -> R.string.car_bt_companion_mismatch

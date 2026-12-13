@@ -1,6 +1,8 @@
 package app.ft.ui.home
 
 import android.Manifest
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -124,7 +126,7 @@ internal fun IccoaConnectionControls(state: IccoaState, actions: IccoaConnection
         IccoaPhase.FAILED -> R.string.iccoa_failed
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.iccoa_experimental_body))
+        if (!state.connected) Text(stringResource(R.string.iccoa_experimental_body))
         Text(state.status.ifBlank { stringResource(phase) }, style = MaterialTheme.typography.titleMedium)
         if (!wifiEnabled && !state.connected) {
             val wifiOff = stringResource(R.string.connection_wifi_off)
@@ -216,7 +218,7 @@ internal fun LazyListScope.iccoaDevices(state: IccoaState, showAll: Boolean, wif
             val canConnect = wifiEnabled && state.running && scan.phase != IccoaPhase.INSPECTING && peer.connectable
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(peer.name.ifBlank { stringResource(R.string.iccoa_unnamed) }, style = MaterialTheme.typography.titleMedium)
+                    Text(peer.name.ifBlank { stringResource(R.string.iccoa_unnamed) }, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
                     var details by rememberSaveable(peer.address) { mutableStateOf(false) }
                     if (peer.hint) Text(stringResource(R.string.iccoa_hint), style = MaterialTheme.typography.bodySmall)
                     if (scan.inspected == peer.address && scan.phase == IccoaPhase.GATT_COMPLETE) Text(stringResource(R.string.iccoa_inspect_complete))

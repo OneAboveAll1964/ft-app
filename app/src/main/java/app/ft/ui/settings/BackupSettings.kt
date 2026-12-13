@@ -1,6 +1,8 @@
 package app.ft.ui.settings
 
 import android.content.Intent
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -122,7 +124,6 @@ fun BackupSettings() {
         ).show()
     }
 
-    Text(stringResource(R.string.backup_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { saveAll.launch("FT-all-cars-backup.json") }) { Text(stringResource(R.string.backup_save_all)) }
         TextButton(onClick = {
@@ -131,8 +132,7 @@ fun BackupSettings() {
         }) { Text(stringResource(R.string.backup_load)) }
     }
 
-    Text(stringResource(R.string.backup_auto_title), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.backup_auto_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(R.string.backup_auto_title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val intervals = listOf(
             Prefs.AUTO_BACKUP_OFF to R.string.backup_interval_off,
@@ -155,7 +155,7 @@ fun BackupSettings() {
     OptionRow(
         title = stringResource(R.string.backup_saf_folder_title),
         value = if (safFolderName.isNotBlank()) safFolderName else stringResource(R.string.backup_saf_folder_none),
-        detail = stringResource(R.string.backup_saf_folder_about),
+        help = stringResource(R.string.backup_saf_folder_about),
         onClick = { safFolderLauncher.launch(null) }
     )
     if (safFolderName.isNotBlank()) {
@@ -279,7 +279,6 @@ fun VehicleBackupSettings() {
         ).show()
     }
 
-    Text(stringResource(R.string.cars_backup_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { save.launch("FT-settings.json") }) { Text(stringResource(R.string.backup_save)) }
         TextButton(onClick = {
@@ -288,7 +287,7 @@ fun VehicleBackupSettings() {
         }) { Text(stringResource(R.string.backup_load)) }
     }
 
-    Text(stringResource(R.string.backup_look_about), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    app.ft.ui.components.TitleWithHelp(stringResource(R.string.backup_look_title), stringResource(R.string.backup_look_about), style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { showCode = true }) { Text(stringResource(R.string.backup_show_code)) }
         TextButton(onClick = { pasting = true }) { Text(stringResource(R.string.backup_paste_code)) }

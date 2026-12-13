@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">Moje auta</string>
-    <string name="cars_backup_about">Zapisz lub przywróć ustawienia wybranego auta. Pełną kopię znajdziesz w ustawieniach ogólnych.</string>
     <string name="cars_backup_full_in_general">Aby przywrócić pełną kopię, otwórz Kopię zapasową w ustawieniach ogólnych.</string>
     <string name="cars_backup_idle">Przed przywróceniem ustawień rozłącz się i pozostaw wybrane to samo auto.</string>
     <string name="cars_my_car">Moje auto</string>
-    <string name="cars_about">Zachowaj osobne ustawienia połączenia, obrazu, dźwięku i ekranu dla każdego auta.</string>
     <string name="cars_add">Dodaj auto</string>
     <string name="cars_selected">Wybrane</string>
     <string name="cars_profile">Profil auta</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">Edytuj auto</string>
     <string name="cars_save">Zapisz</string>
     <string name="cars_create">Utwórz profil auta</string>
-    <string name="cars_name_required">Wpisz nazwę auta</string>
     <string name="cars_connection">Połączenie</string>
     <string name="cars_protocol">Protokół</string>
     <string name="cars_protocol_carlife">Baidu CarLife</string>
@@ -27,7 +24,6 @@
     <string name="cars_iccoa_transport">ICCOA działa bezprzewodowo. FT zachowa sposób połączenia CarLife dla tego auta.</string>
     <string name="cars_autoconnect">Łącz automatycznie</string>
     <string name="cars_settings">Ustawienia auta</string>
-    <string name="cars_selected_about">Zmiany dotyczą tego auta i zapisują się automatycznie.</string>
     <string name="cars_unselected_about">Tutaj możesz zmienić profil i ustawienia połączenia. Wybierz to auto, aby otworzyć pozostałe ustawienia.</string>
     <string name="cars_select">Wybierz auto</string>
     <string name="cars_connect">Połącz</string>

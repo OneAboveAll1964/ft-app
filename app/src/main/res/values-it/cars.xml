@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">Le mie auto</string>
-    <string name="cars_backup_about">Salva o ripristina le impostazioni dell’auto selezionata. Il backup completo si trova nelle impostazioni generali.</string>
     <string name="cars_backup_full_in_general">Per ripristinare questo backup completo, apri Backup nelle impostazioni generali.</string>
     <string name="cars_backup_idle">Prima del ripristino, disconnettiti e lascia selezionata la stessa auto.</string>
     <string name="cars_my_car">La mia auto</string>
-    <string name="cars_about">Salva separatamente per ogni auto le impostazioni di connessione, immagine, audio e schermo.</string>
     <string name="cars_add">Aggiungi auto</string>
     <string name="cars_selected">Selezionata</string>
     <string name="cars_profile">Profilo auto</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">Modifica auto</string>
     <string name="cars_save">Salva</string>
     <string name="cars_create">Crea auto</string>
-    <string name="cars_name_required">Inserisci il nome dell’auto</string>
     <string name="cars_connection">Connessione</string>
     <string name="cars_protocol">Protocollo</string>
     <string name="cars_protocol_carlife">Baidu CarLife</string>
@@ -27,7 +24,6 @@
     <string name="cars_iccoa_transport">ICCOA usa una connessione wireless. Il metodo di connessione CarLife resta memorizzato per questa auto.</string>
     <string name="cars_autoconnect">Connetti automaticamente</string>
     <string name="cars_settings">Impostazioni auto</string>
-    <string name="cars_selected_about">Le modifiche valgono per questa auto e si salvano automaticamente.</string>
     <string name="cars_unselected_about">Qui puoi modificare il profilo e la connessione. Per accedere alle altre impostazioni, seleziona questa auto.</string>
     <string name="cars_select">Seleziona auto</string>
     <string name="cars_connect">Connetti</string>

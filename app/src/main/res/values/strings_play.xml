@@ -2,7 +2,7 @@
 <resources>
     <!-- Shown only in the Google Play build. -->
     <string name="play_perm_title">Before FT asks for permissions</string>
-    <string name="play_perm_intro">FT shows your phone on your car\'s screen. Android will now ask for the permissions below. FT has no account, no ads and no analytics, and what it uses stays on your phone.</string>
+    <string name="play_perm_intro">FT shows your phone on your car\'s screen. Android will now ask for the permissions below. FT has no account and no ads, and sends only anonymous usage stats, which you can turn off in Settings.</string>
     <string name="play_perm_more">You can change these at any time in Android settings. Settings → About FT explains every permission.</string>
     <string name="play_perm_continue">Continue</string>
     <string name="play_perm_later">Not now</string>
@@ -10,19 +10,18 @@
     <string name="play_touch_title">Let the car\'s touchscreen control your phone</string>
     <string name="play_touch_body">FT uses an Accessibility service called “FT car touch” so that, when your phone screen or a phone app is shown on the car, your taps and swipes on the car\'s touchscreen reach the phone, and the car\'s buttons can press Back, Home and Recent apps and open notifications.\n\nTo do this, the service can perform gestures and see which window is on screen. FT uses it only while your phone is shown on the car. It does not collect, store or share anything on your screen, and nothing leaves your phone.\n\nYou can turn it off at any time in Android\'s accessibility settings.</string>
     <string name="play_starter_title">Let FT start Android Auto\'s head unit server</string>
-    <string name="play_starter_body">Android Auto connects to FT only while its “head unit server” is running, and Android turns it off after a restart or an Android Auto update. A separate Accessibility service called “FT — Android Auto server” can turn it back on for you.\n\nWhen you start Android Auto from FT, the service opens Android Auto\'s settings, reads that screen to find “Start head unit server”, selects it and returns to FT. It works only inside the Android Auto app, only when you ask, and for at most eight seconds. It cannot perform gestures. It does not collect, store or share anything it reads, and nothing leaves your phone.\n\nYou can turn it off at any time in Android\'s accessibility settings.</string>
+    <string name="play_starter_body">Android Auto connects to FT only while its “head unit server” is running, and Android turns it off after a restart or an Android Auto update. A separate Accessibility service called “FT — Android Auto server” can turn it back on for you.\n\nWhen you start Android Auto from FT, or just before FT connects to your car while “Start Android Auto first” is on (it is by default), the service opens Android Auto\'s settings, reads that screen to find “Start head unit server”, selects it and returns to FT. It works only inside the Android Auto app and for at most eight seconds each time. It cannot perform gestures. It does not collect, store or share anything it reads, and nothing leaves your phone.\n\nYou can turn it off at any time in Android\'s accessibility settings.</string>
     <string name="play_disclosure_agree">Agree and open settings</string>
     <string name="play_disclosure_decline">No thanks</string>
 
     <string name="settings_about_title">About FT</string>
-    <string name="settings_about_about">Version, privacy policy and why FT asks for each permission</string>
+    <string name="settings_about_about">Version, privacy, permissions</string>
     <string name="about_version">Version %1$s (%2$d)</string>
     <string name="about_edition">Google Play edition</string>
     <string name="about_privacy">Privacy policy</string>
     <string name="about_source">Source code</string>
     <string name="about_license">Licence: Apache 2.0</string>
-    <string name="about_development_help">Development assistance</string>
-    <string name="about_data">FT has no account, no ads and no analytics. Your settings, logs and car profiles stay on your phone. The weather widget sends a rounded location to Open-Meteo to get the forecast. A diagnostic report leaves your phone only when you share it yourself.</string>
+    <string name="about_data">FT has no account and no ads. It sends anonymous usage stats to Google Analytics, which you can turn off in Settings. Your settings, logs and car profiles stay on your phone. The weather widget sends a rounded location to Open-Meteo. A diagnostic report leaves your phone only when you share it.</string>
     <string name="about_permissions_title">Permissions and why FT asks for them</string>
     <string name="about_review_permissions">Review permissions</string>
     <string name="about_trademarks">FT is an independent app and is not affiliated with or endorsed by Google, Baidu, Huawei or Toyota. Android Auto is a trademark of Google LLC. CarLife is a trademark of Baidu.</string>

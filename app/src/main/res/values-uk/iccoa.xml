@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">Система автомобіля</string>
-    <string name="car_protocol_about">Виберіть систему підключення, яку бачите на екрані авто. Якщо FT увімкнено, після зміни підключення перезапуститься.</string>
+    <string name="car_protocol_about">Виберіть систему, яку показує екран авто. Зміна перезапускає підключення.</string>
     <string name="iccoa_title">ICCOA Carlink (експериментально)</string>
     <string name="iccoa_home_setup">Відкрийте ICCOA Carlink на екрані авто, потім виберіть своє авто нижче.</string>
-    <string name="iccoa_settings_about">Бездротове підключення через Bluetooth і Wi-Fi. Знайдіть авто та введіть його код на вкладці «Головна».</string>
     <string name="iccoa_experimental">Експериментальна бездротова проєкція</string>
-    <string name="iccoa_experimental_body">Відкрийте ICCOA Carlink на екрані авто й підключіться до нього зі списку нижче. Увімкніть Bluetooth, Wi-Fi і геолокацію. Android може запропонувати підключитися до Wi-Fi авто.</string>
+    <string name="iccoa_experimental_body">Відкрийте ICCOA Carlink в авто й виберіть його нижче. Не вимикайте Bluetooth, Wi-Fi і геолокацію.</string>
     <string name="iccoa_ready">Готово до підключення</string>
     <string name="iccoa_scanning">Пошук авто — до 60 секунд</string>
     <string name="iccoa_scan_complete">Пошук завершено. Виберіть авто нижче</string>
@@ -21,7 +20,7 @@
     <string name="iccoa_scan_again">Повторити пошук</string>
     <string name="iccoa_device_count">Пристроїв поблизу: %1$d</string>
     <string name="iccoa_report">Надіслати звіт розробнику →</string>
-    <string name="iccoa_device_help">Виберіть авто, поки на його екрані відкрито ICCOA Carlink. У списку можуть бути й інші пристрої Bluetooth поблизу.</string>
+    <string name="iccoa_device_help">Виберіть своє авто. У списку можуть бути й інші пристрої Bluetooth.</string>
     <string name="iccoa_unnamed">Пристрій без назви</string>
     <string name="iccoa_hint">Можливий пристрій Carlink</string>
     <string name="iccoa_inspect">Перевірити служби</string>
@@ -29,21 +28,21 @@
     <string name="iccoa_disconnect">Від’єднатися</string>
     <string name="iccoa_cancel">Скасувати підключення</string>
     <string name="iccoa_pin">Шестизначний код авто</string>
-    <string name="iccoa_pin_help">Введіть шестизначний код з екрана авто. Використовуйте поточний код з усіма нулями на початку.</string>
+    <string name="iccoa_pin_help">Код з екрана авто з усіма нулями на початку.</string>
     <string name="iccoa_submit_pin">Підтвердити код</string>
-    <string name="iccoa_connected_help">Підключення готове. Дочекайтеся появи FT на екрані авто. Якщо Android запитає дозвіл на трансляцію екрана для передачі звуку чи дублювання екрана телефона, виберіть увесь екран і підтвердьте.</string>
+    <string name="iccoa_connected_help">Підключено. FT з’явиться в авто. Якщо Android попросить поділитися екраном, виберіть «Увесь екран».</string>
     <string name="bluetooth_calls_title">Виклики через Bluetooth</string>
     <string name="bluetooth_calls_checking">Перевірка підключення для викликів…</string>
     <string name="bluetooth_calls_connected">Підключено для викликів: %1$s</string>
     <string name="bluetooth_calls_disconnected">Профіль викликів Bluetooth (HFP) не підключено.</string>
     <string name="bluetooth_calls_not_connected">Виклики через авто не підключено</string>
     <string name="bluetooth_calls_not_checked">Підключення для викликів не перевірено</string>
-    <string name="bluetooth_calls_projection_only">Проєкцію ICCOA підключено, але виклики через авто недоступні. У налаштуваннях Bluetooth виберіть своє авто й увімкніть «Телефонні виклики» (HFP).</string>
+    <string name="bluetooth_calls_projection_only">Виклики не підключено. У налаштуваннях Bluetooth виберіть своє авто й увімкніть «Телефонні виклики».</string>
     <string name="bluetooth_calls_connect_help">Щоб чути співрозмовника через динаміки авто, виберіть авто в налаштуваннях Bluetooth і увімкніть «Телефонні виклики» (HFP).</string>
     <string name="bluetooth_calls_off">Bluetooth вимкнено</string>
     <string name="bluetooth_calls_permission">Дозвольте FT доступ до пристроїв поблизу, щоб перевірити підключення для викликів.</string>
     <string name="bluetooth_calls_unavailable">Не вдалося перевірити підключення для викликів. Перевірте його в налаштуваннях Bluetooth.</string>
-    <string name="bluetooth_calls_about">Звук викликів передається через Bluetooth окремо від ICCOA. У налаштуваннях Bluetooth виберіть своє авто й увімкніть «Телефонні виклики». Переконайтеся, що вказаний тут підключений пристрій — ваше авто.</string>
+    <string name="bluetooth_calls_about">Виклики йдуть через Bluetooth окремо від ICCOA. У налаштуваннях Bluetooth виберіть своє авто й увімкніть «Телефонні виклики».</string>
     <string name="bluetooth_calls_settings">Налаштування Bluetooth</string>
     <string name="bluetooth_calls_allow">Дозволити перевірку підключення</string>
 </resources>

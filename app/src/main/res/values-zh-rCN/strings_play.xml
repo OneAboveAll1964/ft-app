@@ -1,25 +1,24 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="play_perm_title">FT 请求权限之前</string>
-    <string name="play_perm_intro">FT 可把手机画面显示在车机上。接下来 Android 会请求下列权限。FT 无需账号，不含广告，也不进行数据分析；应用使用的内容会保留在手机上。</string>
+    <string name="play_perm_intro">FT 可把手机画面显示在车机上。接下来 Android 会请求下列权限。FT 无需账号，不含广告，只发送匿名使用统计，你可以在设置中关闭。</string>
     <string name="play_perm_more">你可以随时在 Android 设置中更改权限。「设置 → 关于 FT」会说明每项权限的用途。</string>
     <string name="play_perm_continue">继续</string>
     <string name="play_perm_later">暂不</string>
     <string name="play_touch_title">允许用车机触摸屏操作手机</string>
     <string name="play_touch_body">当车机显示手机屏幕或手机应用时，FT 通过「FT 车机触控」无障碍服务把车机上的点击和滑动传给手机，并让车机按钮执行返回、回到首页、打开最近使用的应用和显示通知。\n\n为实现这些操作，服务可以执行手势并识别前台窗口。FT 只在车机显示手机画面时使用此服务，不会收集、保存或分享屏幕内容，也不会把任何内容发出手机。\n\n你可以随时在 Android 的无障碍设置中关闭此服务。</string>
     <string name="play_starter_title">允许 FT 启动 Android Auto 车机服务器</string>
-    <string name="play_starter_body">Android Auto 只在「车机服务器」运行时与 FT 连接。手机重启或 Android Auto 更新后，Android 会关闭服务器。「FT — Android Auto 服务器」是一项独立的无障碍服务，可以帮你重新开启它。\n\n从 FT 启动 Android Auto 时，此服务会打开 Android Auto 设置，查看画面，找到并选择「启动车机服务器」，然后返回 FT。它只在你发起请求时于 Android Auto 应用内工作，最长 8 秒。它不能执行手势，也不会收集、保存、分享或向手机外部传输读取的内容。\n\n你可以随时在 Android 的无障碍设置中关闭此服务。</string>
+    <string name="play_starter_body">Android Auto 只在「车机服务器」运行时与 FT 连接。手机重启或 Android Auto 更新后，Android 会关闭服务器。「FT — Android Auto 服务器」是一项独立的无障碍服务，可以帮你重新开启它。\n\n从 FT 启动 Android Auto 时，或在开启「连接前启动 Android Auto 服务器」（默认开启）的情况下 FT 即将连接汽车时，此服务会打开 Android Auto 设置，查看画面，找到并选择「启动车机服务器」，然后返回 FT。它只在 Android Auto 应用内工作，每次最长 8 秒。它不能执行手势，也不会收集、保存、分享或向手机外部传输读取的内容。\n\n你可以随时在 Android 的无障碍设置中关闭此服务。</string>
     <string name="play_disclosure_agree">同意并打开设置</string>
     <string name="play_disclosure_decline">不用了</string>
     <string name="settings_about_title">关于 FT</string>
-    <string name="settings_about_about">版本、隐私政策及各项权限的用途</string>
+    <string name="settings_about_about">版本、隐私、权限</string>
     <string name="about_version">版本 %1$s（%2$d）</string>
     <string name="about_edition">Google Play 版</string>
     <string name="about_privacy">隐私政策</string>
     <string name="about_source">源代码</string>
     <string name="about_license">许可证：Apache 2.0</string>
-    <string name="about_development_help">开发协助</string>
-    <string name="about_data">FT 无需账号，不含广告，也不进行数据分析。设置、日志和车辆配置保留在手机上。天气小组件会向 Open-Meteo 发送降低精度后的位置，以获取天气预报。诊断报告只有在你主动分享时才会离开手机。</string>
+    <string name="about_data">FT 无需账号，不含广告。它会向 Google Analytics 发送匿名使用统计，你可以在设置中关闭。设置、日志和车辆配置保留在手机上。天气小组件会向 Open-Meteo 发送大致位置。诊断报告只有在你分享时才会离开手机。</string>
     <string name="about_permissions_title">权限及其用途</string>
     <string name="about_review_permissions">查看权限</string>
     <string name="about_trademarks">FT 是独立应用，与 Google、百度、华为或丰田无隶属关系，也未获得它们的背书。Android Auto 是 Google LLC 的商标。CarLife 是百度的商标。</string>

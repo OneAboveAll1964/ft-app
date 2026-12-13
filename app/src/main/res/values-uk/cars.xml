@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">Мої авто</string>
-    <string name="cars_backup_about">Збережіть або відновіть налаштування вибраного авто. Повна резервна копія доступна в загальних налаштуваннях.</string>
     <string name="cars_backup_full_in_general">Щоб відновити цю повну копію, відкрийте «Резервне копіювання» в загальних налаштуваннях.</string>
     <string name="cars_backup_idle">Перед відновленням налаштувань від’єднайтеся й залиште те саме авто вибраним.</string>
     <string name="cars_my_car">Моє авто</string>
-    <string name="cars_about">Зберігайте налаштування підключення, зображення, звуку й екрана окремо для кожного авто.</string>
     <string name="cars_add">Додати авто</string>
     <string name="cars_selected">Вибрано</string>
     <string name="cars_profile">Профіль авто</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">Редагувати авто</string>
     <string name="cars_save">Зберегти</string>
     <string name="cars_create">Створити профіль авто</string>
-    <string name="cars_name_required">Введіть назву авто</string>
     <string name="cars_connection">Підключення</string>
     <string name="cars_protocol">Протокол</string>
     <string name="cars_protocol_carlife">Baidu CarLife</string>
@@ -27,7 +24,6 @@
     <string name="cars_iccoa_transport">ICCOA використовує бездротове підключення. Спосіб підключення CarLife для цього авто збережено.</string>
     <string name="cars_autoconnect">Підключатися автоматично</string>
     <string name="cars_settings">Налаштування авто</string>
-    <string name="cars_selected_about">Зміни стосуються цього авто та зберігаються автоматично.</string>
     <string name="cars_unselected_about">Тут можна змінити профіль і параметри підключення. Щоб відкрити решту налаштувань, виберіть це авто.</string>
     <string name="cars_select">Вибрати авто</string>
     <string name="cars_connect">Підключитися</string>

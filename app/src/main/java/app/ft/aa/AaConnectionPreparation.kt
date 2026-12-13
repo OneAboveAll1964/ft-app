@@ -5,6 +5,7 @@ import app.ft.FTApp
 import app.ft.R
 import app.ft.core.DiagLog
 import app.ft.core.Prefs
+import app.ft.core.Root
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,11 @@ object AaConnectionPreparation {
         }
         checkProfile()
         AaKeep.preparing()
+        val installed = AaInstaller.installed(context) && !AaInstaller.stub(context)
+        if (!installed || (!Root.granted && !AaSwitch.isStarterServiceEnabled(context))) {
+            DiagLog.i("AA", "Skipping Android Auto preparation, nothing can start it | installed=$installed root=${Root.granted}")
+            return
+        }
         report(Status.CHECKING)
         val generation = AaServerLifecycle.startGeneration
         val port = prefs.aaSelfPort

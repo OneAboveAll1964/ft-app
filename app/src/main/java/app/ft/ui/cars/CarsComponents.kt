@@ -1,6 +1,8 @@
 package app.ft.ui.cars
 
 import androidx.annotation.DrawableRes
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +63,9 @@ internal fun CarsSection(title: String, content: @Composable ColumnScope.() -> U
     Column(Modifier.fillMaxWidth()) {
         Text(
             title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = titleProbe,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp)

@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "556992046054",
+    "project_id": "ft-app-5f820",
+    "storage_bucket": "ft-app-5f820.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:556992046054:android:7b4374b874285bb52a2c27",
+        "android_client_info": {
+          "package_name": "app.ft"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBdTnEHf3FjDL1QtBF5P3C5k7dCgguTVJI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:556992046054:android:48b455a0a847f4872a2c27",
+        "android_client_info": {
+          "package_name": "com.shkomaghdid.ft"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBdTnEHf3FjDL1QtBF5P3C5k7dCgguTVJI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

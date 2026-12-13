@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="car_protocol">Fahrzeugsystem</string>
-    <string name="car_protocol_about">Wähle das auf dem Autodisplay angezeigte System. Ist FT aktiv, wird die Verbindung beim Wechsel neu aufgebaut.</string>
+    <string name="car_protocol_about">Wähle das System, das dein Autodisplay zeigt. Ein Wechsel startet die Verbindung neu.</string>
     <string name="iccoa_title">ICCOA Carlink (experimentell)</string>
     <string name="iccoa_home_setup">Öffne ICCOA Carlink im Auto und wähle unten dein Auto aus.</string>
-    <string name="iccoa_settings_about">Kabellose Verbindung über Bluetooth und WLAN. Suche auf der Startseite nach deinem Auto und gib den Code ein.</string>
     <string name="iccoa_experimental">Experimentelle kabellose Projektion</string>
-    <string name="iccoa_experimental_body">Öffne ICCOA Carlink im Auto und verbinde dich unten mit dem Gerät. Lass Bluetooth, WLAN und Standort aktiviert. Android fordert dich eventuell auf, dich mit dem Fahrzeug-WLAN zu verbinden.</string>
+    <string name="iccoa_experimental_body">Öffne ICCOA Carlink im Auto und wähle es unten aus. Lass Bluetooth, Wi-Fi und Standort an.</string>
     <string name="iccoa_ready">Verbindungsbereit</string>
     <string name="iccoa_scanning">Autosuche läuft bis zu 60 Sekunden</string>
     <string name="iccoa_scan_complete">Suche beendet – wähle unten dein Auto</string>
@@ -21,7 +20,7 @@
     <string name="iccoa_scan_again">Erneut suchen</string>
     <string name="iccoa_device_count">Geräte in der Nähe: %1$d</string>
     <string name="iccoa_report">Bericht an den Entwickler senden →</string>
-    <string name="iccoa_device_help">Wähle dein Auto aus, während auf dem Autodisplay ICCOA Carlink geöffnet ist. Auch andere Bluetooth-Geräte in der Nähe können erscheinen.</string>
+    <string name="iccoa_device_help">Wähle dein Auto. Auch andere Bluetooth-Geräte können erscheinen.</string>
     <string name="iccoa_unnamed">Unbenanntes Gerät</string>
     <string name="iccoa_hint">Mögliches Carlink-Gerät</string>
     <string name="iccoa_inspect">Dienste prüfen</string>
@@ -29,21 +28,21 @@
     <string name="iccoa_disconnect">Trennen</string>
     <string name="iccoa_cancel">Verbindung abbrechen</string>
     <string name="iccoa_pin">6-stelliger Fahrzeugcode</string>
-    <string name="iccoa_pin_help">Gib den aktuellen sechsstelligen Code vom Autodisplay ein, einschließlich führender Nullen.</string>
+    <string name="iccoa_pin_help">Der Code auf dem Autodisplay, einschließlich führender Nullen.</string>
     <string name="iccoa_submit_pin">Code bestätigen</string>
-    <string name="iccoa_connected_help">Die Verbindung steht. Warte, bis FT auf dem Autodisplay erscheint. Falls Android für Ton oder Spiegelung um Bildschirmfreigabe bittet, wähle den gesamten Bildschirm und bestätige.</string>
+    <string name="iccoa_connected_help">Verbunden. FT erscheint im Auto. Fragt Android nach der Bildschirmfreigabe, wähle „Gesamter Bildschirm“.</string>
     <string name="bluetooth_calls_title">Bluetooth-Anrufe</string>
     <string name="bluetooth_calls_checking">Anrufverbindung wird geprüft…</string>
     <string name="bluetooth_calls_connected">Für Anrufe verbunden: %1$s</string>
     <string name="bluetooth_calls_disconnected">Das Bluetooth-Telefonieprofil (HFP) ist nicht verbunden.</string>
     <string name="bluetooth_calls_not_connected">Keine Anrufverbindung zum Auto</string>
     <string name="bluetooth_calls_not_checked">Anrufverbindung nicht bestätigt</string>
-    <string name="bluetooth_calls_projection_only">Die ICCOA-Projektion ist verbunden, aber Anrufe über das Auto sind nicht verfügbar. Wähle das Auto in den Bluetooth-Einstellungen und aktiviere „Telefonanrufe“ (HFP).</string>
+    <string name="bluetooth_calls_projection_only">Anrufe sind nicht verbunden. Wähle dein Auto in den Bluetooth-Einstellungen und aktiviere „Telefonanrufe“.</string>
     <string name="bluetooth_calls_connect_help">Um Anrufe im Auto zu hören, wähle es in den Bluetooth-Einstellungen und aktiviere „Telefonanrufe“ (HFP).</string>
     <string name="bluetooth_calls_off">Bluetooth ist aus</string>
     <string name="bluetooth_calls_permission">Erlaube FT den Zugriff auf Geräte in der Nähe, um die Anrufverbindung zu prüfen.</string>
     <string name="bluetooth_calls_unavailable">Anrufverbindung konnte nicht geprüft werden. Prüfe sie in den Bluetooth-Einstellungen.</string>
-    <string name="bluetooth_calls_about">Anrufe laufen unabhängig von ICCOA über Bluetooth. Wähle dein Auto in den Bluetooth-Einstellungen und aktiviere „Telefonanrufe“. Prüfe, ob das hier angezeigte Gerät dein Auto ist.</string>
+    <string name="bluetooth_calls_about">Anrufe laufen über Bluetooth, getrennt von ICCOA. Wähle dein Auto in den Bluetooth-Einstellungen und aktiviere „Telefonanrufe“.</string>
     <string name="bluetooth_calls_settings">Bluetooth-Einstellungen</string>
     <string name="bluetooth_calls_allow">Verbindungsprüfung erlauben</string>
 </resources>

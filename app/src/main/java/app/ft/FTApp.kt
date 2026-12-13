@@ -56,12 +56,14 @@ class FTApp : Application() {
                 prefs = selected
                 app.ft.core.CarAudioBus.guidance = selected.guidanceMode
                 app.ft.ui.car.CarStyles.reload()
+                app.ft.core.Analytics.refreshProfile(this)
             },
             onDeleted = { id ->
                 app.ft.iccoa.IccoaVehicleStores.clear(this, id)
                 app.ft.ui.car.CarStyles.photoFile(this, id).delete()
             })
         app.ft.ui.car.CarStyles.watchDayNight(scope)
+        app.ft.core.Analytics.init(this)
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
         val chip = if (android.os.Build.VERSION.SDK_INT >= 31) "${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL}" else android.os.Build.HARDWARE
         DiagLog.i("App", "FT application ready | version=$version")

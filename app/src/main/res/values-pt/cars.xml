@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cars_title">Meus carros</string>
-    <string name="cars_backup_about">Salve ou restaure as configurações do carro selecionado. O backup completo fica nas configurações gerais.</string>
     <string name="cars_backup_full_in_general">Abra “Backup” nas configurações gerais para restaurar este backup completo.</string>
     <string name="cars_backup_idle">Desconecte o carro e mantenha-o selecionado antes de restaurar as configurações.</string>
     <string name="cars_my_car">Meu carro</string>
-    <string name="cars_about">Salve as configurações de conexão, imagem, som e tela de cada carro.</string>
     <string name="cars_add">Adicionar carro</string>
     <string name="cars_selected">Selecionado</string>
     <string name="cars_profile">Perfil do carro</string>
@@ -14,7 +12,6 @@
     <string name="cars_edit">Editar carro</string>
     <string name="cars_save">Salvar</string>
     <string name="cars_create">Criar carro</string>
-    <string name="cars_name_required">Informe o nome do carro</string>
     <string name="cars_connection">Conexão</string>
     <string name="cars_protocol">Protocolo</string>
     <string name="cars_protocol_carlife">Baidu CarLife</string>
@@ -27,7 +24,6 @@
     <string name="cars_iccoa_transport">O ICCOA usa uma conexão sem fio. O método de conexão do CarLife é mantido para este carro.</string>
     <string name="cars_autoconnect">Conectar automaticamente</string>
     <string name="cars_settings">Configurações do carro</string>
-    <string name="cars_selected_about">As alterações se aplicam a este carro e são salvas automaticamente.</string>
     <string name="cars_unselected_about">Aqui você pode editar o perfil e as configurações de conexão. Selecione este carro para abrir as demais configurações.</string>
     <string name="cars_select">Selecionar carro</string>
     <string name="cars_connect">Conectar</string>

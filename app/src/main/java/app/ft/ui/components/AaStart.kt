@@ -1,6 +1,7 @@
 package app.ft.ui.components
 
 import app.ft.ui.theme.Localized
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -141,9 +142,10 @@ private fun AaSwitch.Result.message(): Int = when (this) {
  * @param serverOn Current head unit server state, or `null` while probing.
  * @param ownCopy Whether FT installed its own managed copy of Android Auto.
  * @param framed Whether to wrap the content in a rounded card [Surface].
+ * @param offerHelper Whether to show the button that opens the helper's accessibility settings.
  */
 @Composable
-fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
+fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true, offerHelper: Boolean = true) {
     val context = LocalContext.current
     var help by remember { mutableStateOf(false) }
     if (ownCopy) {
@@ -165,17 +167,10 @@ fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
         AaSwitch.openAccessibilitySettings(context)
     }
     val helperEnabled = rememberAaStarterEnabled()
-    OptionCard(stringResource(R.string.aa_server_option), active = on, status = stringResource(when (serverOn) { true -> R.string.state_on; false -> R.string.state_off; null -> R.string.state_checking }), framed = framed) {
-        Note(stringResource(R.string.aa_server_option_body))
-        if (!on && !root) {
-            Note(stringResource(when {
-                helper -> R.string.aa_helper_ready
-                helperEnabled -> R.string.aa_helper_disconnected
-                else -> R.string.aa_let_ft_body
-            }))
-        }
+    OptionCard(stringResource(R.string.aa_server_option), active = on, status = stringResource(when (serverOn) { true -> R.string.state_on; false -> R.string.state_off; null -> R.string.state_checking }), framed = framed, help = stringResource(R.string.aa_server_option_body)) {
+        if (!on && !root && !helper && helperEnabled) Note(stringResource(R.string.aa_helper_disconnected))
         // Offer the accessibility helper setup if not rooted, or as a fallback when root start failed.
-        if (!on && !helper && (!root || failure != null)) {
+        if (!on && !helper && (!root || failure != null) && (offerHelper || helperEnabled)) {
             FilledTonalButton(
                 onClick = openStarterSettings,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
@@ -217,7 +212,6 @@ fun AaStart(serverOn: Boolean?, ownCopy: Boolean, framed: Boolean = true) {
 fun AaMissing(framed: Boolean = true) {
     val context = LocalContext.current
     OptionCard(stringResource(R.string.aa_missing_title), active = false, status = null, framed = framed) {
-        Note(stringResource(R.string.aa_missing_body))
         FilledTonalButton(onClick = { AaInstaller.openStore(context) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
             Text(stringResource(R.string.aa_open_store), maxLines = 1)
         }
@@ -266,17 +260,19 @@ private fun OptionCard(
     active: Boolean,
     status: String?,
     framed: Boolean,
+    help: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val inside: @Composable () -> Unit = {
         Column(if (framed) Modifier.padding(horizontal = 16.dp, vertical = 14.dp) else Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
+                TitleWithHelp(
                     title,
+                    help,
+                    Modifier.weight(1f),
                     style = if (framed) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    fontWeight = FontWeight.SemiBold
                 )
                 if (status != null) StatusChip(status, active)
             }
@@ -323,7 +319,7 @@ fun ServerHelpSheet(serverOn: Boolean?, onDismiss: () -> Unit) {
             Localized {
                 Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.aa_help_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.aa_help_title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         if (serverOn == true) StatusChip(stringResource(R.string.state_on), active = true)
                     }
                     Spacer(Modifier.height(18.dp))
@@ -455,7 +451,7 @@ private fun HelpStep(number: Int, title: String, detail: String? = null, visual:
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             StepMark(number, StepState.NOW, working = false)
             Spacer(Modifier.width(12.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         }
         if (detail != null) {
             Spacer(Modifier.height(8.dp))

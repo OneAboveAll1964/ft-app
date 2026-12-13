@@ -1,25 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="play_perm_title">Bevor FT um Berechtigungen bittet</string>
-    <string name="play_perm_intro">FT zeigt dein Handy auf dem Autodisplay an. Android fragt gleich nach den folgenden Berechtigungen. FT nutzt keine Konten, Werbung oder Analysedienste. Die verwendeten Daten bleiben auf deinem Handy.</string>
+    <string name="play_perm_intro">FT zeigt dein Handy auf dem Autodisplay an. Android fragt jetzt nach den folgenden Berechtigungen. FT hat kein Konto und keine Werbung und sendet nur anonyme Nutzungsstatistiken, die du in den Einstellungen ausschalten kannst.</string>
     <string name="play_perm_more">Du kannst diese Berechtigungen jederzeit in den Android-Einstellungen ändern. Unter Einstellungen → Über FT ist jede Berechtigung erklärt.</string>
     <string name="play_perm_continue">Weiter</string>
     <string name="play_perm_later">Jetzt nicht</string>
     <string name="play_touch_title">Handy über den Touchscreen im Auto steuern</string>
     <string name="play_touch_body">FT nutzt die Bedienungshilfe „FT – Touchsteuerung im Auto“. Wenn das Handydisplay oder eine Handy-App im Auto angezeigt wird, überträgt der Dienst Berührungen und Wischgesten vom Autodisplay auf das Handy. Mit den Fahrzeugtasten kannst du „Zurück“, „Start“ und „Letzte Apps“ auslösen sowie Benachrichtigungen öffnen.\n\nDazu kann der Dienst Gesten ausführen und erkennen, welches Fenster sichtbar ist. FT nutzt ihn nur, während dein Handy im Auto angezeigt wird. Der Dienst erfasst, speichert oder teilt keine Bildschirminhalte. Nichts verlässt dein Handy.\n\nDu kannst ihn jederzeit in den Android-Bedienungshilfen deaktivieren.</string>
     <string name="play_starter_title">FT erlauben, den Head Unit Server von Android Auto zu starten</string>
-    <string name="play_starter_body">Android Auto verbindet sich nur mit FT, wenn der „Head Unit Server“ läuft. Android schaltet ihn nach einem Neustart oder einem Android Auto-Update aus. Die separate Bedienungshilfe „FT – Android Auto-Server“ kann ihn für dich wieder einschalten.\n\nWenn du Android Auto über FT startest, öffnet der Dienst die Android Auto-Einstellungen, liest den Bildschirm, wählt „Head Unit Server starten“ und kehrt zu FT zurück. Er arbeitet nur in Android Auto, nur auf deine Anforderung und höchstens acht Sekunden lang. Er kann keine Gesten ausführen. Gelesene Inhalte werden weder erfasst noch gespeichert oder geteilt. Nichts verlässt dein Handy.\n\nDu kannst den Dienst jederzeit in den Android-Bedienungshilfen deaktivieren.</string>
+    <string name="play_starter_body">Android Auto verbindet sich nur mit FT, wenn der „Head Unit Server“ läuft. Android schaltet ihn nach einem Neustart oder einem Android Auto-Update aus. Die separate Bedienungshilfe „FT – Android Auto-Server“ kann ihn für dich wieder einschalten.\n\nWenn du Android Auto über FT startest oder FT sich gleich mit deinem Auto verbindet, während „Android Auto-Server vor dem Verbinden starten“ an ist (standardmäßig an), öffnet der Dienst die Android Auto-Einstellungen, liest den Bildschirm, wählt „Head Unit Server starten“ und kehrt zu FT zurück. Er arbeitet nur in Android Auto und jeweils höchstens acht Sekunden lang. Er kann keine Gesten ausführen. Gelesene Inhalte werden weder erfasst noch gespeichert oder geteilt. Nichts verlässt dein Handy.\n\nDu kannst den Dienst jederzeit in den Android-Bedienungshilfen deaktivieren.</string>
     <string name="play_disclosure_agree">Zustimmen und Einstellungen öffnen</string>
     <string name="play_disclosure_decline">Nein, danke</string>
     <string name="settings_about_title">Über FT</string>
-    <string name="settings_about_about">Version, Datenschutzerklärung und Zweck der Berechtigungen</string>
+    <string name="settings_about_about">Version, Datenschutz, Rechte</string>
     <string name="about_version">Version %1$s (%2$d)</string>
     <string name="about_edition">Google Play-Version</string>
     <string name="about_privacy">Datenschutzerklärung</string>
     <string name="about_source">Quellcode</string>
     <string name="about_license">Lizenz: Apache 2.0</string>
-    <string name="about_development_help">Unterstützung bei der Entwicklung</string>
-    <string name="about_data">FT nutzt keine Konten, Werbung oder Analysedienste. Einstellungen, Protokolle und Fahrzeugprofile bleiben auf deinem Handy. Für die Vorhersage sendet das Wetter-Widget gerundete Standortdaten an Open-Meteo. Ein Diagnosebericht verlässt dein Handy nur, wenn du ihn selbst teilst.</string>
+    <string name="about_data">FT hat kein Konto und keine Werbung. Es sendet anonyme Nutzungsstatistiken an Google Analytics, die du in den Einstellungen ausschalten kannst. Deine Einstellungen, Protokolle und Fahrzeugprofile bleiben auf deinem Handy. Das Wetter-Widget sendet einen gerundeten Standort an Open-Meteo. Ein Diagnosebericht verlässt dein Handy nur, wenn du ihn teilst.</string>
     <string name="about_permissions_title">Berechtigungen und ihr Zweck</string>
     <string name="about_review_permissions">Berechtigungen prüfen</string>
     <string name="about_trademarks">FT ist eine unabhängige App. Sie ist weder mit Google, Baidu, Huawei oder Toyota verbunden noch wird sie von diesen Unternehmen empfohlen. Android Auto ist eine Marke von Google LLC. CarLife ist eine Marke von Baidu.</string>

@@ -1,6 +1,8 @@
 package app.ft.ui.cars
 
 import androidx.compose.foundation.layout.Arrangement
+import app.ft.ui.components.titleProbe
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -116,9 +118,6 @@ fun CarsScreen(
         ) {
             if (profile == null) {
                 item {
-                    Text(stringResource(R.string.cars_about), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                item {
                     FilledTonalButton(onClick = { failed = false; onOpen(NEW_CAR) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(20.dp))
                         Text(stringResource(R.string.cars_add))
@@ -146,9 +145,9 @@ fun CarsScreen(
                 }
                 if (busy) item { ConnectionLock { CarConnection.switchOff(context) } }
                 if (failed) item { OperationError() }
-                item {
+                if (!selected) item {
                     Text(
-                        stringResource(if (selected) R.string.cars_selected_about else R.string.cars_unselected_about),
+                        stringResource(R.string.cars_unselected_about),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -298,7 +297,7 @@ private fun CarProfileCard(profile: CarProfile, selected: Boolean, onClick: () -
     ) {
         CarIllustration(profile.model.illustration)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(profile.displayName(), style = MaterialTheme.typography.titleLarge)
+            Text(profile.displayName(), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleLarge)
             val connection = stringResource(profile.protocol.title) + " · " + stringResource(
                 if (profile.protocol == CarProtocol.ICCOA) R.string.cars_transport_wireless else transportTitle(profile.linkMode)
             )
@@ -433,7 +432,7 @@ private fun ConnectionLock(onDisconnect: () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.cars_locked_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.cars_locked_title), maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = titleProbe, style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.cars_locked_about), style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.cars_disconnect)) }
         }
