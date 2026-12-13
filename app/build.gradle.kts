@@ -140,6 +140,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-analytics")
+    // Play services bring fragment 1.1.0, which lint rejects next to the Activity Result API.
+    implementation("androidx.fragment:fragment:1.8.9")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3:1.4.0-alpha18")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
