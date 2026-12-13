@@ -23,6 +23,11 @@ import kotlin.math.abs
  * Probes codec capabilities, builds a bounded list of startup candidates (varying profile,
  * operating-rate hint, and optional VBR/size fallbacks), and delivers codec-config buffers and
  * encoded access units on a dedicated `FT-Encoder` handler thread.
+ *
+ * With [allowDirectFallback], once those candidates are exhausted every AVC encoder (hardware first)
+ * is configured directly even if its advertised capabilities rejected the format, relaxing to VBR,
+ * baseline at a lower bitrate and an aligned size; startup then fails only after every one of those
+ * real configure attempts was rejected.
  */
 class SurfaceEncoder(
     width: Int,
@@ -41,7 +46,8 @@ class SurfaceEncoder(
     private val allowFormatCapabilityProbe: Boolean = false,
     private val allowVbrFallback: Boolean = false,
     private val alignedStreamLimit: Pair<Int, Int>? = null,
-    private val framePrefixBytes: Int = 0
+    private val framePrefixBytes: Int = 0,
+    private val allowDirectFallback: Boolean = false
 ) {
     private val tag = "Encoder"
     private val requestedSize = width to height
@@ -79,7 +85,8 @@ class SurfaceEncoder(
     /**
      * Selects an AVC surface encoder, configures and starts it, and populates [surface].
      *
-     * @throws IllegalStateException if no advertised or configurable H.264 encoder succeeds.
+     * @throws IllegalStateException if no advertised, probed or (with [allowDirectFallback]) directly
+     * configured H.264 encoder starts.
      */
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -132,7 +139,11 @@ class SurfaceEncoder(
                 candidate.copy(rateHint = rateHint)
             }
         }
-        candidateCount = candidates.size
+        // Direct attempts are numbered after the capability-approved ones, so they never change which
+        // candidate starts first and CarDisplay's asynchronous retries can still reach them.
+        val candidateSize = width to height
+        val direct = if (allowDirectFallback) directAttempts(candidates, candidateSize, bitrateMode) else emptyList()
+        candidateCount = candidates.size + direct.size
         for ((index, candidate) in candidates.withIndex()) {
             if (index < startCandidateIndex) continue
             val (name, label, rateHint, probe) = candidate
@@ -163,17 +174,136 @@ class SurfaceEncoder(
                 runCatching { c.release() }
             }
         }
+        if (direct.isNotEmpty() && startCandidateIndex < candidateCount) {
+            DiagLog.w(tag, "No capability-approved AVC candidate started; configuring encoders directly as last resort | requested=${requestedSize.first}x${requestedSize.second}@$fps bitrate=$bitrate constantBitrate=$constantBitrate capabilityCandidates=${candidates.size} directAttempts=${direct.size} fromCandidate=${maxOf(startCandidateIndex, candidates.size) + 1} codecs=${direct.map { it.name }.distinct().joinToString(",")}")
+            for ((offset, attempt) in direct.withIndex()) {
+                val index = candidates.size + offset
+                if (index >= startCandidateIndex && startDirect(attempt, index, h)) return
+            }
+            width = candidateSize.first
+            height = candidateSize.second
+        }
         running.set(false)
         runCatching { thread?.quitSafely() }
         thread = null
         handler = null
-        val reason = if (candidates.isEmpty()) "no eligible advertised capabilities" else "startup candidates exhausted"
+        val reason = when {
+            candidateCount == 0 -> "no eligible advertised capabilities"
+            candidates.isEmpty() -> "direct configuration attempts exhausted"
+            else -> "startup candidates exhausted"
+        }
         val size = if (candidates.isEmpty()) requestedSize else width to height
         throw IllegalStateException("no H.264 encoder on this phone accepted ${size.first}x${size.second}: $reason")
     }
 
     private data class EncoderChoice(val name: String, val probe: Boolean = false)
     private data class Candidate(val name: String, val label: String, val rateHint: Boolean = false, val probe: Boolean = false)
+    private data class DirectAttempt(
+        val name: String,
+        val step: String,
+        val width: Int,
+        val height: Int,
+        val bitrate: Int,
+        val bitrateMode: Int?,
+        val baseline: Boolean
+    )
+
+    /** Configures and starts one last-resort [attempt]; returns false once a rejected codec has been released. */
+    private fun startDirect(attempt: DirectAttempt, index: Int, h: Handler): Boolean {
+        val modeLabel = bitrateModeLabel(attempt.bitrateMode)
+        val profile = if (attempt.baseline) "baseline" else "minimal"
+        val c = runCatching { MediaCodec.createByCodecName(attempt.name) }.onFailure {
+            DiagLog.w(tag, "Failed to instantiate encoder for direct configuration; trying next fallback | codec=${attempt.name} candidate=${index + 1}/$candidateCount step=${attempt.step} error=${it.javaClass.simpleName}")
+        }.getOrNull() ?: return false
+        width = attempt.width
+        height = attempt.height
+        val attemptActive = AtomicBoolean(true)
+        try {
+            c.setCallback(callback(attemptActive), h)
+            c.configure(minimal(attempt.bitrateMode, attempt.baseline, attempt.bitrate), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            surface = c.createInputSurface()
+            c.start()
+            codec = c
+            operatingRateHintEnabled = false
+            selectedCandidateIndex = index
+            DiagLog.i(tag, "Encoder started from direct configuration and awaiting first SPS/PPS/IDR output | codec=${c.name} candidate=${index + 1}/$candidateCount step=${attempt.step} format=${width}x${height}@$fps bitrate=${attempt.bitrate} bitrateMode=$modeLabel profile=$profile")
+            return true
+        } catch (t: Throwable) {
+            attemptActive.set(false)
+            DiagLog.w(tag, "Encoder rejected direct configuration; trying next fallback | codec=${attempt.name} candidate=${index + 1}/$candidateCount step=${attempt.step} format=${width}x${height}@$fps bitrate=${attempt.bitrate} bitrateMode=$modeLabel profile=$profile error=${t.javaClass.simpleName} detail=${t.message ?: "none"}")
+            runCatching { surface?.release() }
+            surface = null
+            runCatching { c.release() }
+            return false
+        }
+    }
+
+    /**
+     * Lists last-resort attempts that skip every capability check: each AVC encoder once (aliases
+     * collapsed, hardware first) with its [directLadder]. Attempts identical to a capability-approved
+     * candidate in [tried] are left out, since that exact configuration was already tried.
+     */
+    private fun directAttempts(tried: List<Candidate>, triedSize: Pair<Int, Int>, triedMode: Int?): List<DirectAttempt> = runCatching {
+        val infos = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
+            .sortedBy { if (it.isHardwareAccelerated) 0 else 1 }
+        val canonical = infos.associate { it.name to it.canonicalName }
+        fun DirectAttempt.key() = copy(name = canonical[name] ?: name, step = "")
+        val triedKeys = tried.filterNot { it.rateHint }.map {
+            DirectAttempt(it.name, "", triedSize.first, triedSize.second, bitrate, triedMode, it.label == "baseline").key()
+        }.toSet()
+        infos.distinctBy { it.canonicalName }.flatMap { directLadder(it) }.filterNot { it.key() in triedKeys }
+    }.onFailure {
+        DiagLog.w(tag, "Failed to prepare direct encoder fallbacks; skipping them | error=${it.javaClass.simpleName}")
+    }.getOrDefault(emptyList())
+
+    /**
+     * Builds one encoder's relaxation ladder, each step keeping the previous relaxations: the
+     * negotiated format, VBR instead of CBR (when allowed), baseline profile at half the bitrate
+     * (capped to the codec's reported maximum), then an aligned size when [alignedStreamLimit] allows.
+     */
+    private fun directLadder(info: MediaCodecInfo): List<DirectAttempt> {
+        val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull()
+        val video = runCatching { caps?.videoCapabilities }.getOrNull()
+        val cbr = runCatching { caps?.encoderCapabilities?.isBitrateModeSupported(BITRATE_MODE_CBR) }.getOrNull()
+        val maxBitrate = runCatching { video?.bitrateRange?.upper }.getOrNull()
+        // Skip CBR only when the codec explicitly says it lacks it and VBR is an allowed substitute.
+        val modes: List<Int?> = when {
+            !constantBitrate -> listOf(null)
+            !allowVbrFallback -> listOf(BITRATE_MODE_CBR)
+            cbr == false -> listOf(BITRATE_MODE_VBR)
+            else -> listOf(BITRATE_MODE_CBR, BITRATE_MODE_VBR)
+        }
+        val relaxedMode = modes.last()
+        val lowerBitrate = minOf(bitrate / 2, maxBitrate ?: Int.MAX_VALUE).coerceAtLeast(MIN_BITRATE)
+        val (requestedWidth, requestedHeight) = requestedSize
+        val aligned = alignedStreamLimit?.let { alignedSize(video, it) }
+        return buildList {
+            for (mode in modes) {
+                val step = if (constantBitrate && mode == BITRATE_MODE_VBR) "vbr" else "negotiated"
+                add(DirectAttempt(info.name, step, requestedWidth, requestedHeight, bitrate, mode, baseline = false))
+            }
+            add(DirectAttempt(info.name, "baseline", requestedWidth, requestedHeight, lowerBitrate, relaxedMode, baseline = true))
+            if (aligned != null) {
+                add(DirectAttempt(info.name, "aligned", aligned.first, aligned.second, lowerBitrate, relaxedMode, baseline = true))
+            }
+        }
+    }
+
+    /**
+     * Returns the size closest to the requested one that the codec's reported ranges and alignment
+     * allow, or the requested size rounded to 16-pixel macroblocks when the codec reports nothing
+     * different; `null` if that is the requested size itself.
+     */
+    private fun alignedSize(video: MediaCodecInfo.VideoCapabilities?, limit: Pair<Int, Int>): Pair<Int, Int>? {
+        val (requestedWidth, requestedHeight) = requestedSize
+        val reported = video?.let { nearbySizes(it, limit) }.orEmpty().filterNot { it == requestedSize }
+            .minByOrNull { (w, h) -> abs(w - requestedWidth) + abs(h - requestedHeight) }
+        if (reported != null) return reported
+        fun macroblocks(size: Int, max: Int): Int = ((size + 15) / 16 * 16).takeIf { it <= max } ?: (size / 16 * 16)
+        return (macroblocks(requestedWidth, limit.first) to macroblocks(requestedHeight, limit.second))
+            .takeIf { it != requestedSize && it.first > 0 && it.second > 0 }
+    }
 
     private fun bitrateModeLabel(mode: Int?): String = when (mode) {
         BITRATE_MODE_CBR -> "CBR"
@@ -276,7 +406,7 @@ class SurfaceEncoder(
         }.getOrDefault(emptyList())
     }
 
-    private fun minimal(bitrateMode: Int?, baseline: Boolean = false): MediaFormat =
+    private fun minimal(bitrateMode: Int?, baseline: Boolean = false, bitrate: Int = this.bitrate): MediaFormat =
         MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -434,6 +564,7 @@ class SurfaceEncoder(
     companion object {
         private const val BIG_FRAME = 256 * 1024
         private const val MAX_CANDIDATES = 8
+        private const val MIN_BITRATE = 300_000
     }
 }
 

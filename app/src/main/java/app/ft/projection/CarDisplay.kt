@@ -134,7 +134,8 @@ class CarDisplay(
             gated = gated, onTimedFrame = onTimedFrame, savePower = savePower,
             constantBitrate = plan.constantBitrate, onFailure = codecFailure,
             startCandidateIndex = codecAttempt, allowFormatCapabilityProbe = allowFormatCapabilityProbe,
-            allowVbrFallback = plan.allowVbrFallback, alignedStreamLimit = sizeLimit, framePrefixBytes = framePrefixBytes
+            allowVbrFallback = plan.allowVbrFallback, alignedStreamLimit = sizeLimit, framePrefixBytes = framePrefixBytes,
+            allowDirectFallback = true
         ).also {
             encoder = it
             it.start()
