@@ -3,6 +3,7 @@ package app.ft.core
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import app.ft.BuildConfig
 import app.ft.FTApp
 import app.ft.carlife.CarLifeService
@@ -18,14 +19,20 @@ import kotlinx.coroutines.launch
  *
  * Only coarse app events are sent: which connection type was used, whether it reached the car
  * screen, and which features were opened. No names, addresses, locations or log text are sent,
- * and the advertising ID is never collected. The user can switch it off in Settings.
+ * and the advertising ID is never collected. The user can switch it off in Settings. Collection is
+ * also switched off at startup on debug builds and on Firebase Test Lab devices, where Google Play
+ * runs its automated checks.
  */
 object Analytics {
     @Volatile private var fa: FirebaseAnalytics? = null
     @Volatile private var lastScreen: String? = null
+    @Volatile private var realUse = false
 
     fun init(app: FTApp) {
         fa = runCatching { FirebaseAnalytics.getInstance(app) }.getOrNull() ?: return
+        val testLab = onTestLab(app)
+        realUse = !BuildConfig.DEBUG && !testLab
+        if (!realUse) DiagLog.i("Analytics", "Usage statistics skipped on this install | debugBuild=${BuildConfig.DEBUG} testLab=$testLab")
         apply(app.prefs.analytics)
         prop("store", if (BuildConfig.PLAY) "play" else "github")
         prop("rooted", Root.granted.toString())
@@ -34,8 +41,12 @@ object Analytics {
     }
 
     fun apply(enabled: Boolean) {
-        runCatching { fa?.setAnalyticsCollectionEnabled(enabled) }
+        runCatching { fa?.setAnalyticsCollectionEnabled(enabled && realUse) }
     }
+
+    /** True on Firebase Test Lab devices, which set this documented flag; Google Play's pre-launch checks run there. */
+    private fun onTestLab(context: Context) =
+        runCatching { Settings.System.getString(context.contentResolver, "firebase.test.lab") == "true" }.getOrDefault(false)
 
     fun screen(name: String) {
         val analytics = fa ?: return
