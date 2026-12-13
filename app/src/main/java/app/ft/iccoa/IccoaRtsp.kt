@@ -1,5 +1,6 @@
 package app.ft.iccoa
 
+import app.ft.core.DiagLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -38,6 +39,9 @@ internal class IccoaRtsp(
     private val heartbeatLock = Any()
     private var keepaliveSent: Long? = null
     private var keepaliveDue = Long.MAX_VALUE
+    // Diagnostics only, used by the reader thread: the last negotiation step reached.
+    private var step = "connected"
+    private var playing = false
 
     private fun failed(reason: String, cause: IccoaCloseReason) {
         if (closeTransport()) onClosed(reason, cause)
@@ -58,6 +62,7 @@ internal class IccoaRtsp(
             socket.soTimeout = 30000
             // M1: initiate WFD capability negotiation by announcing org.wfa.wfd1.0.
             request("OPTIONS * RTSP/1.0", "M1", extra = "Require: org.wfa.wfd1.0\r\n")
+            step = "M1 sent"
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             // Watchdog: fail if an in-flight M16 keepalive receives no response within 10 s.
             timer.scheduleAtFixedRate({
@@ -86,19 +91,32 @@ internal class IccoaRtsp(
                 val cseq = message.headers["cseq"]?.toIntOrNull() ?: error("Missing RTSP CSeq")
                 if (message.first.startsWith("RTSP/")) {
                     val kind = pending.remove(cseq) ?: continue
-                    require(message.first.split(' ').getOrNull(1) == "200") { "RTSP rejected $kind" }
+                    if (kind != "M16") step = "$kind response"
+                    val accepted = message.first.split(' ').getOrNull(1) == "200"
+                    if (!accepted) DiagLog.w("ICCOA", "Car rejected RTSP $kind | status=${printable(message.first, 80)}")
+                    require(accepted) { "RTSP rejected $kind" }
                     when (kind) {
                         // M3 -> M4 -> M5: parse HU display/RTP capabilities, push source params, trigger SETUP.
                         "M3" -> {
+                            DiagLog.i("ICCOA", "Car WFD capabilities (M3) | ${describeCapabilities(message.body)}")
                             config = capabilities(config, message.body)
                             request("SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0", "M4", parameters())
+                            step = "M4 sent"
                         }
-                        "M4" -> request("SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0", "M5", "wfd_trigger_method: SETUP\r\n")
+                        "M4" -> {
+                            request("SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0", "M5", "wfd_trigger_method: SETUP\r\n")
+                            step = "M5 sent"
+                        }
                         "M16" -> scheduleHeartbeat()
                     }
                     continue
                 }
-                when (message.first.substringBefore(' ')) {
+                val method = message.first.substringBefore(' ')
+                if (!playing) {
+                    step = "car ${printable(method, 24)}"
+                    DiagLog.i("ICCOA", "Car RTSP request during negotiation | method=${printable(method, 24)} cseq=$cseq")
+                }
+                when (method) {
                     "OPTIONS" -> {
                         response(cseq, extra = "Public: org.wfa.wfd1.0, SETUP, TEARDOWN, PLAY, PAUSE, GET_PARAMETER, SET_PARAMETER\r\n")
                         if (!asked) {
@@ -108,10 +126,12 @@ internal class IccoaRtsp(
                                 listOf("wfd_video_formats", "wfd_audio_codecs", "wfd_client_rtp_ports", "wfd_content_protection",
                                     "wfd_display_edid", "wfd_uibc_capability", "wfd_coupled_sink", "wfd_standby_resume_capability",
                                     "wfd_connector_type", "wfd_car_display_mode", "iccoa_support_hevc").joinToString("\r\n", postfix = "\r\n"))
+                            step = "M3 sent"
                         }
                     }
                     "SETUP" -> {
                         val transport = message.headers["transport"] ?: "RTP/AVP/TCP;unicast;client_port=${config.rtpPort}"
+                        DiagLog.i("ICCOA", "Car RTSP SETUP transport | transport=${printable(transport, 160)}")
                         require(transport.contains("RTP/AVP/TCP", true)) { "Only RTP/TCP is supported" }
                         Regex("(?:client_port=|port=)(\\d+)").find(transport)?.groupValues?.get(1)?.toIntOrNull()?.let {
                             require(it in 1..65535); config = config.copy(rtpPort = it)
@@ -121,6 +141,7 @@ internal class IccoaRtsp(
                     }
                     "PLAY" -> {
                         check(setup) { "PLAY before SETUP" }
+                        playing = true
                         response(cseq, extra = "Session: 1\r\n")
                         // Disable blocking socket read timeout once streaming; M16 keepalive monitors liveness.
                         socket.soTimeout = 0
@@ -137,7 +158,7 @@ internal class IccoaRtsp(
                     "SET_PARAMETER" -> {
                         if (message.body.contains("ovm_control_capability", ignoreCase = true)) {
                             // OEM OVM control port is not yet independently verified; never fake it.
-                            app.ft.core.DiagLog.w("ICCOA", "Car requested OEM OVM control capability, skipping unverified local service | param=ovm_control_capability")
+                            DiagLog.w("ICCOA", "Car requested OEM OVM control capability, skipping unverified local service | param=ovm_control_capability")
                         }
                         response(cseq)
                         if (message.body.contains("wfd_idr_request")) onKeyframe()
@@ -146,6 +167,9 @@ internal class IccoaRtsp(
                 }
             }
         } catch (e: Exception) {
+            // The user-facing reason stays the class name; the step and FT's own check go to the log.
+            if (!stopped.get()) DiagLog.w("ICCOA", "WFD RTSP session failed | step=$step error=${e.javaClass.simpleName} " +
+                "detail=${printable(e.message.orEmpty(), 160)} at=${location(e)}")
             failed("RTSP: ${e.javaClass.simpleName}", IccoaFailurePolicy.channel(e))
         } finally {
             failed("RTSP disconnected", IccoaCloseReason.TRANSPORT_FAILURE)
@@ -205,6 +229,30 @@ internal class IccoaRtsp(
         private const val AUDIO = "wfd_audio_codecs: AAC 00000001 00"
         // These fields have comma-list syntax. Singleton fields must remain unambiguous.
         private val LIST_HEADERS = setOf("public", "allow", "require", "proxy-require", "supported", "unsupported")
+        // M3 parameters worth seeing in a report. EDID is reduced to its length.
+        private val LOGGED_CAPABILITIES = listOf("wfd_car_display_mode", "wfd_client_rtp_ports", "wfd_video_formats",
+            "wfd_audio_codecs", "wfd_uibc_capability", "wfd_content_protection", "wfd_connector_type",
+            "wfd_coupled_sink", "wfd_standby_resume_capability", "iccoa_support_hevc")
+
+        /** Printable ASCII only, cut to [max] characters, for log lines built from car text. */
+        internal fun printable(text: String, max: Int): String =
+            text.take(max).map { if (it in ' '..'~') it else '?' }.joinToString("")
+
+        /** One-line summary of the car's M3 answer: display mode, RTP ports and codecs, no EDID bytes. */
+        internal fun describeCapabilities(text: String): String {
+            val values = text.lineSequence().map { it.trim() }.filter { ':' in it }
+                .associate { it.substringBefore(':').trim().lowercase(Locale.ROOT) to it.substringAfter(':').trim() }
+            val parts = LOGGED_CAPABILITIES.mapNotNull { name -> values[name]?.let { "$name=${printable(it, 160)}" } }.toMutableList()
+            values["wfd_display_edid"]?.let { parts += "wfd_display_edid=${it.length}chars" }
+            val other = values.keys.filter { it !in LOGGED_CAPABILITIES && it != "wfd_display_edid" }
+            if (other.isNotEmpty()) parts += "other=${printable(other.joinToString(","), 160)}"
+            parts += "bodyChars=${text.length}"
+            return parts.joinToString(" ")
+        }
+
+        private fun location(e: Throwable): String =
+            e.stackTrace.firstOrNull { it.className.startsWith("app.ft.iccoa.") }
+                ?.let { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }.orEmpty()
 
         /** Extracts display resolution/fps and RTP/TCP port from an M3 GET_PARAMETER response body. */
         internal fun capabilities(base: IccoaVideoConfig, text: String): IccoaVideoConfig {
@@ -231,18 +279,25 @@ internal class IccoaRtsp(
                 }
                 return bytes.toString("ISO-8859-1")
             }
-            val first = line()
+            var first = line()
+            // RFC 2616 4.1 robustness: ignore empty lines where a start line is expected
+            // (for example a CRLF sent after a body that Content-Length does not count).
+            var skipped = 0
+            while (first.isEmpty() && skipped++ < 16) first = line()
             require(first.isNotBlank()) { "Empty RTSP message" }
             val headers = linkedMapOf<String, String>()
             repeat(65) { index ->
                 val line = line()
                 if (line.isEmpty()) {
-                    val size = headers["content-length"]?.let { requireNotNull(it.toIntOrNull()) } ?: 0
+                    val size = headers["content-length"]?.let {
+                        requireNotNull(it.toIntOrNull()) { "Invalid RTSP Content-Length: ${printable(it, 40)}" }
+                    } ?: 0
                     require(size in 0..65536) { "RTSP body too large" }
                     val body = ByteArray(size); input.readFully(body)
                     return Message(first, headers, body.toString(Charsets.ISO_8859_1))
                 }
-                require(index < 64 && ':' in line) { "Invalid RTSP headers" }
+                require(index < 64) { "Too many RTSP headers" }
+                require(':' in line) { "Invalid RTSP header line: ${printable(line, 80)}" }
                 val name = line.substringBefore(':').trim().lowercase(Locale.ROOT)
                 require(name.isNotEmpty()) { "Empty RTSP header name" }
                 val value = line.substringAfter(':').trim()

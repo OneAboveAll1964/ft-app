@@ -563,7 +563,9 @@ class IccoaService : Service() {
             25 -> runCatching { IccoaCarConfig.describe(body) }
                 .onSuccess { DiagLog.i("ICCOA", "Received car capabilities config | $it") }
                 .onFailure { DiagLog.w("ICCOA", "Failed to decode car capabilities config | bytes=${body.size} error=${it.javaClass.simpleName}") }
-            // Method 26/27: HU control-lane keepalive ping/ack.
+            // OEM ucar.proto ControlIndex 26/27 is the app list request/response, not a keepalive
+            // (a Deepal S05 sends 26 once, right after PLAY). FT answers with an empty list because
+            // the list's field layout is unknown, so the car is offered no phone app to open.
             26 -> session?.sendControl(27, byteArrayOf())
         }
     }

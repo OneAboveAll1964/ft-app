@@ -1,6 +1,7 @@
 package app.ft.iccoa
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -20,6 +21,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import app.ft.R
 import app.ft.core.DiagLog
 import app.ft.core.Lang
@@ -76,6 +78,7 @@ class IccoaSession(
     /** Isolated state, threads, and Android resources for a single connection attempt. */
     private class Attempt(val profile: IccoaClientProfile) {
         val clientId get() = profile.id
+        var bluetoothAddress = ""
         val resources = mutableListOf<Closeable>()
         val workers = Executors.newCachedThreadPool { Thread(it, "ICCOA-session") }
         // Single-threaded bounded writers preserve frame ordering and prevent unbounded buffering.
@@ -96,6 +99,7 @@ class IccoaSession(
         val networkGate = IccoaNetworkCallbackGate<Network>()
         var servicesRequested = false
         var servicesHandled = false
+        var serviceRetries = 0
         var pinReady = false
         var pin: String? = null
         var pinAttempt = 0
@@ -120,7 +124,7 @@ class IccoaSession(
     /** Begins a new GATT -> Wi-Fi AP -> TCP auth connection attempt to the BLE peer at [address]. */
     @Synchronized fun start(address: String) {
         stop()
-        val attempt = Attempt(IccoaClientProfile.load(context))
+        val attempt = Attempt(IccoaClientProfile.load(context)).apply { bluetoothAddress = address }
         current = attempt
         post(attempt) {
             wifiReadinessIssue()?.let {
@@ -321,7 +325,11 @@ class IccoaSession(
             DiagLog.i("ICCOA", "Bluetooth GATT service discovery completed | status=$status (${gattStatusName(status)})")
             try {
                 require(status == BluetoothGatt.GATT_SUCCESS)
-                val service = gatt.getService(SERVICE) ?: error("ICCOA service missing")
+                val candidate = gatt.getService(SERVICE)
+                val complete = candidate != null && candidate.getCharacteristic(SERVER_INFO) != null &&
+                    candidate.getCharacteristic(CLIENT_INFO) != null
+                if (!complete && rediscoverServices(attempt, gatt, candidate != null)) return@post
+                val service = candidate ?: error("ICCOA service missing")
                 val incoming = service.getCharacteristic(SERVER_INFO) ?: error("Server info missing")
                 require(service.getCharacteristic(CLIENT_INFO) != null)
                 require(gatt.setCharacteristicNotification(incoming, true))
@@ -344,6 +352,9 @@ class IccoaSession(
             if (gatt !== attempt.gatt) return@post
             DiagLog.i("ICCOA", "Completed Bluetooth GATT characteristic write | uuid=${characteristic.uuid} status=$status (${gattStatusName(status)})")
             if (gatt === attempt.gatt && characteristic.uuid == CLIENT_INFO && status != BluetoothGatt.GATT_SUCCESS && !attempt.wifiRequested) {
+                // The car did answer: retire this write's 12 s no-answer timer, which would
+                // otherwise replace "rejected" with a misleading "the car did not answer".
+                attempt.pinAttempt++
                 if (attempt.quickMode) {
                     requestPin(attempt, localizedContext.getString(R.string.iccoa_msg_quick_not_confirmed))
                 } else {
@@ -371,6 +382,38 @@ class IccoaSession(
             if (!gatt.discoverServices()) fail(attempt, localizedContext.getString(R.string.iccoa_msg_services_request_failed))
         } catch (e: Exception) { fail(attempt, localizedContext.getString(R.string.iccoa_msg_services_error, e.javaClass.simpleName)) }
     }
+
+    /**
+     * Only reached when discovery succeeded without the ICCOA service or its characteristics.
+     * Android can return a cached table for a bonded car, and a restarting Carlink receiver can
+     * briefly expose GATT without its service. Clear Android's cache and rediscover a bounded
+     * number of times; returns false once the retries are used up, so the caller fails as before.
+     */
+    private fun rediscoverServices(attempt: Attempt, gatt: BluetoothGatt, serviceFound: Boolean): Boolean {
+        val missing = if (serviceFound) "characteristics" else "service"
+        val services = runCatching { gatt.services.joinToString(",") { shortUuid(it.uuid) } }.getOrDefault("unavailable")
+        val retry = attempt.serviceRetries
+        if (retry >= SERVICE_RETRY_DELAYS.size) {
+            DiagLog.w("ICCOA", "ICCOA GATT $missing still missing after rediscovery | retries=$retry services=[$services]")
+            return false
+        }
+        attempt.serviceRetries = retry + 1
+        val cacheCleared = clearGattCache(gatt)
+        val delay = SERVICE_RETRY_DELAYS[retry]
+        DiagLog.w("ICCOA", "ICCOA GATT $missing missing, rediscovering | retry=${retry + 1}/${SERVICE_RETRY_DELAYS.size} " +
+            "delayMs=$delay cacheCleared=$cacheCleared services=[$services]")
+        later(attempt, delay) {
+            if (gatt !== attempt.gatt || attempt.servicesHandled) return@later
+            if (!runCatching { gatt.discoverServices() }.getOrDefault(false))
+                fail(attempt, localizedContext.getString(R.string.iccoa_msg_services_request_failed))
+        }
+        return true
+    }
+
+    /** BluetoothGatt.refresh() is hidden (greylisted); without it the retry only waits and rediscovers. */
+    @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
+    private fun clearGattCache(gatt: BluetoothGatt): Boolean =
+        runCatching { gatt.javaClass.getMethod("refresh").invoke(gatt) as? Boolean == true }.getOrDefault(false)
 
     private fun requestPin(attempt: Attempt, message: String = localizedContext.getString(R.string.iccoa_msg_enter_code)) {
         attempt.pin = null
@@ -415,11 +458,14 @@ class IccoaSession(
     /** Requests an ephemeral Android Wi-Fi connection to the HU's SoftAP via [WifiNetworkSpecifier]. */
     private fun joinWifi(attempt: Attempt, info: JSONObject) {
         wifiReadinessIssue()?.let { return fail(attempt, it) }
-        val specifier = WifiNetworkSpecifier.Builder().setSsid(info.getString("ssid"))
+        val ssid = info.getString("ssid")
+        val mac = info.optString("mac")
+        val bssid = carBssid(mac)
+        val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid)
             .setWpa2Passphrase(info.getString("psk")).apply {
-                val mac = info.optString("mac")
-                if (mac.isNotBlank()) setBssid(MacAddress.fromString(mac))
+                if (bssid != null) setBssid(bssid)
             }.build()
+        val requestedAt = SystemClock.elapsedRealtime()
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(specifier).build()
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -431,6 +477,7 @@ class IccoaSession(
                 if (attempt.networkGate.isCurrent(network)) networkReady(attempt, network, properties)
             }
             override fun onUnavailable() {
+                if (active(attempt)) runCatching { logWifiUnavailable(requestedAt, ssid, bssid) }
                 val reason = wifiReadinessIssue() ?: localizedContext.getString(R.string.iccoa_msg_wifi_unavailable)
                 fail(attempt, reason)
             }
@@ -444,6 +491,7 @@ class IccoaSession(
         attempt.wifiRequested = true
         attempt.networkCallback = callback
         status(attempt, localizedContext.getString(R.string.iccoa_msg_wifi_connecting))
+        runCatching { DiagLog.i("ICCOA", "Requesting car Wi-Fi from Android | ${describeWifiRequest(attempt, info, ssid, mac, bssid)}") }
         try {
             connectivity.requestNetwork(request, callback, 60_000)
         } catch (e: SecurityException) {
@@ -459,6 +507,73 @@ class IccoaSession(
             else localizedContext.getString(R.string.iccoa_msg_wifi_no_ipv4), closeReason = IccoaCloseReason.TRANSPORT_FAILURE)
         }
     }
+
+    /**
+     * The car's "mac" is pinned as the BSSID only when it is a real unicast address. Android
+     * rejects a multicast BSSID outright and no access point has 00:00:00:00:00:00, so pinning
+     * those (or failing on an unparsable value) could never connect; SSID matching is used instead.
+     */
+    private fun carBssid(mac: String): MacAddress? {
+        if (mac.isBlank()) return null
+        val address = runCatching { MacAddress.fromString(mac) }.getOrNull() ?: return null
+        if (address.addressType != MacAddress.TYPE_UNICAST || address.toByteArray().all { it.toInt() == 0 }) return null
+        return address
+    }
+
+    /** Key names and non-secret facts only: never the SSID, passphrase or BSSID itself. */
+    private fun describeWifiRequest(attempt: Attempt, info: JSONObject, ssid: String, mac: String, bssid: MacAddress?): String {
+        val keys = info.keys().asSequence().sorted().joinToString(",")
+        val hints = listOf("band", "channel", "freq", "frequency").mapNotNull { key ->
+            info.opt(key)?.takeIf { it is Number || it is String }?.let { "$key=${it.toString().take(8)}" }
+        }
+        val pin = when {
+            mac.isBlank() -> "absent"
+            bssid != null -> "pinned"
+            else -> "ignored-unusable"
+        }
+        val local = bssid?.let { (it.toByteArray()[0].toInt() and 2) != 0 }
+        val sameAsBluetooth = bssid != null && attempt.bluetoothAddress.equals(bssid.toString(), ignoreCase = true)
+        return (listOf("keys=[$keys]", "ssidBytes=${ssid.toByteArray(Charsets.UTF_8).size}", "bssid=$pin",
+            "bssidLocallyAdministered=$local", "bssidIsBluetoothAddress=$sameAsBluetooth") + hints + phoneWifiState())
+            .joinToString(" ")
+    }
+
+    /** Separates Android's immediate refusal, a user cancel and a 60 s no-match timeout in the log. */
+    private fun logWifiUnavailable(requestedAt: Long, ssid: String, bssid: MacAddress?) {
+        val elapsed = SystemClock.elapsedRealtime() - requestedAt
+        val outcome = when {
+            elapsed < 3_000 -> "refused-by-android-immediately"
+            elapsed >= 55_000 -> "no-matching-network-within-60s"
+            else -> "cancelled-or-dismissed"
+        }
+        DiagLog.w("ICCOA", "Android did not provide the car Wi-Fi | outcome=$outcome elapsedMs=$elapsed " +
+            "${phoneWifiState()} ${carAccessPointScan(ssid, bssid)}")
+    }
+
+    private fun phoneWifiState(): String {
+        val importance = runCatching {
+            ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
+        }.getOrDefault(-1)
+        val otherWifi = runCatching {
+            connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.getOrDefault(false)
+        return "ftImportance=$importance otherWifiActive=$otherWifi"
+    }
+
+    /** What Android's last scan saw of the car's SSID or pinned BSSID; other networks are not logged. */
+    @Suppress("DEPRECATION")
+    private fun carAccessPointScan(ssid: String, bssid: MacAddress?): String = runCatching {
+        val results = context.getSystemService(WifiManager::class.java)?.scanResults.orEmpty()
+        val pinned = bssid?.toString()
+        val named = results.filter { it.SSID == ssid }
+        val atBssid = results.filter { pinned != null && it.BSSID.equals(pinned, ignoreCase = true) }
+        val aps = named.take(4).joinToString(";") { result ->
+            val which = if (pinned == null) "ap" else if (result.BSSID.equals(pinned, ignoreCase = true)) "pinned-bssid" else "other-bssid"
+            "$which/${result.frequency}MHz/${result.level}dBm/${result.capabilities.replace("[ESS]", "").take(60)}"
+        }
+        "scanResults=${results.size} carSsidSeen=${named.size} carAps=[$aps] pinnedBssidSeen=${atBssid.size} " +
+            "pinnedBssidWithoutSsid=${atBssid.count { it.SSID.isNullOrEmpty() }}"
+    }.getOrElse { "scanResults=unavailable(${it.javaClass.simpleName})" }
 
     private fun networkReady(attempt: Attempt, network: Network, properties: LinkProperties) {
         if (!attempt.networkGate.isCurrent(network) || attempt.authStarted) return
@@ -796,8 +911,16 @@ class IccoaSession(
     }
 
     companion object {
+        // Two rediscoveries, about 6.5 s in all; the 20 s Bluetooth watchdog still bounds the attempt.
+        private val SERVICE_RETRY_DELAYS = longArrayOf(1_500, 5_000)
+
+        private fun shortUuid(uuid: UUID): String = uuid.toString().let {
+            if (it.startsWith("0000") && it.endsWith("-0000-1000-8000-00805f9b34fb")) it.substring(4, 8) else it
+        }
+
         private fun gattStatusName(status: Int): String = when (status) {
             BluetoothGatt.GATT_SUCCESS -> "success"
+            3 -> "write-not-permitted"
             8 -> "conn-timeout"
             19 -> "peer-terminated"
             22 -> "local-terminated"
@@ -822,7 +945,7 @@ class IccoaSession(
             9 -> "phone-voice-state"
             11 -> "navigation-sensor-hint"
             24 -> "car-config-request"
-            27 -> "keepalive-ack"
+            27 -> "app-list-response"
             else -> "unknown"
         }
 
