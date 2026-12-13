@@ -23,7 +23,8 @@ class SuperCastProvider : ContentProvider() {
 
     /**
      * Authenticates the caller's UID (ADB/Shizuku shell or root) and current [SuperCast.token],
-     * returning the [SuperCast.client] Binder so the helper can register its [IFtServer].
+     * returning the [SuperCast.client] Binder so the helper can register its [IFtServer], or
+     * writing a [NOTE] from the helper into FT's diagnostic log.
      */
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val uid = Binder.getCallingUid()
@@ -31,11 +32,16 @@ class SuperCastProvider : ContentProvider() {
             DiagLog.w(TAG, "Refused SuperCast provider request from unauthorized caller UID | uid=$uid")
             return null
         }
-        if (method != GET_CLIENT) return null
+        if (method != GET_CLIENT && method != NOTE) return null
         val token = extras?.getString("token")
         if (token.isNullOrEmpty() || token != SuperCast.token) {
             DiagLog.w(TAG, "Refused SuperCast provider handshake due to invalid or missing token | uid=$uid")
             return null
+        }
+        if (method == NOTE) {
+            // The helper's own log stays on the phone; this is how its findings reach Diagnostics.
+            extras?.getString("text")?.take(NOTE_LIMIT)?.let { DiagLog.i(TAG, it) }
+            return Bundle()
         }
         SuperCast.helperUid = uid
         val role = if (uid == Process.ROOT_UID) "root" else "shell"
@@ -49,6 +55,9 @@ class SuperCastProvider : ContentProvider() {
         val AUTHORITY: String get() = app.ft.BuildConfig.APPLICATION_ID + ".supercast"
         /** `call()` method name requested by the helper to obtain the client Binder. */
         const val GET_CLIENT = "getClient"
+        /** `call()` method name the helper uses to add one line (`text`) to FT's diagnostic log. */
+        const val NOTE = "note"
+        private const val NOTE_LIMIT = 300
         private const val SHELL_UID = 2000
     }
 }

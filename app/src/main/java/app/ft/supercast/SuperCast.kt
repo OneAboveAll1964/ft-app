@@ -53,6 +53,7 @@ object SuperCast {
                 drop()
                 return
             }
+            if (server !== bound) forgetPanes()
             server = bound
             runCatching {
                 bound.asBinder().linkToDeath({
@@ -88,6 +89,7 @@ object SuperCast {
         freshToken()
         generation.incrementAndGet()
         server = null
+        forgetPanes()
         _ready.value = false
         CarConnection.lifecycleChanged()
     }
@@ -123,17 +125,83 @@ object SuperCast {
     /** Verifies round-trip Binder connectivity with the helper. */
     fun ping(): Boolean = ask("ping")?.getString("pong") == "ft"
 
-    /** Creates or reattaches a virtual display pane backed by [surface] and optionally launches [packageName]. */
+    // Pane name -> (display, package) last started there, so a reattached surface never restarts its app.
+    private val started = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, String>>()
+    // Pane name -> whether it shows its app, for panes currently on the car screen.
+    private val showing = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    // Phone screen mode last asked of this helper: true dark, false lit while managed, null the phone's own.
+    @Volatile private var screenAsked: Boolean? = null
+    // True while the phone is lit instead of dark because no pane on the car could show its app.
+    @Volatile private var litForFailedPane = false
+
+    // Pane and screen bookkeeping belongs to one helper; a lost or replaced helper starts clean.
+    private fun forgetPanes() {
+        started.clear()
+        showing.clear()
+        screenAsked = null
+        litForFailedPane = false
+    }
+
+    // Runs [update] only if no drop() happened since [session] began, so a late answer never leaks into a new helper.
+    private inline fun <T> inSession(session: Long, update: () -> T): T? = synchronized(lifecycleLock) {
+        if (generation.get() == session) update() else null
+    }
+
+    /**
+     * Creates or reattaches a virtual display pane backed by [surface] and starts [packageName] on it
+     * unless the pane already runs it. Returns the display ID, or -1 if no display could be made.
+     */
     fun openPane(name: String, surface: Surface, width: Int, height: Int, dpi: Int, packageName: String?): Int {
+        val session = generation.get()
         val answer = callWith(surface, Bundle().apply {
             putString("do", "open")
             putString("name", name)
             putInt("width", width)
             putInt("height", height)
             putInt("dpi", dpi)
-            if (!packageName.isNullOrEmpty()) putString("package", packageName)
-        }) ?: return -1
-        return answer.getInt("display", -1)
+        })
+        val display = answer?.getInt("display", -1) ?: -1
+        if (display < 0) {
+            paneFailed(session, name, packageName, display, "no display")
+            return -1
+        }
+        // Started separately from "open" so a refused start is noticed instead of leaving the phone dark.
+        if (!packageName.isNullOrEmpty() && started[name] != display to packageName) {
+            if (!launch(name, packageName)) {
+                inSession(session) { started.remove(name) }
+                paneFailed(session, name, packageName, display, "app did not start")
+                return display
+            }
+            inSession(session) { started[name] = display to packageName }
+        }
+        paneShown(session, name)
+        return display
+    }
+
+    /** Lights a phone FT darkened when no pane on the car shows its app, so a failed start leaves the phone usable. */
+    private fun paneFailed(session: Long, name: String, packageName: String?, display: Int, reason: String) {
+        val relight = inSession(session) {
+            showing[name] = false
+            screenAsked == true && !litForFailedPane && !showing.containsValue(true)
+        } == true
+        val relit = relight && screenMode(dark = false) == true
+        if (relit) inSession(session) { litForFailedPane = true }
+        // A pane without a display is already reported by its caller; only a refused app or a relit phone is news.
+        if (relit || display >= 0) {
+            DiagLog.w(TAG, "SuperCast pane could not show its app${if (relit) "; phone screen turned back on so the phone stays usable" else ""} | pane=$name pkg=${packageName ?: "none"} displayId=$display reason=$reason")
+        }
+    }
+
+    /** Marks [name] as showing its app and darkens the phone again if a failed pane had kept it lit. */
+    private fun paneShown(session: Long, name: String) {
+        val darken = inSession(session) {
+            showing[name] = true
+            litForFailedPane && screenAsked == true
+        } == true
+        if (darken && screenMode(dark = true) == true) {
+            inSession(session) { litForFailedPane = false }
+            DiagLog.i(TAG, "SuperCast pane shows its app; phone screen dark again as set | pane=$name")
+        }
     }
 
     /** Null means the helper accepted the launch; otherwise returns a diagnostic error. */
@@ -154,11 +222,14 @@ object SuperCast {
 
     /** Destroys the named virtual display pane and its hosted tasks on the helper side. */
     fun closePane(name: String) {
+        started.remove(name)
+        showing.remove(name)
         ask("close") { putString("name", name) }
     }
 
     /** Detaches the output [Surface] from [name] while keeping its virtual display alive. */
     fun detachPane(name: String) {
+        showing.remove(name)
         ask("detach") { putString("name", name) }
     }
 
@@ -253,12 +324,28 @@ object SuperCast {
     }
 
     /** Requests the helper to toggle the phone's physical screen power state. */
-    fun phoneScreen(on: Boolean): Boolean? =
-        ask("screen") { putBoolean("on", on) }?.getBoolean("ok")
+    fun phoneScreen(on: Boolean): Boolean? {
+        if (on) {
+            screenAsked = null
+            litForFailedPane = false
+        }
+        return ask("screen") { putBoolean("on", on) }?.getBoolean("ok")
+    }
 
     /** Requests the helper to dim/blank the phone display while optionally auto-managing wake state. */
-    fun manageScreen(darkenByItself: Boolean): Boolean? =
-        ask("screen") { putBoolean("on", false); putBoolean("auto", darkenByItself) }?.getBoolean("ok")
+    fun manageScreen(darkenByItself: Boolean): Boolean? {
+        val session = generation.get()
+        val ok = screenMode(dark = darkenByItself)
+        if (ok == true) inSession(session) {
+            screenAsked = darkenByItself
+            litForFailedPane = false
+        }
+        return ok
+    }
+
+    // Managed mode: dark goes dark at once and after each timeout; lit stays on until the power button.
+    private fun screenMode(dark: Boolean): Boolean? =
+        ask("screen") { putBoolean("on", false); putBoolean("auto", dark) }?.getBoolean("ok")
 
     /** Notifies the helper that the phone power button was pressed so screen management can yield. */
     fun powerPressed() {
