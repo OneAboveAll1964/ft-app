@@ -555,8 +555,12 @@ class CarLifeSession(
             }
             CarLifeProtocol.CMD_HU_AUTHEN_REQUEST -> {
                 val random = ProtoReader(c.payload).string(1) ?: ""
-                DiagLog.w(tag, "Head unit sent authentication challenge; replying best-effort | random='$random'")
-                cmd(CarLifeProtocol.CMD_MD_AUTHEN_RESPONSE, ProtoWriter().string(1, random).toByteArray())
+                val answer = if (CarLifeAuth.isV2(random)) {
+                    CarLifeAuth.answer(random, Build.BRAND.orEmpty(), Build.MODEL.orEmpty(), Build.VERSION.SDK_INT.toString())
+                } else null
+                if (answer != null) DiagLog.i(tag, "Head unit sent CarLife 2.0 authentication challenge; answering with its verify code | random='$random' answer=$answer")
+                else DiagLog.w(tag, "Head unit sent authentication challenge; replying best-effort | random='$random'")
+                cmd(CarLifeProtocol.CMD_MD_AUTHEN_RESPONSE, ProtoWriter().string(1, answer ?: random).toByteArray())
             }
             CarLifeProtocol.CMD_HU_AUTHEN_RESULT -> {
                 DiagLog.i(tag, "Received head unit authentication result | passed=${ProtoReader(c.payload).bool(1)}")
