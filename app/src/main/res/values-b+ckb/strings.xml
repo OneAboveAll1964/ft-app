@@ -499,6 +499,9 @@
     <string name="car_audio_buffer_advice">پێشنیارکراو بۆ ئەم ئۆتۆمبێلە: %1$d چرکە</string>
     <string name="car_audio_buffer_max">پێشنیارکراو بۆ ئەم ئۆتۆمبێلە: %1$d چرکە. هەندێک پچڕان درێژتر بوون.</string>
     <string name="car_audio_buffer_about">ئەو بڕە میوزیکەی مۆبایل هەڵیدەگرێت کاتێک ئۆتۆمبێل بە هێواشی وەریدەگرێت.</string>
+    <string name="music_rate">ڕێژەی نموونەی میوزیکی CarLife</string>
+    <string name="music_rate_about">ئەگەر میوزیک لە ئۆتۆمبێلەکەدا زۆر هێواش، زۆر خێرا یان تێکچوو لێدرا، ڕێژەیەکی تر تاقی بکەرەوە. زۆربەی ئۆتۆمبێلەکان 48 کیلۆهێرتز وەردەگرن.</string>
+    <string name="music_rate_value">%1$s کیلۆهێرتز</string>
     <string name="car_join_timeout_seconds">%1$d چرکە</string>
     <string name="car_join_timeout_custom">بەهای تایبەت…</string>
     <string name="car_join_timeout_custom_value">%1$d چ (تایبەت)</string>

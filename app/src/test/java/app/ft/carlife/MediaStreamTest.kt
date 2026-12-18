@@ -80,4 +80,20 @@ class MediaStreamTest {
         assertEquals("MEDIA_INIT", out.first())
         assertEquals(2, stream.opened)
     }
+
+    @Test
+    fun chosenRateIsAnnouncedAndUsedForTheMusic() {
+        val sent = ArrayList<Pair<String, ByteArray>>()
+        val slow = MediaStream(
+            send = { id, payload -> sent += CarLifeProtocol.name(id) to payload },
+            status = { _, _ -> },
+            clock = { now },
+            rate = { 44100 }
+        )
+        slow.oldVehicle = false
+        slow.data(ByteArray(4800 * 4))
+        assertEquals(44100, slow.rateHz)
+        assertEquals(44100, app.ft.core.ProtoReader(sent.first { it.first == "MEDIA_INIT" }.second).int(1))
+        assertEquals(4410 * 4, sent.first { it.first == "MEDIA_DATA" }.second.size)
+    }
 }

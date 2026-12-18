@@ -517,6 +517,9 @@
     <string name="car_audio_buffer_advice">Рекомендуется для этого автомобиля: %1$d с</string>
     <string name="car_audio_buffer_max">Рекомендуется для этого автомобиля: %1$d с. Некоторые обрывы были дольше.</string>
     <string name="car_audio_buffer_about">Сколько музыки телефон держит в запасе, когда автомобиль медленно её принимает.</string>
+    <string name="music_rate">Частота дискретизации CarLife</string>
+    <string name="music_rate_about">Попробуйте другую частоту, если музыка в автомобиле играет слишком медленно, быстро или с искажениями. Большинство автомобилей принимает 48 кГц.</string>
+    <string name="music_rate_value">%1$s кГц</string>
     <string name="car_join_timeout_seconds">%1$d с</string>
     <string name="car_join_timeout_custom">Своё значение…</string>
     <string name="car_join_timeout_custom_value">%1$d с (своё значение)</string>

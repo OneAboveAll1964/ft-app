@@ -27,7 +27,7 @@ object Backup {
         "carAccent", "themeMode", "iccoaMicGain", "directions", "linkMode", "carJoinPollSeconds", "carJoinTimeoutSeconds",
         "carColumns", "carLayout", "carNightAccent", "voiceAssistant", "wheelLongNext", "wheelLongPrev", "gearReverse",
         "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel", "supercastWay",
-        "autoBackupInterval", "carAudioBufferSeconds"
+        "autoBackupInterval", "carAudioBufferSeconds", "carMusicRate"
     )
     private val booleanKeys = setOf(
         "aaDensityBoost167", "aaPhoneScreenOff", "aaControlsLeft", "aaClusterNavigation", Prefs.AA_DRIVING_RESTRICTIONS, "aaMatchCar",

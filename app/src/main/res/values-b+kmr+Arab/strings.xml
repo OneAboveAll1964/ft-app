@@ -499,6 +499,9 @@
     <string name="car_audio_buffer_advice">پێشنیارکری بۆ ڤێ ترومبێلێ: %1$d چرکە</string>
     <string name="car_audio_buffer_max">پێشنیارکری بۆ ڤێ ترومبێلێ: %1$d چرکە. هندەک قەتیان درێژتر بوون.</string>
     <string name="car_audio_buffer_about">ئەو رێژەیا موزیکێ یا مۆبایل هەلدگریت دەمێ ترومبێل ب هێدی وەردگریت.</string>
+    <string name="music_rate">رێژەیا نموونەیێن موزیکا CarLife</string>
+    <string name="music_rate_about">ئەگەر موزیک د ترومبێلێ دا زۆر هێدی، زۆر لەز یان تێکچووی لێدا، رێژەیەکا دی تاقی بکە. پترییا ترومبێلان 48 کیلۆهێرتز وەردگرن.</string>
+    <string name="music_rate_value">%1$s کیلۆهێرتز</string>
     <string name="car_join_timeout_seconds">%1$d چرکە</string>
     <string name="car_join_timeout_custom">بهایێ تایبەت…</string>
     <string name="car_join_timeout_custom_value">%1$d چ (تایبەت)</string>

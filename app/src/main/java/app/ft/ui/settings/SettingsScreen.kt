@@ -579,11 +579,28 @@ private fun SoundSettings(p: Prefs, protocol: CarProtocol, showSession: Boolean 
             presets = Prefs.AUDIO_BUFFER_SECONDS,
             range = Prefs.AUDIO_BUFFER_RANGE
         ) { p.carAudioBufferSeconds = it }
+        MusicRateSetting(p)
     } else if (!showSession) {
         IccoaMicrophoneGainSetting(p.iccoaMicGain) { p.iccoaMicGain = it }
     }
     BoolSetting(stringResource(R.string.look_song_info), p.carSongInfo) { p.carSongInfo = it }
     BoolSetting(stringResource(R.string.look_hide_chat_audio), p.hideChatAudio) { p.hideChatAudio = it }
+}
+
+@Composable
+private fun MusicRateSetting(p: Prefs) {
+    var rate by remember(p) { mutableIntStateOf(p.carMusicRate) }
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val number = remember(locale) { java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 2 } }
+    PickSetting(
+        stringResource(R.string.music_rate),
+        Prefs.MUSIC_RATES.map { Option(stringResource(R.string.music_rate_value, number.format(it / 1000.0))) },
+        Prefs.MUSIC_RATES.indexOf(rate).coerceAtLeast(0),
+        about = stringResource(R.string.music_rate_about)
+    ) { index ->
+        rate = Prefs.MUSIC_RATES[index]
+        p.carMusicRate = rate
+    }
 }
 
 @Composable

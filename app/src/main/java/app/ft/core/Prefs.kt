@@ -223,6 +223,9 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var carAudioBufferSeconds: Int
         get() = int("carAudioBufferSeconds", DEFAULT_AUDIO_BUFFER_SECONDS).takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS
         set(value) = set("carAudioBufferSeconds", value.takeIf { it in AUDIO_BUFFER_RANGE } ?: DEFAULT_AUDIO_BUFFER_SECONDS)
+    var carMusicRate: Int
+        get() = int("carMusicRate", DEFAULT_MUSIC_RATE).takeIf { it in MUSIC_RATES } ?: DEFAULT_MUSIC_RATE
+        set(value) = set("carMusicRate", value.takeIf { it in MUSIC_RATES } ?: DEFAULT_MUSIC_RATE)
 
     var carSongInfo: Boolean get() = bool("carSongInfo", true); set(v) = set("carSongInfo", v)
 
@@ -358,6 +361,8 @@ class Prefs private constructor(context: Context, val profileId: String, private
         const val DEFAULT_AUDIO_BUFFER_SECONDS = 12
         val AUDIO_BUFFER_RANGE = 1..60
         val AUDIO_BUFFER_SECONDS = listOf(3, 6, DEFAULT_AUDIO_BUFFER_SECONDS, 20, 30, 60)
+        const val DEFAULT_MUSIC_RATE = 48000
+        val MUSIC_RATES = listOf(DEFAULT_MUSIC_RATE, 44100, 32000, 24000, 22050, 16000)
 
         private val VIDEO_PROFILE_INPUTS = setOf(
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps",
@@ -372,7 +377,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
             "aaPhoneScreenOff", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "aaCorner",
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps", "pictureBitrate", "videoQpFloor",
             "carDensity", "encoderSavePower", "savedVideoProfile", "videoProfileGeneration", "carSizedApps",
-            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "musicBufferHistory",
+            "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "carMusicRate", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
             "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
             "carLifeHotspotBluetoothAddress",
@@ -389,7 +394,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
         // Settings offered in the new-car template. Pairing details and session data stay with the car.
         private val NEW_CAR_KEYS = VIDEO_PROFILE_INPUTS + setOf(
             "carProtocol", "linkMode", "autoConnect", "carBtReconnect", "openOnConnect", "aaPrepareBeforeConnect",
-            "carDensity", "directions", "soundOverBluetooth", "muteWhileProjecting", "carAudioBufferSeconds",
+            "carDensity", "directions", "soundOverBluetooth", "muteWhileProjecting", "carAudioBufferSeconds", "carMusicRate",
             "carSongInfo", "hideChatAudio", "iccoaMicGain",
             "aaPhoneScreenOff", "aaClusterNavigation", AA_DRIVING_RESTRICTIONS, "aaShowReturnButton",
             "aaMatchCar", "aaControlsLeft", "aaPort", "aaWidth", "aaHeight", "aaFps", "aaDensity", "aaDensityBoost167",

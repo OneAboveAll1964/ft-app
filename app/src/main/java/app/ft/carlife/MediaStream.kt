@@ -9,7 +9,8 @@ import app.ft.core.ProtoWriter
 class MediaStream(
     private val send: (serviceId: Int, payload: ByteArray) -> Unit,
     private val status: (module: Int, state: Int) -> Unit,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000 }
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val rate: () -> Int = { SOURCE_RATE }
 ) {
     /** Enables the legacy init-stop-init sequence needed by older head units to accept audio. */
     @Volatile var oldVehicle = true
@@ -22,24 +23,32 @@ class MediaStream(
     /** Number of times this stream has been opened (diagnostic/test counter). */
     var opened = 0
         private set
+    /** Sample rate announced to the head unit when the stream last opened. */
+    @Volatile var rateHz = SOURCE_RATE
+        private set
+    private var converter = PcmRateConverter(SOURCE_RATE, SOURCE_RATE)
 
     /** Sends a PCM audio chunk, opening the media stream first (or applying a pending reset) if needed. */
     fun data(pcm: ByteArray) {
         if (pcm.isEmpty()) return
         if (resetWanted) applyReset()
         if (!open) {
-            send(CarLifeProtocol.MEDIA_INIT, INIT)
+            rateHz = rate()
+            converter = PcmRateConverter(SOURCE_RATE, rateHz)
+            val init = init(rateHz)
+            send(CarLifeProtocol.MEDIA_INIT, init)
             if (oldVehicle) {
                 // Older head units sometimes ignore the first MEDIA_INIT unless bounced with STOP + INIT.
                 send(CarLifeProtocol.MEDIA_STOP, EMPTY)
-                send(CarLifeProtocol.MEDIA_INIT, INIT)
+                send(CarLifeProtocol.MEDIA_INIT, init)
             }
             status(CarLifeProtocol.MODULE_MUSIC, 1)
             open = true
             opened++
         }
         lastDataAt = clock()
-        send(CarLifeProtocol.MEDIA_DATA, pcm)
+        val out = converter.convert(pcm)
+        if (out.isNotEmpty()) send(CarLifeProtocol.MEDIA_DATA, out)
     }
 
     /** Closes the stream if a reset was requested or if no audio arrived for [QUIET_MS]. Returns true if closed. */
@@ -89,8 +98,11 @@ class MediaStream(
         const val QUIET_MS = 750L
         /** Minimum interval between consecutive [launchedAgain] resets. */
         const val RESET_GUARD_MS = 5000L
-        /** Protobuf-encoded PCM stream format: 48 kHz, 2 channels, 16-bit samples. */
-        val INIT: ByteArray = ProtoWriter().int32(1, 48000).int32(2, 2).int32(3, 16).toByteArray()
+        /** Rate of the PCM handed to [data]: the audio bus mixes at 48 kHz stereo. */
+        const val SOURCE_RATE = 48000
+        /** Protobuf-encoded PCM stream format: [rate] Hz, 2 channels, 16-bit samples. */
+        fun init(rate: Int): ByteArray = ProtoWriter().int32(1, rate).int32(2, 2).int32(3, 16).toByteArray()
+        val INIT: ByteArray = init(SOURCE_RATE)
         private val EMPTY = ByteArray(0)
     }
 }

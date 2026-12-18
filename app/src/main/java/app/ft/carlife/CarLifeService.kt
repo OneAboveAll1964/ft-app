@@ -509,7 +509,7 @@ class CarLifeService : Service() {
                 val writeAt = System.nanoTime()
                 s.sendAudio(pcm)
                 slowestWrite = maxOf(slowestWrite, (System.nanoTime() - writeAt) / 1_000_000)
-                if (first && s.musicOpen) DiagLog.i(tag, "Car audio stream started, notified head unit that media is playing")
+                if (first && s.musicOpen) DiagLog.i(tag, "Car audio stream started, notified head unit that media is playing | rateHz=${s.musicRate}")
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - windowAt >= SOUND_REPORT_MS) {
                     val skipped = skippedBytes.get()

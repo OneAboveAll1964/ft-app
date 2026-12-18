@@ -129,7 +129,7 @@ class CarLifeSession(
     private var savedProfile: VideoProfile? = null
     private var videoProfileGeneration = 0
     private val feed = VideoFeed(::videoPacket, ::videoEmpty, framePrefixBytes = CarLifeProtocol.HEAD_STREAM)
-    private val media = MediaStream(::mediaPacket, ::moduleUpdate)
+    private val media = MediaStream(::mediaPacket, ::moduleUpdate, rate = { prefs.carMusicRate })
     private var lastAaArt: ByteArray? = null
     private var lastAaCover: ByteArray? = null
     private val aaMusic: AaMusicRelay = AaMusicRelay(
@@ -262,6 +262,8 @@ class CarLifeSession(
 
     /** Whether the CarLife media audio channel is currently open on the head unit. */
     val musicOpen: Boolean get() = media.open
+    /** Sample rate the car's music stream was opened at. */
+    val musicRate: Int get() = media.rateHz
 
     private fun mediaPacket(serviceId: Int, payload: ByteArray) {
         val body = if (serviceId == CarLifeProtocol.MEDIA_DATA) crypto.encryptOut(payload) else payload

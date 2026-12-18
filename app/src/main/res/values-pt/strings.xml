@@ -136,6 +136,9 @@
     <string name="car_audio_buffer_advice">Recomendado para este carro: %1$d s</string>
     <string name="car_audio_buffer_max">Recomendado para este carro: %1$d s. Algumas quedas foram mais longas.</string>
     <string name="car_audio_buffer_about">Quanta música o celular guarda quando o carro demora para recebê-la.</string>
+    <string name="music_rate">Taxa de amostragem do CarLife</string>
+    <string name="music_rate_about">Experimente outra taxa se a música tocar lenta, rápida ou distorcida no carro. A maioria dos carros aceita 48 kHz.</string>
+    <string name="music_rate_value">%1$s kHz</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Valor personalizado…</string>
     <string name="car_join_timeout_custom_value">%1$d s (personalizado)</string>
