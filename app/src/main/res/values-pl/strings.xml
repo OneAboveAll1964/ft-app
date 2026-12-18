@@ -137,8 +137,8 @@
     <string name="car_audio_buffer_max">Zalecane dla tego auta: %1$d s. Niektóre przerwy były dłuższe.</string>
     <string name="car_audio_buffer_about">Ile muzyki telefon trzyma w zapasie, gdy auto wolno ją odbiera.</string>
     <string name="music_rate">Częstotliwość próbkowania CarLife</string>
-    <string name="music_rate_about">Wypróbuj inną częstotliwość, jeśli muzyka w aucie gra za wolno, za szybko lub jest zniekształcona. Większość aut przyjmuje 48 kHz.</string>
-    <string name="music_rate_value">%1$s kHz</string>
+    <string name="music_rate_about">Wypróbuj inną częstotliwość, jeśli muzyka w aucie gra za wolno, za szybko lub jest zniekształcona. Większość aut przyjmuje 48 kHz.</string>
+    <string name="music_rate_value">%1$s kHz</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Własna wartość…</string>
     <string name="car_join_timeout_custom_value">%1$d s (własna)</string>

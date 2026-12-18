@@ -137,8 +137,8 @@
     <string name="car_audio_buffer_max">Recomendado para este coche: %1$d s. Algunos cortes fueron más largos.</string>
     <string name="car_audio_buffer_about">Cuánta música guarda el teléfono cuando el coche tarda en recibirla.</string>
     <string name="music_rate">Frecuencia de muestreo de CarLife</string>
-    <string name="music_rate_about">Prueba otra frecuencia si la música suena demasiado lenta, rápida o distorsionada en el coche. La mayoría de los coches admite 48 kHz.</string>
-    <string name="music_rate_value">%1$s kHz</string>
+    <string name="music_rate_about">Prueba otra frecuencia si la música suena demasiado lenta, rápida o distorsionada en el coche. La mayoría de los coches admite 48 kHz.</string>
+    <string name="music_rate_value">%1$s kHz</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Valor personalizado…</string>
     <string name="car_join_timeout_custom_value">%1$d s (personalizado)</string>

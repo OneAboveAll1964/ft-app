@@ -138,8 +138,8 @@
     <string name="car_audio_buffer_max">Recommended for this car: %1$d s. Some drops were longer.</string>
     <string name="car_audio_buffer_about">How much music the phone holds when the car is slow to receive it.</string>
     <string name="music_rate">CarLife music sample rate</string>
-    <string name="music_rate_about">Try another rate if music plays too slow, too fast or distorted in the car. Most cars take 48 kHz.</string>
-    <string name="music_rate_value">%1$s kHz</string>
+    <string name="music_rate_about">Try another rate if music plays too slow, too fast or distorted in the car. Most cars take 48 kHz.</string>
+    <string name="music_rate_value">%1$s kHz</string>
     <string name="car_join_timeout_seconds">%1$d s</string>
     <string name="car_join_timeout_custom">Custom value…</string>
     <string name="car_join_timeout_custom_value">%1$d s (custom)</string>

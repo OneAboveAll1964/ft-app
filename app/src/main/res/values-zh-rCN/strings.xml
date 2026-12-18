@@ -126,8 +126,8 @@
     <string name="car_audio_buffer_max">此车辆建议：%1$d 秒。部分中断时间更长。</string>
     <string name="car_audio_buffer_about">车机接收较慢时，手机暂存的音乐时长。</string>
     <string name="music_rate">CarLife 音乐采样率</string>
-    <string name="music_rate_about">如果车上的音乐太慢、太快或失真，请换一个采样率试试。大多数车机支持 48 kHz。</string>
-    <string name="music_rate_value">%1$s kHz</string>
+    <string name="music_rate_about">如果车上的音乐太慢、太快或失真，请换一个采样率试试。大多数车机支持 48 kHz。</string>
+    <string name="music_rate_value">%1$s kHz</string>
     <string name="car_join_timeout_seconds">%1$d 秒</string>
     <string name="car_join_timeout_custom">自定义…</string>
     <string name="car_join_timeout_custom_value">%1$d 秒（自定义）</string>

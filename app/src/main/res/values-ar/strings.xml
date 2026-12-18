@@ -500,8 +500,8 @@
     <string name="car_audio_buffer_max">الموصى به لهذه السيارة: %1$d ث. بعض الانقطاعات كانت أطول.</string>
     <string name="car_audio_buffer_about">كمية الموسيقى التي يحتفظ بها الهاتف عندما تتباطأ السيارة في استقبالها.</string>
     <string name="music_rate">معدل عينات موسيقى CarLife</string>
-    <string name="music_rate_about">جرّب معدلًا آخر إذا كانت الموسيقى في السيارة بطيئة جدًا أو سريعة جدًا أو مشوشة. معظم السيارات تقبل 48 كيلوهرتز.</string>
-    <string name="music_rate_value">%1$s كيلوهرتز</string>
+    <string name="music_rate_about">جرّب معدلًا آخر إذا كانت الموسيقى في السيارة بطيئة جدًا أو سريعة جدًا أو مشوشة. معظم السيارات تقبل 48 كيلوهرتز.</string>
+    <string name="music_rate_value">%1$s كيلوهرتز</string>
     <string name="car_join_timeout_seconds">%1$d ث</string>
     <string name="car_join_timeout_custom">قيمة مخصصة…</string>
     <string name="car_join_timeout_custom_value">%1$d ث (مخصص)</string>
