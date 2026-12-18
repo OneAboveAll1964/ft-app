@@ -280,21 +280,53 @@ class NavigationRelayTest {
             byteArrayOf(10, 7, 10, 3, 8, -84, 2, 16, 25))!!)
         val (action, info, total) = turns.single()
         val icon = byteArrayOf(-119, 80, 78, 71)
-        val r = ProtoReader(NavigationRelay.payload(action, info, total, icon))
-        for (field in 1..6) assertTrue("required field $field missing", r.has(field))
+        val r = ProtoReader(NavigationRelay.payload(action, info, total, icon, newVehicle = true))
+        for (field in 1..6) assertTrue("field $field missing", r.has(field))
         assertEquals(1, r.int(1))
         assertEquals(3, r.int(2))
         assertEquals("Lenina", r.string(3))
         assertEquals(300, r.int(4))
         assertEquals(300, r.int(5))
-        assertEquals(25, r.int(6))
-        assertArrayEquals(icon, r.fields[6]!!.filterIsInstance<ByteArray>().single())
+        assertArrayEquals(icon, r.fields[6]!!.single() as ByteArray)
+        val old = ProtoReader(NavigationRelay.payload(action, info, total, icon, newVehicle = false))
+        assertEquals(25, old.int(6))
+        assertArrayEquals(icon, old.fields[6]!!.filterIsInstance<ByteArray>().single())
         relay.update(NavigationInfo())
         val end = turns.last()
-        val cleared = ProtoReader(NavigationRelay.payload(end.first, end.second, end.third, icon))
+        val cleared = ProtoReader(NavigationRelay.payload(end.first, end.second, end.third, icon, newVehicle = true))
         assertEquals(3, cleared.int(1))
         assertEquals(24, cleared.int(2))
+        assertEquals(1, cleared.int(4))
         assertEquals(0, cleared.int(5))
+    }
+
+    @Test fun totalDistanceNeverFallsBelowTheDistanceLeft() {
+        val icon = byteArrayOf(1)
+        val r = ProtoReader(NavigationRelay.payload(2, turn.copy(distanceMeters = 450), 300, icon, newVehicle = true))
+        assertEquals(450, r.int(4))
+        assertEquals(450, r.int(5))
+    }
+
+    @Test fun ferriesUseACodeEveryHeadUnitKnows() {
+        for (ferry in listOf(37, 38, 47, 48, 49, 50)) assertEquals(1, NavigationRelay.turnCode(ferry))
+    }
+
+    @Test fun showingSinceFollowsTheTurnCardOnTheHeadUnit() {
+        var now = 1_000L
+        val timed = NavigationRelay({ _, _, _ -> }, {}, dispatch = { it() }, clock = { now })
+        assertEquals(0L, timed.showingSince)
+        assertFalse(timed.usedOnLink)
+        timed.subscribe(true)
+        timed.update(turn)
+        assertEquals(1_000L, timed.showingSince)
+        now = 5_000L
+        timed.update(turn.copy(distanceMeters = 100))
+        assertEquals(1_000L, timed.showingSince)
+        timed.update(NavigationInfo())
+        assertEquals(0L, timed.showingSince)
+        assertTrue(timed.usedOnLink)
+        timed.reset()
+        assertFalse(timed.usedOnLink)
     }
 
     @Test fun navigationAndMusicAreOfferedButAssistantGuideIsNot() {

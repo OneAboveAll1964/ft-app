@@ -141,6 +141,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var aaPhoneScreenOff: Boolean get() = bool("aaPhoneScreenOff", true); set(v) = set("aaPhoneScreenOff", v)
     var aaControlsLeft: Boolean get() = bool("aaControlsLeft", true); set(v) = set("aaControlsLeft", v)
     var aaClusterNavigation: Boolean get() = bool("aaClusterNavigation", true); set(v) = set("aaClusterNavigation", v)
+    internal var aaClusterNavigationDrops: Int get() = int("aaClusterNavigationDrops", 0); set(v) = set("aaClusterNavigationDrops", v)
     var aaDrivingRestrictions: Boolean get() = bool(AA_DRIVING_RESTRICTIONS, false); set(v) = set(AA_DRIVING_RESTRICTIONS, v)
     var aaMatchCar: Boolean get() = bool("aaMatchCar", true); set(v) = set("aaMatchCar", v)
 
@@ -367,7 +368,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
         internal val PROFILE_KEYS = setOf(
             "cmdPort", "videoPort", "mediaPort", "ttsPort", "vrPort", "touchPort",
             "aaPort", "aaSelfPort", "aaWidth", "aaHeight", "aaFps", "aaDensity", "aaDensityBoost167",
-            "aaControlsLeft", "aaClusterNavigation", AA_DRIVING_RESTRICTIONS, "aaMatchCar", "aaBluetooth", "aaPackage", "aaServerPackage",
+            "aaControlsLeft", "aaClusterNavigation", "aaClusterNavigationDrops", AA_DRIVING_RESTRICTIONS, "aaMatchCar", "aaBluetooth", "aaPackage", "aaServerPackage",
             "aaPhoneScreenOff", "aaAutoStart", "aaOnly", "aaPrepareBeforeConnect", "aaShowReturnButton", "aaCorner",
             "pictureSize", "videoWidth", "videoHeight", "videoFps", "videoMinFps", "pictureBitrate", "videoQpFloor",
             "carDensity", "encoderSavePower", "savedVideoProfile", "videoProfileGeneration", "carSizedApps",

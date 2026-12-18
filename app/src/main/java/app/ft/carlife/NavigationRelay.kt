@@ -30,9 +30,15 @@ class NavigationRelay(
     private var shown: NavigationInfo? = null
     private var total = 0
     private var lastUpdateAt = 0L
+    private var shownAt = 0L
+    private var used = false
     /** Whether `MODULE_NAVI` is currently claimed on the head unit. */
     @Volatile var active = false
         private set
+    /** When the turn card now on the head unit was first sent, or 0 when none is shown. */
+    val showingSince: Long get() = synchronized(lock) { if (shown != null) shownAt else 0L }
+    /** Whether a turn card was sent on this link since the last [reset]. */
+    val usedOnLink: Boolean get() = synchronized(lock) { used }
 
     /** Publishes updated navigation state from Android Auto / the navigation source. */
     fun update(info: NavigationInfo) = change {
@@ -101,6 +107,8 @@ class NavigationRelay(
         latest = NavigationInfo(); subscribed = false; voice = false
         shown = null; total = 0; active = false
         lastUpdateAt = 0L
+        shownAt = 0L
+        used = false
     }
 
     /** Applies [block] under [lock] and schedules [drain] if new effects were queued and no drainer is running. */
@@ -150,6 +158,8 @@ class NavigationRelay(
                 previous.road != latest.road || previous.exit != latest.exit
             if (changed) total = latest.distanceMeters ?: 0
             val action = if (previous == null) 1 else 2
+            if (previous == null) shownAt = clock()
+            used = true
             val info = latest
             val distance = total
             pending.addLast { send(action, info, distance) }
@@ -176,17 +186,21 @@ class NavigationRelay(
             11, 12, 19, 20 -> 5
             30, 32, 33, 34, 35, 43, 45 -> 9
             31, 44, 46 -> 10
-            37, 47, 48 -> 29
-            38, 49, 50 -> 30
             39, 40, 41, 42 -> 24
             else -> 1
         }
 
-        /** Encodes a `CMD_NAVI_NEXT_TURN_INFO` protobuf payload for [action], [info], [totalDistance], and [icon]. */
-        fun payload(action: Int, info: NavigationInfo, totalDistance: Int, icon: ByteArray): ByteArray =
-            ProtoWriter().int32(1, action).int32(2, turnCode(info.maneuver))
-                .string(3, info.road).int32(4, totalDistance.coerceAtLeast(0))
-                .int32(5, (info.distanceMeters ?: 0).coerceAtLeast(0))
-                .int32(6, info.timeSeconds.coerceAtLeast(0)).bytes(6, icon).toByteArray()
+        /**
+         * Encodes a `CMD_NAVI_NEXT_TURN_INFO` protobuf payload. Field 6 is the turn icon on
+         * [newVehicle] head units; older ones also get the seconds to the turn there.
+         */
+        fun payload(action: Int, info: NavigationInfo, totalDistance: Int, icon: ByteArray, newVehicle: Boolean): ByteArray {
+            val remain = (info.distanceMeters ?: 0).coerceAtLeast(0)
+            val w = ProtoWriter().int32(1, action).int32(2, turnCode(info.maneuver))
+                .string(3, info.road).int32(4, maxOf(totalDistance, remain, 1))
+                .int32(5, remain)
+            if (!newVehicle) w.int32(6, info.timeSeconds.coerceAtLeast(0))
+            return w.bytes(6, icon).toByteArray()
+        }
     }
 }

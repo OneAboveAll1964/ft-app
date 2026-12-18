@@ -155,7 +155,7 @@ class CarLifeSession(
                 DiagLog.i(tag, "Sent instrument cluster navigation $actionLabel to head unit | action=$action($actionLabel) turn=${NavigationRelay.turnCode(info.maneuver)} maneuver=${info.maneuver}")
             }
             if (matched) cmd(CarLifeProtocol.CMD_NAVI_NEXT_TURN_INFO,
-                NavigationRelay.payload(action, info, total, NavigationIcons.png(info.maneuver, info.exit)), quiet = true)
+                NavigationRelay.payload(action, info, total, NavigationIcons.png(info.maneuver, info.exit), newVehicle), quiet = true)
         },
         { active -> moduleUpdate(CarLifeProtocol.MODULE_NAVI, if (active) 1 else 0) },
         dispatch = { task -> Dispatchers.IO.asExecutor().execute { task() } },
@@ -397,10 +397,24 @@ class CarLifeSession(
 
     private fun closed(reason: String) {
         DiagLog.w(tag, "CarLife session closed; resetting session and stopping video | transport=${link.name} reason=\"$reason\"")
+        guardClusterNavigation()
         reset()
         onStopVideo?.invoke()
         _state.value = State.Idle
         onClosed?.invoke(reason)
+    }
+
+    private fun guardClusterNavigation() {
+        val before = prefs.aaClusterNavigationDrops
+        val drops = ClusterNavigationGuard.drops(before, navigation.showingSince, navigation.usedOnLink, System.currentTimeMillis())
+        if (drops >= ClusterNavigationGuard.LIMIT) {
+            prefs.aaClusterNavigation = false
+            prefs.aaClusterNavigationDrops = 0
+            DiagLog.w(tag, "Turned off instrument cluster directions for this car; its CarLife dropped the link soon after showing them again | drops=$drops")
+        } else if (drops != before) {
+            prefs.aaClusterNavigationDrops = drops
+            if (drops > before) DiagLog.w(tag, "Head unit dropped the link soon after showing instrument cluster directions | drops=$drops limit=${ClusterNavigationGuard.LIMIT}")
+        }
     }
 
     /** Dispatches an inbound framed message from [channel], decrypting command/control payloads when active. */
