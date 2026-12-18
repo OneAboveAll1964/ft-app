@@ -58,6 +58,9 @@ class AaStarterAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var request: Request? = null
     private var overflowLabels = emptySet<String>()
+    private var commandLabels = AaCommandLabels.BUILT_IN
+    private var commandLabelsKey: String? = null
+    private var commandLabelsJob: Job? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -65,6 +68,25 @@ class AaStarterAccessibilityService : AccessibilityService() {
         mutableConnected.value = true
         overflowLabels = overflowLabels()
         DiagLog.i("AA", "Accessibility helper for starting Android Auto connected | capabilities=${serviceInfo?.capabilities} flags=${serviceInfo?.flags} overflowLabels=${overflowLabels.size}")
+        refreshCommandLabels()
+    }
+
+    private fun refreshCommandLabels() {
+        if (commandLabelsJob?.isActive == true) return
+        val previous = commandLabelsKey
+        commandLabelsJob = scope.launch {
+            val loaded = withContext(Dispatchers.Default) {
+                try {
+                    AaCommandLabels.load(this@AaStarterAccessibilityService, previous)
+                } catch (e: Exception) {
+                    DiagLog.w("AA", "Couldn't read the server command names from Android Auto's own texts | error=${e.javaClass.simpleName}")
+                    null
+                }
+            } ?: return@launch
+            commandLabelsKey = loaded.key
+            commandLabels = loaded.labels
+            DiagLog.i("AA", "Read the server command names from Android Auto's own texts | found=${loaded.ids} languages=${loaded.locales} start=${loaded.labels.start.size} stop=${loaded.labels.stop.size} ms=${loaded.millis}")
+        }
     }
 
     /** Called on main, before opening AA settings. An overlapping request is rejected. */
@@ -81,6 +103,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
         val current = Request(token, AaStarterAttempt(SystemClock.elapsedRealtime() + TIMEOUT_MS, stopping), labels, completed)
         request = current
         lastResult = null
+        refreshCommandLabels()
         DiagLog.i("AA", "Armed accessibility helper for Android Auto head-unit server | stopping=$stopping port=$port timeoutMs=$TIMEOUT_MS")
         // Use `current` as the Handler token so finish() can cancel only this attempt's callbacks.
         handler.postDelayed({
@@ -127,7 +150,7 @@ class AaStarterAccessibilityService : AccessibilityService() {
             val aaWindow = activePackage?.let { it == AaInstaller.GEARHEAD }
             val drivingWindow = activePackage == OPPO_CAR_PACKAGE
             val customLabels = current.labels.takeIf { current.attempt.openedMenu }
-            val nodes = if (aaWindow == true) AaStarterNodes.menu(root, overflowLabels, customLabels) else AaStarterNodes.Menu()
+            val nodes = if (aaWindow == true) AaStarterNodes.menu(root, overflowLabels, customLabels, commandLabels) else AaStarterNodes.Menu()
             // Log only bounded structural facts, never window text or other apps' package names.
             val observation = "aaWindow=$aaWindow drivingWindow=$drivingWindow server=$serverOn nodes=${nodes.visited} start=${nodes.start != null} stop=${nodes.stop != null} overflow=${nodes.overflow != null}"
             if (current.observation != observation) {
@@ -262,8 +285,6 @@ class AaStarterAccessibilityService : AccessibilityService() {
 internal object AaStarterNodes {
     // Resource names in the installed AA APK may be obfuscated; keep exact known labels too.
     val DEFAULT_OVERFLOW_LABELS = setOf("More options", "Ещё", "Еще", "Другие параметры", "Дополнительные параметры")
-    private val START_LABELS = setOf("Start head unit server", "Запустить сервер головного устройства", "Вкл. сервер головного устр-ва")
-    private val STOP_LABELS = setOf("Stop head unit server", "Остановить сервер головного устройства")
     data class CustomLabels(val start: String, val stop: String)
     data class Menu(val start: AccessibilityNodeInfo? = null, val stop: AccessibilityNodeInfo? = null, val overflow: AccessibilityNodeInfo? = null, val visited: Int = 0)
 
@@ -277,7 +298,12 @@ internal object AaStarterNodes {
      * Traverses up to 512 nodes in [root] (scoped to Gearhead's [AccessibilityNodeInfo.getWindowId])
      * to locate the overflow menu button and the Start/Stop head unit server items.
      */
-    fun menu(root: AccessibilityNodeInfo, overflowLabels: Set<String>, custom: CustomLabels? = null): Menu {
+    fun menu(
+        root: AccessibilityNodeInfo,
+        overflowLabels: Set<String>,
+        custom: CustomLabels? = null,
+        commands: AaCommandLabels = AaCommandLabels.BUILT_IN
+    ): Menu {
         if (root.packageName?.toString() != AaInstaller.GEARHEAD) return Menu()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -295,8 +321,8 @@ internal object AaStarterNodes {
             if (allowed(node, root.windowId)) {
                 val label = node.text?.toString()
                 when {
-                    label in START_LABELS -> start = node
-                    label in STOP_LABELS -> stop = node
+                    label in commands.start -> start = node
+                    label in commands.stop -> stop = node
                     custom != null && !label.isNullOrBlank() && custom.start != custom.stop -> when (label) {
                         custom.start -> customStart = node
                         custom.stop -> customStop = node

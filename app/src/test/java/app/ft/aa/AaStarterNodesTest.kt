@@ -34,6 +34,18 @@ class AaStarterNodesTest {
         }
     }
 
+    @Test fun findsCommandNamesReadFromAndroidAuto() {
+        val commands = AaCommandLabels.combine(setOf("Haupteinheit-Server starten"), setOf("Haupteinheit-Server beenden"))
+        val root = node()
+        val start = node("Haupteinheit-Server starten")
+        val stop = node("Haupteinheit-Server beenden")
+        children(root, start, stop)
+        val menu = AaStarterNodes.menu(root, emptySet(), commands = commands)
+        assertSame(start, menu.start)
+        assertSame(stop, menu.stop)
+        assertNull(AaStarterNodes.menu(root, emptySet()).start)
+    }
+
     @Test fun foreignRootIsNotTraversed() {
         val root = node(pkg = "com.android.settings")
         children(root, node("Start head unit server"))
