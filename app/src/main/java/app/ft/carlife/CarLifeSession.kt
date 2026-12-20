@@ -583,7 +583,12 @@ class CarLifeSession(
                 cmd(CarLifeProtocol.CMD_MD_AUTHEN_RESPONSE, ProtoWriter().string(1, answer ?: random).toByteArray())
             }
             CarLifeProtocol.CMD_HU_AUTHEN_RESULT -> {
-                DiagLog.i(tag, "Received head unit authentication result | passed=${ProtoReader(c.payload).bool(1)}")
+                val passed = ProtoReader(c.payload).bool(1)
+                DiagLog.i(tag, "Received head unit authentication result | passed=$passed")
+                if (passed && newVehicle) {
+                    cmd(CarLifeProtocol.CMD_MD_AUTHEN_RESULT, ProtoWriter().bool(1, true).toByteArray())
+                    DiagLog.i(tag, "Sent the phone's authentication result to head unit | passed=true")
+                }
             }
             CarLifeProtocol.CMD_GO_TO_FOREGROUND -> {
                 val mode = feed.start()
