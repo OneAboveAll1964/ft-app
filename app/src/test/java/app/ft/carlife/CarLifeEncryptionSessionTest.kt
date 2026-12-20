@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import app.ft.core.Prefs
 import app.ft.core.ProtoWriter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,6 +45,24 @@ class CarLifeEncryptionSessionTest {
             link.command(CarLifeProtocol.CMD_HU_AES_REC_RESPONSE)
             assertFalse(link.sent.contains(CarLifeProtocol.CMD_MD_ENCRYPT_READY))
         }
+    }
+
+    @Test fun aFeatureListWithoutEncryptionStopsTheProbe() = runTest {
+        val link = SessionTestLink().also { it.session(backgroundScope) }
+        link.command(CarLifeProtocol.CMD_HU_PROTOCOL_VERSION, ProtoWriter().int32(1, 4).int32(2, 2).toByteArray())
+        link.command(CarLifeProtocol.CMD_HU_FEATURE_CONFIG_RESPONSE, ProtoWriter()
+            .bytes(2, ProtoWriter().string(1, "VOICE_WAKEUP").int32(2, 1).toByteArray()).toByteArray())
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(0, link.count(CarLifeProtocol.CMD_MD_RSA_PUBLIC_KEY_REQUEST))
+    }
+
+    @Test fun noVideoAndNoFeatureListStillProbes() = runTest {
+        val link = SessionTestLink().also { it.session(backgroundScope) }
+        link.command(CarLifeProtocol.CMD_HU_PROTOCOL_VERSION, ProtoWriter().int32(1, 4).int32(2, 2).toByteArray())
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, link.count(CarLifeProtocol.CMD_MD_RSA_PUBLIC_KEY_REQUEST))
     }
 
     private fun publicKey(): String = java.util.Base64.getEncoder().encodeToString(

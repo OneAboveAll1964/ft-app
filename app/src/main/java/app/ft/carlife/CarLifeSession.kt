@@ -489,6 +489,10 @@ class CarLifeSession(
                         encryptProbe?.cancel()
                         DiagLog.i(tag, "Head unit has content encryption disabled; continuing in plaintext")
                     }
+                    null -> if (features.isNotEmpty()) {
+                        encryptProbe?.cancel()
+                        DiagLog.i(tag, "Head unit did not ask for content encryption; continuing in plaintext")
+                    }
                     else -> Unit
                 }
             }
