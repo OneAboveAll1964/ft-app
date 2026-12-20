@@ -32,6 +32,8 @@ class NavigationRelay(
     private var lastUpdateAt = 0L
     private var shownAt = 0L
     private var used = false
+    private var allowed = true
+    private val cards get() = enabled && allowed
     /** Whether `MODULE_NAVI` is currently claimed on the head unit. */
     @Volatile var active = false
         private set
@@ -50,6 +52,7 @@ class NavigationRelay(
     fun subscribe(on: Boolean) = change { subscribed = on; publish() }
     /** Enables or disables relaying turn-by-turn updates to the head unit. */
     fun enable(on: Boolean) = change { enabled = on; publish() }
+    fun allowCards(on: Boolean) = change { allowed = on; publish() }
     /** Claims or releases `MODULE_NAVI` for TTS/voice guidance independently of turn cards. */
     fun voice(on: Boolean) = change { voice = on; updateModule() }
 
@@ -109,6 +112,7 @@ class NavigationRelay(
         lastUpdateAt = 0L
         shownAt = 0L
         used = false
+        allowed = true
     }
 
     /** Applies [block] under [lock] and schedules [drain] if new effects were queued and no drainer is running. */
@@ -140,15 +144,15 @@ class NavigationRelay(
 
     /** Reconciles [active] module state against current voice and navigation demand. */
     private fun updateModule() {
-        val wanted = voice || (enabled && subscribed && latest.active)
+        val wanted = voice || (cards && subscribed && latest.active)
         if (wanted != active) { active = wanted; pending.addLast { module(wanted) } }
     }
 
     /** Computes and queues HUD start (1), update (2), or stop (3) packets based on state deltas. */
     private fun publish() {
-        if (enabled && subscribed && latest.active) updateModule()
+        if (cards && subscribed && latest.active) updateModule()
         val previous = shown
-        if (!enabled || !subscribed || !latest.active || latest.maneuver == 0) {
+        if (!cards || !subscribed || !latest.active || latest.maneuver == 0) {
             if (previous != null) pending.addLast { send(3, NavigationInfo(maneuver = 39), 0) }
             shown = null
             total = 0

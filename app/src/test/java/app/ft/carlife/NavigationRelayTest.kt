@@ -37,6 +37,24 @@ class NavigationRelayTest {
         assertEquals(200, turns.last().third)
     }
 
+    @Test fun aCarThatRefusesCardsGetsNoTurnsUntilTheNextLink() {
+        relay.subscribe(true)
+        relay.update(turn)
+        relay.allowCards(false)
+        assertEquals(listOf(1, 3), turns.map { it.first })
+        assertEquals(listOf(true, false), modules)
+        relay.update(turn.copy(distanceMeters = 120))
+        assertEquals(2, turns.size)
+        assertEquals(0L, relay.showingSince)
+        relay.voice(true)
+        relay.voice(false)
+        assertEquals(listOf(true, false, true, false), modules)
+        relay.reset()
+        relay.subscribe(true)
+        relay.update(turn)
+        assertEquals(1, turns.last().first)
+    }
+
     @Test fun voiceEndDoesNotDeactivateAnOngoingRoute() {
         relay.subscribe(true)
         relay.update(turn)
