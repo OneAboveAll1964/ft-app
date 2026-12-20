@@ -1,6 +1,8 @@
 package app.ft.carlife
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClusterNavigationGuardTest {
@@ -17,6 +19,14 @@ class ClusterNavigationGuardTest {
 
     @Test fun cleanDriveWithDirectionsClearsTheCount() {
         assertEquals(0, ClusterNavigationGuard.drops(1, 0L, used = true, now = now))
+    }
+
+    @Test fun onlyTheDesayG6saHeadUnitRefusesTurnCards() {
+        assertTrue(ClusterNavigationGuard.refusesCards("DesaySV", "g6sa", "g6sa"))
+        assertTrue(ClusterNavigationGuard.refusesCards("desaysv", null, "G6SA"))
+        assertFalse(ClusterNavigationGuard.refusesCards("DesaySV", "g6s", "g6s"))
+        assertFalse(ClusterNavigationGuard.refusesCards("autochips", "ac8x_saic_zp", "ac8x_saic_zp"))
+        assertFalse(ClusterNavigationGuard.refusesCards(null, null, null))
     }
 
     @Test fun driveWithoutDirectionsKeepsTheCount() {

@@ -470,6 +470,10 @@ class CarLifeSession(
                 val r = ProtoReader(c.payload)
                 val fields = r.fields.keys.joinToString(" ") { k -> "$k=${r.string(k) ?: r.int(k)}" }
                 DiagLog.i(tag, if (fields.isEmpty()) "Received head unit info" else "Received head unit info | $fields")
+                if (ClusterNavigationGuard.refusesCards(r.string(13), r.string(2), r.string(7))) {
+                    navigation.allowCards(false)
+                    DiagLog.i(tag, "Keeping turn directions off the instrument cluster; this head unit's CarLife closes when it gets them | manufacturer=${r.string(13)} board=${r.string(2)}")
+                }
             }
             CarLifeProtocol.CMD_HU_FEATURE_CONFIG_RESPONSE -> {
                 val r = ProtoReader(c.payload)
