@@ -12,6 +12,6 @@ internal object ClusterNavigationGuard {
         else -> previous
     }
 
-    fun refusesCards(manufacturer: String?, board: String?, device: String?): Boolean =
+    fun plainCards(manufacturer: String?, board: String?, device: String?): Boolean =
         manufacturer.equals("DesaySV", ignoreCase = true) && listOf(board, device).any { it.equals("g6sa", ignoreCase = true) }
 }

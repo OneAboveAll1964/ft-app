@@ -32,8 +32,6 @@ class NavigationRelay(
     private var lastUpdateAt = 0L
     private var shownAt = 0L
     private var used = false
-    private var allowed = true
-    private val cards get() = enabled && allowed
     /** Whether `MODULE_NAVI` is currently claimed on the head unit. */
     @Volatile var active = false
         private set
@@ -52,7 +50,6 @@ class NavigationRelay(
     fun subscribe(on: Boolean) = change { subscribed = on; publish() }
     /** Enables or disables relaying turn-by-turn updates to the head unit. */
     fun enable(on: Boolean) = change { enabled = on; publish() }
-    fun allowCards(on: Boolean) = change { allowed = on; publish() }
     /** Claims or releases `MODULE_NAVI` for TTS/voice guidance independently of turn cards. */
     fun voice(on: Boolean) = change { voice = on; updateModule() }
 
@@ -112,7 +109,6 @@ class NavigationRelay(
         lastUpdateAt = 0L
         shownAt = 0L
         used = false
-        allowed = true
     }
 
     /** Applies [block] under [lock] and schedules [drain] if new effects were queued and no drainer is running. */
@@ -144,15 +140,15 @@ class NavigationRelay(
 
     /** Reconciles [active] module state against current voice and navigation demand. */
     private fun updateModule() {
-        val wanted = voice || (cards && subscribed && latest.active)
+        val wanted = voice || (enabled && subscribed && latest.active)
         if (wanted != active) { active = wanted; pending.addLast { module(wanted) } }
     }
 
     /** Computes and queues HUD start (1), update (2), or stop (3) packets based on state deltas. */
     private fun publish() {
-        if (cards && subscribed && latest.active) updateModule()
+        if (enabled && subscribed && latest.active) updateModule()
         val previous = shown
-        if (!cards || !subscribed || !latest.active || latest.maneuver == 0) {
+        if (!enabled || !subscribed || !latest.active || latest.maneuver == 0) {
             if (previous != null) pending.addLast { send(3, NavigationInfo(maneuver = 39), 0) }
             shown = null
             total = 0
@@ -194,14 +190,22 @@ class NavigationRelay(
             else -> 1
         }
 
+        fun turnCode(maneuver: Int, plain: Boolean): Int = turnCode(maneuver).let { if (plain && it == DEPART) STRAIGHT else it }
+
+        fun road(info: NavigationInfo, plain: Boolean): String = if (plain && info.road.isBlank()) UNNAMED_ROAD else info.road
+
+        private const val DEPART = 23
+        private const val STRAIGHT = 1
+        const val UNNAMED_ROAD = "-"
+
         /**
          * Encodes a `CMD_NAVI_NEXT_TURN_INFO` protobuf payload. Field 6 is the turn icon on
          * [newVehicle] head units; older ones also get the seconds to the turn there.
          */
-        fun payload(action: Int, info: NavigationInfo, totalDistance: Int, icon: ByteArray, newVehicle: Boolean): ByteArray {
+        fun payload(action: Int, info: NavigationInfo, totalDistance: Int, icon: ByteArray, newVehicle: Boolean, plain: Boolean = false): ByteArray {
             val remain = (info.distanceMeters ?: 0).coerceAtLeast(0)
-            val w = ProtoWriter().int32(1, action).int32(2, turnCode(info.maneuver))
-                .string(3, info.road).int32(4, maxOf(totalDistance, remain, 1))
+            val w = ProtoWriter().int32(1, action).int32(2, turnCode(info.maneuver, plain))
+                .string(3, road(info, plain)).int32(4, maxOf(totalDistance, remain, 1))
                 .int32(5, remain)
             if (!newVehicle) w.int32(6, info.timeSeconds.coerceAtLeast(0))
             return w.bytes(6, icon).toByteArray()

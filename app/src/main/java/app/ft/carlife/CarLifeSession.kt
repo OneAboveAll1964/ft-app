@@ -100,6 +100,7 @@ class CarLifeSession(
     @Volatile var streamWidth = 1280; private set
     @Volatile var streamHeight = 720; private set
     @Volatile var fps = VideoPlans.START_FPS; private set
+    @Volatile private var plainCards = false
     @Volatile var fullRateStart = false
     @Volatile private var carAskedRate = false
     @Volatile private var streamStartedAt = 0L
@@ -152,10 +153,10 @@ class CarLifeSession(
         { action, info, total ->
             if (action != 2) {
                 val actionLabel = navActionName(action)
-                DiagLog.i(tag, "Sent instrument cluster navigation $actionLabel to head unit | action=$action($actionLabel) turn=${NavigationRelay.turnCode(info.maneuver)} maneuver=${info.maneuver}")
+                DiagLog.i(tag, "Sent instrument cluster navigation $actionLabel to head unit | action=$action($actionLabel) turn=${NavigationRelay.turnCode(info.maneuver, plainCards)} maneuver=${info.maneuver} road=${if (info.road.isBlank()) "none" else "named"} plain=$plainCards")
             }
             if (matched) cmd(CarLifeProtocol.CMD_NAVI_NEXT_TURN_INFO,
-                NavigationRelay.payload(action, info, total, NavigationIcons.png(info.maneuver, info.exit), newVehicle), quiet = true)
+                NavigationRelay.payload(action, info, total, NavigationIcons.png(info.maneuver, info.exit), newVehicle, plainCards), quiet = true)
         },
         { active -> moduleUpdate(CarLifeProtocol.MODULE_NAVI, if (active) 1 else 0) },
         dispatch = { task -> Dispatchers.IO.asExecutor().execute { task() } },
@@ -216,6 +217,7 @@ class CarLifeSession(
         feed.close()
         media.forget()
         navigation.reset()
+        plainCards = false
         VehicleTelemetry.clear("BAIDU")
         aaMusic.close()
         unwatchScreen()
@@ -470,10 +472,8 @@ class CarLifeSession(
                 val r = ProtoReader(c.payload)
                 val fields = r.fields.keys.joinToString(" ") { k -> "$k=${r.string(k) ?: r.int(k)}" }
                 DiagLog.i(tag, if (fields.isEmpty()) "Received head unit info" else "Received head unit info | $fields")
-                if (ClusterNavigationGuard.refusesCards(r.string(13), r.string(2), r.string(7))) {
-                    navigation.allowCards(false)
-                    DiagLog.i(tag, "Keeping turn directions off the instrument cluster; this head unit's CarLife closes when it gets them | manufacturer=${r.string(13)} board=${r.string(2)}")
-                }
+                plainCards = ClusterNavigationGuard.plainCards(r.string(13), r.string(2), r.string(7))
+                if (plainCards) DiagLog.i(tag, "Sending this head unit plain turn directions; its CarLife closes on the usual depart card | manufacturer=${r.string(13)} board=${r.string(2)}")
             }
             CarLifeProtocol.CMD_HU_FEATURE_CONFIG_RESPONSE -> {
                 val r = ProtoReader(c.payload)

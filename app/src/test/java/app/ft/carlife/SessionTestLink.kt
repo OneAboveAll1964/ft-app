@@ -11,17 +11,27 @@ internal class SessionTestLink : CarLifeLink {
     override val connected = true
     override val isOpen = true
     private val sent = mutableListOf<Int>()
+    private val packets = mutableListOf<Pair<Int, ByteArray>>()
     private lateinit var receive: LinkMessage
 
     override fun start(scope: CoroutineScope, onMessage: LinkMessage, onEvent: (String) -> Unit,
                        onConnected: () -> Unit, onClosed: (String) -> Unit) { receive = onMessage }
     override fun send(channel: Int, inner: ByteArray): Boolean {
-        synchronized(sent) { sent += CarLifeFraming.serviceId(channel, inner) }
+        synchronized(sent) {
+            sent += CarLifeFraming.serviceId(channel, inner)
+            packets += channel to inner.copyOf()
+        }
         return true
     }
     override fun stop() = Unit
 
     fun count(id: Int) = synchronized(sent) { sent.count { it == id } }
+
+    fun payloads(id: Int): List<ByteArray> = synchronized(sent) {
+        packets.filter { (channel, inner) -> CarLifeFraming.serviceId(channel, inner) == id }.map { (channel, inner) ->
+            inner.copyOfRange(CarLifeFraming.headLen(channel), inner.size)
+        }
+    }
 
     fun waitFor(id: Int): Boolean {
         val until = System.currentTimeMillis() + 1_500
