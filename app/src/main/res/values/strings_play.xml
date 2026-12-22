@@ -20,7 +20,7 @@
     <string name="about_edition">Google Play edition</string>
     <string name="about_privacy">Privacy policy</string>
     <string name="about_source">Source code</string>
-    <string name="about_license">Licence: Apache 2.0</string>
+    <string name="about_license">Licence: MIT</string>
     <string name="about_data">FT has no account and no ads. It sends anonymous usage stats to Google Analytics, which you can turn off in Settings. Your settings, logs and car profiles stay on your phone. The weather widget sends a rounded location to Open-Meteo. A diagnostic report leaves your phone only when you share it.</string>
     <string name="about_permissions_title">Permissions and why FT asks for them</string>
     <string name="about_review_permissions">Review permissions</string>

@@ -17,7 +17,7 @@
     <string name="about_edition">Google Play-Version</string>
     <string name="about_privacy">Datenschutzerklärung</string>
     <string name="about_source">Quellcode</string>
-    <string name="about_license">Lizenz: Apache 2.0</string>
+    <string name="about_license">Lizenz: MIT</string>
     <string name="about_data">FT hat kein Konto und keine Werbung. Es sendet anonyme Nutzungsstatistiken an Google Analytics, die du in den Einstellungen ausschalten kannst. Deine Einstellungen, Protokolle und Fahrzeugprofile bleiben auf deinem Handy. Das Wetter-Widget sendet einen gerundeten Standort an Open-Meteo. Ein Diagnosebericht verlässt dein Handy nur, wenn du ihn teilst.</string>
     <string name="about_permissions_title">Berechtigungen und ihr Zweck</string>
     <string name="about_review_permissions">Berechtigungen prüfen</string>

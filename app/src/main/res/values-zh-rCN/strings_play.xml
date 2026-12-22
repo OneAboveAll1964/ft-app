@@ -17,7 +17,7 @@
     <string name="about_edition">Google Play 版</string>
     <string name="about_privacy">隐私政策</string>
     <string name="about_source">源代码</string>
-    <string name="about_license">许可证：Apache 2.0</string>
+    <string name="about_license">许可证：MIT</string>
     <string name="about_data">FT 无需账号，不含广告。它会向 Google Analytics 发送匿名使用统计，你可以在设置中关闭。设置、日志和车辆配置保留在手机上。天气小组件会向 Open-Meteo 发送大致位置。诊断报告只有在你分享时才会离开手机。</string>
     <string name="about_permissions_title">权限及其用途</string>
     <string name="about_review_permissions">查看权限</string>

@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat&logo=android&logoColor=white" alt="Android 10 or later">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=flat&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
   <img src="https://img.shields.io/badge/languages-12-2bb673?style=flat" alt="12 languages">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat" alt="Apache License 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2B%20attribution-blue?style=flat" alt="MIT License with attribution"></a>
 </p>
 
 <p align="center">
@@ -170,4 +170,6 @@ FT is made by **[OneAboveAll1964](https://github.com/OneAboveAll1964)**, with de
 
 ## License
 
-FT is released under the [Apache License, Version 2.0](LICENSE). You may use, change and share it, including in your own apps, as long as you keep the [NOTICE](NOTICE) file and credit OneAboveAll1964 with a link to https://github.com/OneAboveAll1964 in any fork, copy or app built from it, and say what you changed.
+FT is released under the MIT License with an attribution clause. See [LICENSE](LICENSE). You're free to use, change and redistribute FT, including in your own products, as long as you credit the original author somewhere a user or reader can find it.
+
+What other people contributed until 22 December 2026 stays under the [Apache License, Version 2.0](licenses/Apache-2.0.txt), which also asks for credit. [NOTICE](NOTICE) names them.

@@ -2,9 +2,17 @@ FT
 Copyright 2026 OneAboveAll1964
 https://github.com/OneAboveAll1964
 
-This product includes software developed by OneAboveAll1964.
+FT is released under the MIT License with Attribution, in the LICENSE file.
+Anyone who forks, modifies or redistributes FT, in source or as an app, must
+credit OneAboveAll1964 with a link to https://github.com/OneAboveAll1964.
 
-Anyone who forks, modifies or redistributes FT, in source or as an app,
-must keep this NOTICE file and credit OneAboveAll1964 with a link to
-https://github.com/OneAboveAll1964, as section 4 of the Apache License,
-Version 2.0 requires.
+FT was released under the Apache License, Version 2.0, until 22 December 2026.
+What these people contributed until then was given under that licence and stays
+under it. The full text is in licenses/Apache-2.0.txt.
+
+  Nikolay Kulikov, https://github.com/mykolaq
+  Willsynth, https://github.com/wills83
+  orwa37, https://github.com/orwa37
+  JulesLieu, https://github.com/xiaogoodjohn
+
+Their commits are in the history of https://github.com/OneAboveAll1964/ft-app.

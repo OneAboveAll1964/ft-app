@@ -20,7 +20,7 @@
     <string name="about_edition">وەشانی Google Play</string>
     <string name="about_privacy">سیاسەتی تایبەتمەندی</string>
     <string name="about_source">کۆدی سەرچاوە</string>
-    <string name="about_license">مۆڵەتنامە: Apache 2.0</string>
+    <string name="about_license">مۆڵەتنامە: MIT</string>
     <string name="about_data">FT نە ئەکاونتی هەیە و نە ڕیکلام. ئاماری بەکارهێنانی بێناو دەنێرێت بۆ Google Analytics، کە دەتوانیت لە ڕێکخستنەکان بیکوژێنیتەوە. ڕێکخستنەکان، تۆمارەکان و پرۆفایلی ئۆتۆمبێلەکانت لەسەر مۆبایلەکەت دەمێننەوە. ویجێتی کەشوهەوا شوێنێکی نزیکەیی دەنێرێت بۆ Open-Meteo. ڕاپۆرتی دەستنیشانکردنی کێشە تەنها کاتێک لە مۆبایلەکەت دەچێتە دەرەوە کە هاوبەشی بکەیت.</string>
     <string name="about_permissions_title">مۆڵەتەکان و هۆکاری داواکردنیان لەلایەن FT</string>
     <string name="about_review_permissions">پێداچوونەوەی مۆڵەتەکان</string>

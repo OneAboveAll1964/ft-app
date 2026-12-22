@@ -17,7 +17,7 @@
     <string name="about_edition">Версія для Google Play</string>
     <string name="about_privacy">Політика конфіденційності</string>
     <string name="about_source">Вихідний код</string>
-    <string name="about_license">Ліцензія: Apache 2.0</string>
+    <string name="about_license">Ліцензія: MIT</string>
     <string name="about_data">FT не потребує облікового запису й не має реклами. Він надсилає анонімну статистику використання в Google Analytics — це можна вимкнути в налаштуваннях. Налаштування, журнали та профілі авто залишаються на телефоні. Віджет погоди надсилає до Open-Meteo приблизне розташування. Діагностичний звіт залишає телефон, лише коли ви ним ділитеся.</string>
     <string name="about_permissions_title">Дозволи та їхнє призначення у FT</string>
     <string name="about_review_permissions">Переглянути дозволи</string>

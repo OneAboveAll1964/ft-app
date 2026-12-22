@@ -17,7 +17,7 @@
     <string name="about_edition">Edição do Google Play</string>
     <string name="about_privacy">Política de privacidade</string>
     <string name="about_source">Código-fonte</string>
-    <string name="about_license">Licença: Apache 2.0</string>
+    <string name="about_license">Licença: MIT</string>
     <string name="about_data">O FT não tem conta nem anúncios. Ele envia estatísticas de uso anônimas ao Google Analytics, o que você pode desativar em Configurações. Suas configurações, registros e perfis de carro ficam no celular. O widget de clima envia uma localização aproximada ao Open-Meteo. Um relatório de diagnóstico só sai do celular quando você o compartilha.</string>
     <string name="about_permissions_title">Por que o FT solicita cada permissão</string>
     <string name="about_review_permissions">Revisar permissões</string>
