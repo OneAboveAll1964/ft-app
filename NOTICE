@@ -16,3 +16,7 @@ under it. The full text is in licenses/Apache-2.0.txt.
   JulesLieu, https://github.com/xiaogoodjohn
 
 Their commits are in the history of https://github.com/OneAboveAll1964/ft-app.
+
+The voiceover in docs/ft-tour.mp4 and tools/video/voice.mp3 was made with
+ElevenLabs, https://elevenlabs.io, on its free plan. It is for non-commercial
+use only, with credit to elevenlabs.io, and isn't under the MIT License.

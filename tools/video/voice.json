@@ -1,0 +1,38 @@
+{
+  "voice": "voice.mp3",
+  "seconds": 148.4,
+  "beds": [
+    {
+      "file": "out/bed.wav",
+      "duck": -12
+    }
+  ],
+  "voice_lufs": -15.5,
+  "lufs": -16,
+  "peak": -1.5,
+  "out": "out/tour-voice.wav",
+  "lines": [
+    {"at": 0.8, "from": 0.06, "to": 4.77, "text": "This is FT. It puts your phone on your car's screen, over Baidu CarLife."},
+    {"at": 7.2, "from": 5.29, "to": 12.85, "text": "It connects the way your car likes: over the phone's hotspot, over WiFi with Bluetooth to wake it, or with a single USB cable."},
+    {"at": 18.3, "from": 13.3, "to": 20.605, "text": "The car gets its own home screen: the clock and weather, your music, Android Auto in one tap, and the tiles you choose."},
+    {"at": 28.2, "from": 20.99, "to": 23.14, "text": "Pick a look, or use your own photo."},
+    {"at": 31.9, "from": 23.545, "to": 26.33, "text": "In Arabic and Kurdish, it reads right to left."},
+    {"at": 37.6, "from": 26.745, "to": 30.475, "text": "Your songs and albums are built in, with cover art and controls."},
+    {"at": 44.4, "from": 30.82, "to": 32.97, "text": "And your own videos play full screen."},
+    {"at": 50.2, "from": 33.355, "to": 35.69, "text": "Real phone apps run right on the car screen."},
+    {"at": 56.7, "from": 36.095, "to": 38.502, "text": "Put two of them side by side, swap them,"},
+    {"at": 60.5, "from": 38.575, "to": 40.38, "text": "or drag the line to resize."},
+    {"at": 64.0, "from": 40.77, "to": 42.76, "text": "Go full screen, edge to edge."},
+    {"at": 69.5, "from": 43.225, "to": 45.44, "text": "Or hide the app row for a little more room."},
+    {"at": 73.8, "from": 45.84, "to": 49.825, "text": "The phone's own screen can stay dark, until you press the power button to use it."},
+    {"at": 80.9, "from": 50.195, "to": 54.17, "text": "Or mirror the whole phone, live, with its keys right on the car."},
+    {"at": 89.5, "from": 54.595, "to": 58.675, "text": "Shift into reverse, and FT steps aside for your car's own camera."},
+    {"at": 94.3, "from": 59.075, "to": 62.415, "text": "It can turn its sound down too, and bring it back when you shift out."},
+    {"at": 100.9, "from": 62.755, "to": 67.09, "text": "Press a steering wheel button twice, and it can do more, like opening Android Auto."},
+    {"at": 108.7, "from": 67.425, "to": 72.195, "text": "Set it up once on the phone: the connection, the car screen, and the apps you want on it."},
+    {"at": 115.4, "from": 72.495, "to": 74.76, "text": "If anything goes wrong, it's all in the log."},
+    {"at": 120.5, "from": 75.155, "to": 81.42, "text": "FT speaks English, Arabic, Kurdish in Sorani and Badini, and more. In light or dark."},
+    {"at": 128.9, "from": 81.89, "to": 85.935, "text": "Leave it on, and FT starts by itself when your car's Bluetooth connects."},
+    {"at": 137.6, "from": 86.265, "to": 90.545, "text": "FT. Free, open source, and ready to download on GitHub."}
+  ]
+}

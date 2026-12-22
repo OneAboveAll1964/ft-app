@@ -37,7 +37,7 @@
   <a href="docs/ft-tour.mp4"><img src="docs/ft-tour.gif" width="840" alt="FT on the car and the phone: two phone apps side by side, swap, dragging the line between them to resize, full screen, reverse gear, and the phone app in every language"></a>
 </p>
 
-<p align="center"><a href="docs/ft-tour.mp4"><b>Watch the full tour</b></a> (2½ minutes, with sound)</p>
+<p align="center"><a href="docs/ft-tour.mp4"><b>Watch the full tour</b></a> (2½ minutes, voiceover by <a href="https://elevenlabs.io">elevenlabs.io</a>)</p>
 
 ## Why FT
 
