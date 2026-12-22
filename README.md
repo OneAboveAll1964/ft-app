@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src/main/ic_launcher-playstore.png" width="160" height="160" alt="FT icon">
+  <img src="docs/readme-icon.png" width="160" height="160" alt="FT icon">
 </p>
 
 <h1 align="center">FT</h1>
@@ -7,7 +7,7 @@
 <p align="center">
   <b>Your Android phone on your car's CarLife screen.</b><br>
   FT is the phone side of Baidu CarLife, and experimentally ICCOA Carlink, for Chinese-market head units.<br>
-  The car shows FT's own launcher, your phone's real Android Auto, or real phone apps side by side while the phone screen stays dark.
+  The car shows FT's launcher, your phone's real Android Auto, or two phone apps side by side.
 </p>
 
 <p align="center">
