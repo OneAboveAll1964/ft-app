@@ -685,4 +685,8 @@
     <string name="update_failed">تعذّر التحديث. تحقق من الاتصال وحاول مرة أخرى.</string>
     <string name="update_try_again">إعادة المحاولة</string>
     <string name="link_method">طريقة الاتصال</string>
+    <string name="auto_hotspot">تشغيل نقطة الاتصال تلقائيا</string>
+    <string name="auto_hotspot_help">عند بدء FT في هذا الوضع يفتح إعدادات نقطة الاتصال على الهاتف غير المقفل لفترة قصيرة. أوقفها يدويا بعد الرحلة.</string>
+    <string name="auto_hotspot_permission">خدمة تسهيل الاستخدام لنقطة الاتصال</string>
+    <string name="auto_hotspot_desc">تقرأ الخدمة شاشة إعدادات نقطة الاتصال في Android أو Oplus عند بدء FT وتضغط على مفتاحها فقط إذا كانت متوقفة. لا تستخدم الإيماءات ولا تحفظ محتوى الشاشة ولا تشاركه. تدعم الإعدادات بالروسية والإنجليزية.</string>
 </resources>

@@ -489,7 +489,9 @@ object NetUtil {
         val all = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
         val named = apInterfaces(context)
         val station = stationInterfaces(context)
-        val byName = all.filter { it.name in named && it.name !in station }
+        // ColorOS can expose a tethered wlan2 as a Wi-Fi network as well. Explicit
+        // tethering information takes precedence over the transport heuristic.
+        val byName = all.filter { it.name in named && it.inetAddresses.toList().any { a -> a is Inet4Address } }
         if (byName.isNotEmpty()) byName
         else {
             all.filter { n -> n.name !in station && isSoftApInterfaceName(n.name) && n.inetAddresses.toList().any { it is Inet4Address } }

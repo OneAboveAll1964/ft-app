@@ -169,6 +169,7 @@ object CarAudioBus {
 
     /** Optional callback notified with a reason string when a music lane stops. */
     @Volatile var onBreak: ((String) -> Unit)? = null
+    @Volatile var onTrackChanged: (() -> Unit)? = null
 
     /** True when an output [sink] is attached. */
     val open: Boolean get() = out != null

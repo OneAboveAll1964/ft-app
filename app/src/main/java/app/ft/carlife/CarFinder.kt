@@ -42,7 +42,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     /** Snapshot of a discovered Wi-Fi Direct peer. */
     data class Peer(val name: String, val address: String, val status: Int, val groupOwner: Boolean)
     /** Active, verified Wi-Fi Direct group link details. */
-    data class Link(val groupOwnerIp: String, val iface: String?, val weAreOwner: Boolean, val name: String)
+    data class Link(val groupOwnerIp: String, val iface: String?, val weAreOwner: Boolean, val name: String, val frequencyMhz: Int = 0)
     private data class ServiceMatch(val address: String, val name: String, val expiresAt: Long)
     private class PhoneGroup(val peer: Peer, val name: String) {
         var invitationSent = false
@@ -169,6 +169,10 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             else resetRoleRetry(clearSaved = true)
             phoneGroupTriedFor = ""
         }
+        if (waitingForOwnerPeers) {
+            cancelOwnerDiscovery()
+            peersVersion++
+        }
         bluetoothAddress = address
         announcedName = ""
         triedDirectSsid = ""
@@ -198,12 +202,14 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     private val NARROW_AFTER_MS = 12_000L
     private val MAX_RECOVERY_WAIT_MS = 30_000L
     private val NARROW = listOf(5745, 5785, 5765, 5180, 5200, 5220, 5240, 5805, 5825)
+    private var snapshotAt = 0L
     @Volatile private var namedAt = 0L
     private var notedMatch = ""
     private var narrowNoted = false
     private var narrowIndex = 0
     private val _peers = MutableStateFlow<List<Peer>>(emptyList())
     private val _link = MutableStateFlow<Link?>(null)
+    internal val connectedFrequencyMhz get() = _link.value?.frequencyMhz ?: 0
     val joined: Boolean get() = _link.value != null
     var onJoined: ((Link) -> Unit)? = null
     var onVehicleIdentified: (() -> Unit)? = null
@@ -253,11 +259,28 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         }) { reason ->
             if (current(ch, life)) onGroupCreationFailed(reason)
         }
+        startDiscoveryLoop()
+        checkExisting()
+    }
+
+    private fun startDiscoveryLoop(retry: Boolean = false) {
+        loop?.cancel()
+        val retryAttempt = attempt
+        val caller = bluetoothAddress
         loop = scope.launch(Dispatchers.Main) {
             var tick = 0
+            // Recovery starts a full scan immediately. Space the next four scans 5s apart.
+            if (retry) delay(JoinWatch.DISCOVER_EVERY_MS)
             while (isActive) {
                 if (searching && enabled && recovery == null && groupProbe == null && _link.value == null && connecting == null) {
+                    val fast = retry && tick < 4 && attempt == retryAttempt && caller.equals(bluetoothAddress, true)
                     when {
+                        fast && tick % 2 == 0 && canNarrow() -> {
+                            val saved = if (caller.equals(prefs.carLifeVehicleAddress, true))
+                                prefs.carLifeFrequencyMhz else 0
+                            discoverOn(retryFrequency(saved, tick / 2))
+                        }
+                        fast -> discover()
                         narrowDue(tick) -> discoverOn(NARROW[narrowIndex++ % NARROW.size])
                         wantsServices() && tick % 2 == 1 -> discoverServices()
                         else -> discover()
@@ -267,7 +290,6 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
                 delay(JoinWatch.DISCOVER_EVERY_MS)
             }
         }
-        checkExisting()
     }
 
     private fun openChannel(): WifiP2pManager.Channel? {
@@ -460,9 +482,18 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
     }
 
     private fun narrowDue(tick: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 33 || !armed || tick % 3 != 2) return false
+        if (tick % 3 != 2) return false
         if (android.os.SystemClock.elapsedRealtime() - namedAt < NARROW_AFTER_MS) return false
-        if (pick(_peers.value) != null) return false
+        return canNarrow()
+    }
+
+    internal fun retryFrequency(saved: Int, index: Int): Int {
+        val first = saved.takeIf { it in 2400..7125 } ?: NARROW.first()
+        return if (index == 0) first else NARROW.first { it != first }
+    }
+
+    private fun canNarrow(): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || !armed || pick(_peers.value) != null) return false
         return runCatching { manager?.isChannelConstrainedDiscoverySupported == true }.getOrDefault(false)
     }
 
@@ -477,6 +508,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             DiagLog.i(tag, "'$label' has not appeared in full-band scan yet, also scanning common car 5 GHz channels | channelsMhz=${NARROW.joinToString(",")}")
         }
         runCatching {
+            DiagLog.i(tag, "Scanning WiFi Direct | freqMhz=$mhz")
             m.discoverPeersOnSpecificFrequency(ch, mhz, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() = Unit
                 override fun onFailure(reason: Int) { DiagLog.d(tag, "Single-channel Wi-Fi Direct scan failed | freqMhz=$mhz reason=$reason(${failureName(reason)})") }
@@ -697,8 +729,15 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
         m.requestPeers(ch) { list ->
             if (!current(ch, life) || version != peersVersion) return@requestPeers
             // The request at expiry supersedes every request sent during the window.
+            val finalSnapshot = awaitingFreshPeers
             finishOwnerPeerWait()
             val ps = list.deviceList.map { Peer(it.deviceName ?: "", it.deviceAddress ?: "", it.status, it.isGroupOwner) }
+            snapshotAt = SystemClock.elapsedRealtime()
+            if (waitingForOwnerPeers || finalSnapshot) {
+                val before = theCar(_peers.value)?.groupOwner
+                val after = theCar(ps)?.groupOwner
+                if (before != after) DiagLog.i(tag, "Car group owner changed | before=$before after=$after")
+            }
             _peers.value = ps
             list.deviceList.forEach { describe(it) }
             val snapshot = ps.filter(::visible).joinToString { "${it.name}[${statusName(it.status)}${if (it.groupOwner) ", group up" else ""}]" }.ifBlank { "none" }
@@ -839,7 +878,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
                 if (caller.isNotBlank()) connectedBluetoothAddress = caller
             } else connectedBluetoothAddress = ""
             val name = if (matched != null) g.networkName ?: connecting ?: "" else ""
-            val l = Link(ip, g.`interface`, info.isGroupOwner, name)
+            val l = Link(ip, g.`interface`, info.isGroupOwner, name, if (matched != null) g.frequency else 0)
             cancelOwnerDiscovery()
             connecting = null
             watchdog?.cancel()
@@ -940,17 +979,32 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
      * [directNetwork] credentials if provided and not yet tried, otherwise matching peers.
      */
     fun connectByName(name: String, directNetwork: CarWirelessSetup.P2pNetworkInfo? = null) {
+        val fresh = announcedName != name || awaitingRetryAnnouncement
         announcedName = name
         awaitingRetryAnnouncement = false
         prefs.carP2pName = name
         armed = true
-        namedAt = android.os.SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        if (fresh) namedAt = now
+        else DiagLog.d(tag, "Repeated car name, keeping discovery timer | elapsedMs=${now - namedAt}")
         if (_link.value != null) {
             checkExisting()
             return
         }
         if (directNetwork != null && !directNetwork.ssid.equals(triedDirectSsid, true) &&
             connectDirect(name, directNetwork)) {
+            return
+        }
+        if (bluetoothAddress.isNotBlank() && !prefs.carP2pPhoneGroup) {
+            if (fresh && enabled && channel != null && recovery == null && groupProbe == null && connecting == null) {
+                val cached = theCar(_peers.value, name)
+                DiagLog.i(tag, "Bluetooth target | cachedAgeMs=${cached?.let { now - snapshotAt }} peerOwner=${cached?.groupOwner}")
+                cancelOwnerDiscovery()
+                if (cached == null || (cached.status == WifiP2pDevice.AVAILABLE && !cached.groupOwner)) {
+                    waitForOwner(initial = true)
+                }
+            }
+            autoMatch(_peers.value)
             return
         }
         val p = theCar(_peers.value, name) ?: return
@@ -1268,6 +1322,7 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             // Ask the head unit to prepare again even when its peer stayed visible.
             // Keep recovery active during the exchange and backoff: Bluetooth replies
             // must not start a join against the peer snapshot from before teardown.
+            namedAt = SystemClock.elapsedRealtime()
             awaitingRetryAnnouncement = onRetryReady != null
             var waitedMs = 0L
             do {
@@ -1289,32 +1344,42 @@ class CarFinder(private val context: Context, private val prefs: Prefs, private 
             peersVersion++
             _peers.value = emptyList()
             recovery = null
-            if (prefs.carP2pAutoRole) {
-                // ColorOS can reinvoke a persistent profile even with netId=-1.
-                // Give the car time to advertise its current group before negotiation.
-                DiagLog.i(tag, "allowing 3000ms for the car's current group before retrying ordinary negotiation")
-                ownerDiscovery = scope.launch(Dispatchers.Main) {
-                    delay(3_000)
-                    ownerDiscovery = null
-                    awaitingFreshPeers = true
-                    freshPeersTimeout = scope.launch(Dispatchers.Main) peerWait@{
-                        delay(3_000)
-                        freshPeersTimeout = null
-                        awaitingFreshPeers = false
-                        if (lifecycle != life || receiver == null || !enabled || attempt != id) return@peerWait
-                        DiagLog.w(tag, "WiFi Direct peer query timed out after the car group window; restarting discovery")
-                        discover()
-                        refreshPeers()
-                    }
-                    refreshPeers()
-                }
-            }
+            if (bluetoothAddress.isNotBlank() && canNarrow()) startDiscoveryLoop(retry = true)
+            if (prefs.carP2pAutoRole) waitForOwner(initial = false)
             DiagLog.i(tag, "recovery complete; waiting for the car in a fresh WiFi Direct peer list")
             refreshPeers()
             discover()
             } finally {
                 if (recovery === recoveryJob) recovery = null
             }
+        }
+    }
+
+    private fun waitForOwner(initial: Boolean) {
+        val life = lifecycle
+        val id = attempt
+        DiagLog.i(tag, "Waiting up to 3000ms for the car group | initial=$initial")
+        ownerDiscovery = scope.launch(Dispatchers.Main) {
+            if (initial) {
+                repeat(5) {
+                    delay(500)
+                    refreshPeers()
+                }
+                delay(500)
+            } else delay(3_000)
+            DiagLog.i(tag, "Car group window expired, requesting current peers")
+            ownerDiscovery = null
+            awaitingFreshPeers = true
+            freshPeersTimeout = scope.launch(Dispatchers.Main) peerWait@{
+                delay(3_000)
+                freshPeersTimeout = null
+                awaitingFreshPeers = false
+                if (lifecycle != life || receiver == null || !enabled || attempt != id) return@peerWait
+                DiagLog.w(tag, "WiFi Direct peer query timed out after the car group window; restarting discovery")
+                discover()
+                refreshPeers()
+            }
+            refreshPeers()
         }
     }
 

@@ -658,6 +658,9 @@ class CarFinderRecoveryTest {
         verify(h.manager, never()).connect(any(), any(), any())
         mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
             h.finder.connectByName("_CarA")
+            verify(h.manager, never()).connect(any(), any(), any())
+            advanceTimeBy(3_000)
+            runCurrent()
             verify(h.manager).connect(any(), any(), any())
         }
     }
@@ -1365,6 +1368,9 @@ class CarFinderRecoveryTest {
 
         mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
             h.finder.connectByName("CarLife")
+            verify(h.manager, never()).connect(any(), any(), any())
+            advanceTimeBy(3_000)
+            runCurrent()
             verify(h.manager).connect(any(), any(), any())
         }
     }
@@ -1673,6 +1679,8 @@ class CarFinderRecoveryTest {
         mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
             h.finder.beginBluetoothExchange("22:33:44:55:66:77")
             startAvailableRoleJoin(h)
+            advanceTimeBy(3_000)
+            runCurrent()
             advanceTimeBy(5_000)
             runCurrent()
             h.visible = emptyList()
@@ -1696,6 +1704,8 @@ class CarFinderRecoveryTest {
         mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
             h.finder.beginBluetoothExchange("22:33:44:55:66:77")
             startAvailableRoleJoin(h)
+            advanceTimeBy(3_000)
+            runCurrent()
             h.finder.beginBluetoothExchange("22:33:44:55:66:88")
             h.finder.connectByName("CarLife")
             advanceTimeBy(5_000)
@@ -1938,6 +1948,11 @@ class CarFinderRecoveryTest {
             val caller = "22:33:44:55:66:77"
             h.finder.beginBluetoothExchange(caller)
             startAvailableRoleJoin(h)
+            advanceTimeBy(2_999)
+            h.finder.connectByName("CarLife")
+            verify(h.manager, never()).connect(any(), any(), any())
+            advanceTimeBy(1)
+            runCurrent()
             assertEquals(0, lastOwnerIntent(h, 1))
             advanceTimeBy(5_000)
             runCurrent()
@@ -1949,6 +1964,8 @@ class CarFinderRecoveryTest {
             h.broadcastEnabled(true)
             h.broadcastPeers()
             h.finder.connectByName("CarLife")
+            advanceTimeBy(3_000)
+            runCurrent()
             assertEquals(15, lastOwnerIntent(h, 2))
         }
     }
@@ -1985,6 +2002,43 @@ class CarFinderRecoveryTest {
             h.serviceListener.onDnsSdServiceAvailable("CarLife", "_tcp", h.car)
             verify(h.manager).connect(any(), any(), any())
         }
+    }
+
+    @Test
+    fun firstBluetoothJoinPollsForOwnerWithoutWaitingForBroadcast() = check { h ->
+        mockConstruction(WifiP2pConfig::class.java) { config, _ -> config.wps = WpsInfo() }.use {
+            h.finder.beginBluetoothExchange("22:33:44:55:66:77")
+            startAvailableRoleJoin(h)
+            verify(h.manager, never()).connect(any(), any(), any())
+            val owner = spy(h.car)
+            `when`(owner.isGroupOwner).thenReturn(true)
+            h.visible = listOf(owner)
+            advanceTimeBy(500)
+            runCurrent()
+            lastOwnerIntent(h, 1)
+            advanceTimeBy(3_000)
+            runCurrent()
+            lastOwnerIntent(h, 1)
+        }
+    }
+
+    @Test
+    fun firstJoinRequiresPeerAtExpiry() = check { h ->
+        h.finder.beginBluetoothExchange("22:33:44:55:66:77")
+        startAvailableRoleJoin(h)
+        advanceTimeBy(2_999)
+        h.visible = emptyList()
+        advanceTimeBy(1)
+        runCurrent()
+        verify(h.manager, never()).connect(any(), any(), any())
+    }
+
+    @Test
+    fun retryPrefersSavedFrequencyThenAnotherCommonChannel() = check { h ->
+        assertEquals(5785, h.finder.retryFrequency(5785, 0))
+        assertEquals(5745, h.finder.retryFrequency(5785, 1))
+        assertEquals(5745, h.finder.retryFrequency(0, 0))
+        assertEquals(5785, h.finder.retryFrequency(0, 1))
     }
 
     private fun startAvailableRoleJoin(h: Harness) {

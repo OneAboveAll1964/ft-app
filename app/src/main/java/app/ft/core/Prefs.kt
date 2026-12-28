@@ -246,11 +246,12 @@ class Prefs private constructor(context: Context, val profileId: String, private
     val carLifeVehicleAddress: String get() = str("carLifeVehicleAddress", "")
     val carLifeVehicleName: String get() = str("carLifeVehicleName", "")
     val carLifeWifiAddress: String get() = str("carLifeWifiAddress", "")
+    val carLifeFrequencyMhz: Int get() = int("carLifeFrequencyMhz", 0)
     val carLifeVehicleRevision: Int get() = int("carLifeVehicleRevision", 0)
     var showOtherDevicesInLogs: Boolean get() = bool("showOtherDevicesInLogs", false); set(v) = set("showOtherDevicesInLogs", v)
 
     /** Called only after projection succeeded through this Bluetooth/Wi-Fi Direct exchange. */
-    fun confirmCarLifeVehicle(address: String, name: String, wifiAddress: String, revision: Int): Boolean = synchronized(carLifeVehicleLock) {
+    fun confirmCarLifeVehicle(address: String, name: String, wifiAddress: String, revision: Int, frequencyMhz: Int = 0): Boolean = synchronized(carLifeVehicleLock) {
         val bluetooth = address.trim()
         val wifi = wifiAddress.trim()
         // Reject stale confirmations after forgetCarLifeVehicle() bumped the revision,
@@ -261,13 +262,14 @@ class Prefs private constructor(context: Context, val profileId: String, private
         sp.edit().putString("carLifeVehicleAddress", bluetooth)
             .putString("carLifeVehicleName", name.trim())
             .putString("carLifeWifiAddress", wifi)
+            .also { if (frequencyMhz in 2400..7125) it.putInt("carLifeFrequencyMhz", frequencyMhz) }
             .putString("carBtAddress", bluetooth).apply()
         true
     }
 
     /** Clears confirmed CarLife pairing addresses and bumps [carLifeVehicleRevision] to fence in-flight probes. */
     fun forgetCarLifeVehicle() = synchronized(carLifeVehicleLock) {
-        sp.edit().remove("carLifeVehicleAddress").remove("carLifeVehicleName").remove("carLifeWifiAddress")
+        sp.edit().remove("carLifeVehicleAddress").remove("carLifeVehicleName").remove("carLifeWifiAddress").remove("carLifeFrequencyMhz")
             .remove("carBtAddress").remove("carP2pName").remove("carLifeHotspotBluetoothAddress")
             .putInt("carLifeVehicleRevision", carLifeVehicleRevision + 1).apply()
     }
@@ -279,6 +281,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
     var swapTrackKeys: Boolean get() = bool("swapTrackKeys", false); set(v) = set("swapTrackKeys", v)
     var guidanceMode: Int get() = int("directions", CarAudioBus.GUIDANCE_UNTOUCHED); set(v) = set("directions", v)
     var linkMode: Int get() = int("linkMode", 0); set(v) = set("linkMode", v)
+    var autoHotspot: Boolean get() = bool("autoHotspot", false); set(v) = set("autoHotspot", v)
     var carP2pAutoRole: Boolean get() = bool("carP2pAutoRole", false); set(v) = set("carP2pAutoRole", v)
     var carP2pPhoneGroup: Boolean get() = bool("carP2pPhoneGroup", false); set(v) = set("carP2pPhoneGroup", v)
     var carWpsPin: String get() = str("carWpsPin", ""); set(v) = set("carWpsPin", v)
@@ -379,8 +382,8 @@ class Prefs private constructor(context: Context, val profileId: String, private
             "carDensity", "encoderSavePower", "savedVideoProfile", "videoProfileGeneration", "carSizedApps",
             "muteWhileProjecting", "soundOverBluetooth", "hideChatAudio", "iccoaMicGain", "directions", "carAudioBufferSeconds", "carMusicRate", "musicBufferHistory",
             "carName", "autoConnect", "carProtocol", "linkMode", "carP2pName", "carBtName", "carBtAddress",
-            "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
-            "carLifeHotspotBluetoothAddress",
+            "carBtReconnect", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision", "carLifeFrequencyMhz",
+            "carLifeHotspotBluetoothAddress", "autoHotspot",
             "carWpsPin", "carJoinPollSeconds", "carJoinTimeoutSeconds", "carP2pAutoRole", "carP2pPhoneGroup", "swapTrackKeys", "wheelLongNext", "wheelLongPrev", "voiceAssistant",
             "gearReverse", "gearPark", "gearReverseSound", "gearParkSound", "gearReverseLevel", "gearParkLevel",
             "pkgMaps", "pkgMusic", "pkgVideo", "pkgPhone", "openOnConnect", "openOnConnectSecond",
@@ -404,7 +407,7 @@ class Prefs private constructor(context: Context, val profileId: String, private
 
         // Hardware-bound addresses excluded from backup exports in [all].
         private val LOCAL_IDENTITY_KEYS = setOf(
-            "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision",
+            "carBtAddress", "carLifeVehicleAddress", "carLifeVehicleName", "carLifeWifiAddress", "carLifeVehicleRevision", "carLifeFrequencyMhz",
             "carLifeHotspotBluetoothAddress"
         )
     }

@@ -6,6 +6,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AaMusicTest {
+    @Test fun onlyARealTrackChangeBreaksTheAudioQueue() {
+        var changes = 0
+        val music = AaMusic { changes++ }
+        fun song(name: String, art: ByteArray? = null) {
+            music.accept(AaProtocol.MEDIA_PLAYBACK_METADATA, metadata(name, art))
+        }
+        song("A")
+        song("A", byteArrayOf(1))
+        assertEquals(0, changes)
+        song("B")
+        song("B")
+        assertEquals(1, changes)
+        music.reset()
+        song("C")
+        assertEquals(1, changes)
+    }
+
     private fun metadata(title: String, art: ByteArray? = null): ByteArray = ProtoWriter()
         .string(1, title).string(2, "Artist").string(3, "Album").int32(6, 220)
         .apply { if (art != null) bytes(4, art) }.toByteArray()

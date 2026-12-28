@@ -51,6 +51,7 @@ object PlayLinks {
  */
 enum class AccessibilityUse(@StringRes val title: Int, @StringRes val body: Int) {
     TOUCH(R.string.play_touch_title, R.string.play_touch_body),
+    HOTSPOT(R.string.auto_hotspot, R.string.auto_hotspot_desc),
     AA_STARTER(R.string.play_starter_title, R.string.play_starter_body)
 }
 

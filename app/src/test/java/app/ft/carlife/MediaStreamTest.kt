@@ -6,6 +6,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaStreamTest {
+    @Test fun onlyAStalledStreamIsRestartedOnTrackChange() {
+        val packets = mutableListOf<Int>()
+        var time = 0L
+        var delay = 0L
+        val media = MediaStream({ id, _ ->
+            packets += id
+            if (id == CarLifeProtocol.MEDIA_DATA) time += delay
+        }, { _, _ -> }, { time })
+        media.oldVehicle = false
+        val pcm = ByteArray(4)
+        media.data(pcm)
+        packets.clear()
+        media.trackChanged()
+        delay = 5105
+        media.data(pcm)
+        assertEquals(listOf(CarLifeProtocol.MEDIA_DATA), packets)
+        packets.clear()
+        delay = 0
+        media.data(pcm)
+        media.trackChanged()
+        media.data(pcm)
+        media.trackChanged()
+        media.data(pcm)
+        assertEquals(listOf(CarLifeProtocol.MEDIA_DATA, CarLifeProtocol.MEDIA_STOP, CarLifeProtocol.MEDIA_INIT,
+            CarLifeProtocol.MEDIA_DATA, CarLifeProtocol.MEDIA_DATA), packets)
+    }
+
     private val out = ArrayList<String>()
     private var now = 10_000L
     private val stream = MediaStream(
@@ -79,6 +106,25 @@ class MediaStreamTest {
         stream.data(ByteArray(4))
         assertEquals("MEDIA_INIT", out.first())
         assertEquals(2, stream.opened)
+    }
+
+    @Test
+    fun stalledTrackRestartKeepsSelectedRate() {
+        val rates = mutableListOf<Int>()
+        val media = MediaStream(
+            send = { id, payload ->
+                if (id == CarLifeProtocol.MEDIA_INIT) rates += app.ft.core.ProtoReader(payload).int(1)
+                if (id == CarLifeProtocol.MEDIA_DATA) now += 5105
+            },
+            status = { _, _ -> },
+            clock = { now },
+            rate = { 44100 }
+        )
+        media.oldVehicle = false
+        media.data(ByteArray(4800 * 4))
+        media.trackChanged()
+        media.data(ByteArray(4800 * 4))
+        assertEquals(listOf(44100, 44100), rates)
     }
 
     @Test
