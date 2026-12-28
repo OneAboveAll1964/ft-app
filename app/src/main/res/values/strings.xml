@@ -651,6 +651,10 @@
     <string name="touch_probe_missing">Second contact detected without coordinates</string>
     <string name="touch_probe_wait">Waiting for two points</string>
     <string name="mode_hotspot_help">Connect the car to the phone’s Wi-Fi hotspot.</string>
+    <string name="auto_hotspot">Turn on hotspot automatically</string>
+    <string name="auto_hotspot_help">Next time FT starts in this mode, it will briefly open hotspot settings on your unlocked phone. Turn the hotspot off manually after your trip.</string>
+    <string name="auto_hotspot_permission">Hotspot accessibility service</string>
+    <string name="auto_hotspot_desc">When FT starts in hotspot mode, this service reads Android or Oplus hotspot settings and taps the hotspot switch only if it is off. No gestures. Screen content is not stored or shared. Supports Russian and English settings.</string>
     <string name="mode_direct_help">Connect via Bluetooth and Wi-Fi Direct.</string>
     <string name="mode_usb_help">Connect your phone with a USB cable.</string>
     <string name="step_enable_hotspot">Turn on the hotspot</string>

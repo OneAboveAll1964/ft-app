@@ -21,6 +21,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.ft.carlife.NetUtil
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /**
  * Snapshot of device radio states and runtime permissions needed to establish a car link.
@@ -68,11 +73,8 @@ fun readRadios(context: Context): Radios {
  */
 private fun hotspotOn(c: Context): Boolean {
     val sticky = runCatching { c.registerReceiver(null, IntentFilter(AP_STATE_CHANGED), Context.RECEIVER_NOT_EXPORTED) }.getOrNull()
-    when (sticky?.getIntExtra("wifi_state", -1)) {
-        13 -> return true
-        10, 11, 14 -> return false
-    }
-    return NetUtil.hotspotIpv4(c) != null
+    return sticky?.getIntExtra("wifi_state", -1) == 13 ||
+        NetUtil.apInterfaces(c).isNotEmpty() || NetUtil.hotspotIpv4(c) != null
 }
 
 /**
@@ -82,6 +84,17 @@ private fun hotspotOn(c: Context): Boolean {
 @Composable
 fun rememberRadios(context: Context, refresh: Int): Radios {
     var radios by remember { mutableStateOf(readRadios(context)) }
+    val owner = LocalLifecycleOwner.current
+    // Some OEMs suppress AP broadcasts or leave a stale disabled sticky intent.
+    LaunchedEffect(owner, context, refresh) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                val active = NetUtil.wifiTetheringActive(context) ?: hotspotOn(context)
+                radios = radios.copy(hotspot = active)
+                delay(2000)
+            }
+        }
+    }
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
@@ -92,6 +105,7 @@ fun rememberRadios(context: Context, refresh: Int): Radios {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(AP_STATE_CHANGED)
+            addAction("android.net.conn.TETHER_STATE_CHANGED")
             addAction(LocationManager.MODE_CHANGED_ACTION)
         }
         runCatching { context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) }

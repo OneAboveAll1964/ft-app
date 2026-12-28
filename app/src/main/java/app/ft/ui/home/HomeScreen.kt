@@ -96,6 +96,7 @@ import app.ft.core.CarBluetoothCompanion
 import app.ft.ui.components.rememberAaServerOn
 import app.ft.ui.components.StepItem
 import app.ft.carlife.CarLifeService
+import app.ft.carlife.HotspotStarterService
 import app.ft.core.CarConnection
 import app.ft.core.CarProtocol
 import app.ft.iccoa.IccoaService
@@ -116,7 +117,7 @@ import app.ft.ui.components.ChoiceStrip
 
 /**
  * Summarized connection status for [StatusCard], where [level] drives the card's color semantics:
- * `0` = off, `1` = starting/waiting, `2` = connecting, `3` = connected/projecting.
+ * `0` = off, `1` = starting/waiting, `2` = connecting, `3` = connected/projecting, `4` = hotspot needed.
  */
 private data class Status(val title: String, val detail: String, val level: Int)
 
@@ -142,12 +143,14 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     var systemHelp by rememberSaveable { mutableStateOf(false) }
     if (systemHelp) SystemReportHelp(onDismiss = { systemHelp = false })
     var autoConnect by remember(prefs) { mutableStateOf(prefs.autoConnect) }
+    var autoHotspot by remember(prefs) { mutableStateOf(prefs.autoHotspot) }
     var wantsAa by remember(prefs) { mutableStateOf(prefs.shouldAutoStartAa) }
     var aaPrepare by remember(prefs) { mutableStateOf(prefs.aaPrepareBeforeConnect) }
     var aaOnly by remember(prefs) { mutableStateOf(prefs.aaOnly) }
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == "autoConnect") autoConnect = prefs.autoConnect
+            if (key == null || key == "autoHotspot") autoHotspot = prefs.autoHotspot
             wantsAa = prefs.shouldAutoStartAa
             aaPrepare = prefs.aaPrepareBeforeConnect
             if (key == null || key == "aaOnly") aaOnly = prefs.aaOnly
@@ -189,6 +192,8 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
     // Live USB attachment overrides hotspot/direct selection visually until disconnected.
     val cable = car.usb || linkMode == 2
     val direct = !cable && linkMode == 1
+    val hotspot = !iccoa && !direct && !cable
+    val hotspotActive = radios.hotspot || !car.hotspotClients.isNullOrEmpty()
     // `running` indicates the active CarLife service matches the currently displayed link mode.
     val running = car.running && if (cable) car.usb else !car.usb && car.direct == direct
     val session = car.session
@@ -222,6 +227,11 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
             else -> Status(stringResource(R.string.home_status_off), stringResource(R.string.home_detail_off), 0)
         }
         connected -> Status(stringResource(R.string.home_status_connecting), stringResource(if (car.usb) R.string.home_detail_starting_usb else R.string.home_detail_starting), 2)
+        running && hotspot -> if (hotspotActive) {
+            Status(stringResource(R.string.home_status_waiting), stringResource(R.string.step_hotspot_on), 1)
+        } else {
+            Status(stringResource(R.string.step_enable_hotspot), way, 4)
+        }
         car.running -> Status(stringResource(R.string.home_status_waiting), way, 1)
         on -> Status(stringResource(R.string.home_status_starting), way, 1)
         else -> Status(stringResource(R.string.home_status_off), stringResource(R.string.home_detail_off), 0)
@@ -253,7 +263,6 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
         if (car.running) CarConnection.startAuto(context)
     }
 
-    val hotspot = !iccoa && !direct && !cable
     val setup = if (!hotspot) null else remember(context, prefs, resumed, connected) {
         val companion = CarBluetoothCompanion.create(context)
         val address = prefs.carLifeHotspotBluetoothAddress
@@ -422,6 +431,26 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
                     )
+                    if (hotspot && !rootGranted && remember(context) { HotspotStarterService.supported(context) }) {
+                        val helper by HotspotStarterService.instance.collectAsState()
+                        val openHelper = rememberAccessibilityConsent(AccessibilityUse.HOTSPOT) {
+                            val component = ComponentName(context, HotspotStarterService::class.java)
+                            val intent = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                                .putExtra(Intent.EXTRA_COMPONENT_NAME, component.flattenToString())
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (runCatching { context.startActivity(intent) }.isFailure) onOpenAccessibility()
+                        }
+                        SwitchRow(
+                            title = stringResource(R.string.auto_hotspot),
+                            checked = autoHotspot,
+                            description = stringResource(R.string.auto_hotspot_help)
+                        ) { enabled ->
+                            prefs.autoHotspot = enabled
+                        }
+                        if (autoHotspot) {
+                            Check(stringResource(R.string.auto_hotspot_permission), helper != null, openHelper)
+                        }
+                    }
                     if (direct && !radios.wifi && !connected) {
                         Notice(stringResource(R.string.connection_wifi_off), stringResource(R.string.connection_wifi_settings)) {
                             Fixes.open(context, Fixes.wifi())
@@ -432,7 +461,7 @@ fun HomeScreen(pad: PaddingValues, onOpenAccessibility: () -> Unit, onOpenOverla
                         val steps = when (mode) {
                             2 -> usbSteps(running, connected, projecting)
                             1 -> directSteps(context, radios, car, running, connected, projecting)
-                            else -> hotspotSteps(context, radios, running, connected, projecting, car.hotspotClients)
+                            else -> hotspotSteps(context, hotspotActive, running, connected, projecting, car.hotspotClients)
                         }
                         Stepper(steps, running)
                     }
@@ -528,7 +557,7 @@ private fun usbSteps(running: Boolean, connected: Boolean, projecting: Boolean) 
 @Composable
 private fun hotspotSteps(
     context: android.content.Context,
-    radios: Radios,
+    hotspotActive: Boolean,
     running: Boolean,
     connected: Boolean,
     projecting: Boolean,
@@ -536,7 +565,7 @@ private fun hotspotSteps(
 ) = listOf(
     StepItem(
         stringResource(R.string.step_hotspot_on),
-        radios.hotspot || !clients.isNullOrEmpty(),
+        hotspotActive,
         pendingTitle = stringResource(R.string.step_enable_hotspot),
         action = stringResource(R.string.action_turn_on),
         onAction = { Fixes.openHotspot(context) }
@@ -618,15 +647,21 @@ private fun directSteps(
 private fun StatusCard(status: Status, checked: Boolean, onToggle: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
-        when (status.level) { 3 -> scheme.primaryContainer; 2 -> scheme.secondaryContainer; 1 -> scheme.tertiaryContainer; else -> scheme.surfaceContainerHigh },
+        when (status.level) { 4 -> Color(0xFFFFE2BC); 3 -> scheme.primaryContainer; 2 -> scheme.secondaryContainer; 1 -> scheme.tertiaryContainer; else -> scheme.surfaceContainerHigh },
         label = "status"
     )
     val content by animateColorAsState(
-        when (status.level) { 3 -> scheme.onPrimaryContainer; 2 -> scheme.onSecondaryContainer; 1 -> scheme.onTertiaryContainer; else -> scheme.onSurface },
+        when (status.level) { 4 -> Color(0xFF562D00); 3 -> scheme.onPrimaryContainer; 2 -> scheme.onSecondaryContainer; 1 -> scheme.onTertiaryContainer; else -> scheme.onSurface },
         label = "statusText"
     )
     val dot by animateColorAsState(
-        when (status.level) { 3 -> scheme.primary; 2 -> scheme.secondary; 1 -> scheme.tertiary; else -> scheme.outline },
+        when (status.level) {
+            4 -> Color(0xFFC25500)
+            3 -> Color(0xFF219653)
+            2 -> Color(0xFF3284E3)
+            1 -> scheme.onTertiaryContainer
+            else -> scheme.outline
+        },
         label = "dot"
     )
     Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = container, contentColor = content)) {

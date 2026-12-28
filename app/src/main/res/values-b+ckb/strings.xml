@@ -685,4 +685,8 @@
     <string name="update_failed">نوێکردنەوە سەرکەوتوو نەبوو. پەیوەندییەکەت بپشکنە و دووبارە هەوڵ بدەرەوە.</string>
     <string name="update_try_again">دووبارە هەوڵ بدەرەوە</string>
     <string name="link_method">شێوازی پەیوەندی</string>
+    <string name="auto_hotspot">خۆکارانە هۆتسپۆت چالاک بکە</string>
+    <string name="auto_hotspot_help">لە دەستپێکی داهاتووی FT لەم دۆخەدا ڕێکخستنەکانی هۆتسپۆت لەسەر تەلەفۆنی کراوە بۆ ماوەیەکی کورت دەکرێنەوە. دوای گەشت بە دەست بیکوژێنەوە.</string>
+    <string name="auto_hotspot_permission">خزمەتگوزاریی دەستڕاگەیشتنی هۆتسپۆت</string>
+    <string name="auto_hotspot_desc">لە دەستپێکی FT ئەم خزمەتگوزارییە شاشەی ڕێکخستنەکانی هۆتسپۆتی Android یان Oplus دەخوێنێتەوە و تەنها ئەگەر کوژابێتەوە دوگمەکەی لێ دەدات. ئاماژە بەکارناهێنێت و ناوەڕۆکی شاشە پاشەکەوت ناکات و ناینێرێت. پشتگیری لە ڕێکخستنی ڕووسی و ئینگلیزی دەکات.</string>
 </resources>

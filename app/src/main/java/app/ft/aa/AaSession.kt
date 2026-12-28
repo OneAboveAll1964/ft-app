@@ -151,7 +151,8 @@ class AaSession(
         }
     )
     private val navigation = AaNavigation()
-    private val music = AaMusic()
+    // Handle a skip on the protocol reader before accepting PCM for the new track.
+    private val music = AaMusic { CarAudioBus.onTrackChanged?.invoke() }
     private val mic = AaMicrophone { }
     private val microphoneInput = AaMicrophoneInput(::sendMicrophone, { mic.stopAsync() }, { DiagLog.i(tag, it) })
     private var microphoneGeneration = 0L

@@ -6,7 +6,7 @@ import app.ft.core.ProtoReader
 import java.util.concurrent.atomic.AtomicLong
 
 /** Decoder for AA's playback service, independent of the PCM audio channels. */
-class AaMusic {
+class AaMusic(private val onTrackChanged: () -> Unit = {}) {
     private var latest = MusicInfo()
 
     /** Clears cached playback state and returns an empty [MusicInfo]. */
@@ -58,7 +58,9 @@ class AaMusic {
             else -> return null
         }
         if (next == latest) return null
+        val previousId = latest.track?.id
         latest = next
+        if (previousId != null && next.track != null && next.track.id != previousId) onTrackChanged()
         return next
     }
 

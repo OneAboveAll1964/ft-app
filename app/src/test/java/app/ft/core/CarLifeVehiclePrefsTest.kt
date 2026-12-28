@@ -36,6 +36,17 @@ class CarLifeVehiclePrefsTest {
         }
     }
 
+    @Test fun successfulFrequencySurvivesUnknownChannelAndIsClearedOnForget() {
+        val p = Store().prefs
+        assertTrue(p.confirmCarLifeVehicle("AA", "Car", "BB", 0, 5785))
+        assertTrue(p.confirmCarLifeVehicle("AA", "Car", "BB", 0, 0))
+        assertFalse(p.confirmCarLifeVehicle("CC", "Other", "DD", 0, 5745))
+        assertEquals(5785, p.carLifeFrequencyMhz)
+        p.forgetCarLifeVehicle()
+        assertFalse(p.confirmCarLifeVehicle("AA", "Car", "BB", 0, 5785))
+        assertEquals(0, p.carLifeFrequencyMhz)
+    }
+
     @Test fun legacyBluetoothAddressRemainsAnUnconfirmedCandidate() {
         val store = Store()
         store.values["carBtAddress"] = "AA:BB:CC:DD:EE:FF"

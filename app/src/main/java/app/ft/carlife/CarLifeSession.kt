@@ -281,6 +281,8 @@ class CarLifeSession(
     /** Drives media channel idle timeout/close when no audio has been sent recently. */
     fun mediaIdle(): Boolean = media.idle()
 
+    fun trackChanged() = media.trackChanged()
+
     /** Whether the CarLife media audio channel is currently open on the head unit. */
     val musicOpen: Boolean get() = media.open
     /** Sample rate the car's music stream was opened at. */

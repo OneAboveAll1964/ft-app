@@ -650,6 +650,10 @@
     <string name="touch_probe_missing">Второе касание есть, но без координат</string>
     <string name="touch_probe_wait">Жду касания двумя пальцами</string>
     <string name="mode_hotspot_help">Подключите автомобиль к точке доступа телефона.</string>
+    <string name="auto_hotspot">Включать точку доступа автоматически</string>
+    <string name="auto_hotspot_help">При следующем запуске FT в этом режиме на разблокированном телефоне ненадолго откроются настройки точки доступа. После поездки выключите её вручную.</string>
+    <string name="auto_hotspot_permission">Спецвозможности для точки доступа</string>
+    <string name="auto_hotspot_desc">При запуске FT в режиме точки доступа служба читает экран настроек точки доступа Android или Oplus и нажимает переключатель, только если точка выключена. Служба не выполняет жесты, не сохраняет и не передаёт содержимое экрана. Поддерживаются настройки на русском и английском языках.</string>
     <string name="mode_direct_help">Телефон подключится через Bluetooth и Wi-Fi Direct.</string>
     <string name="mode_usb_help">Подключите телефон к автомобилю USB-кабелем.</string>
     <string name="step_enable_hotspot">Включите точку доступа</string>

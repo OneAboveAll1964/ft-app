@@ -18,6 +18,8 @@ class MediaStream(
     @Volatile var open = false
         private set
     @Volatile private var resetWanted = false
+    @Volatile private var trackChanged = false
+    private var stalled = false
     private var lastDataAt = 0L
     private var resetAt = Long.MIN_VALUE / 2
     /** Number of times this stream has been opened (diagnostic/test counter). */
@@ -32,6 +34,17 @@ class MediaStream(
     fun data(pcm: ByteArray) {
         if (pcm.isEmpty()) return
         if (resetWanted) applyReset()
+        if (trackChanged) {
+            trackChanged = false
+            // A stalled socket can subsequently drain seconds of old PCM into the
+            // receiver. Only bounce that stream at a track boundary, on the writer.
+            if (open && stalled) {
+                send(CarLifeProtocol.MEDIA_STOP, EMPTY)
+                converter = PcmRateConverter(SOURCE_RATE, rateHz)
+                send(CarLifeProtocol.MEDIA_INIT, init(rateHz))
+            }
+            stalled = false
+        }
         if (!open) {
             rateHz = rate()
             converter = PcmRateConverter(SOURCE_RATE, rateHz)
@@ -48,8 +61,13 @@ class MediaStream(
         }
         lastDataAt = clock()
         val out = converter.convert(pcm)
-        if (out.isNotEmpty()) send(CarLifeProtocol.MEDIA_DATA, out)
+        if (out.isNotEmpty()) {
+            send(CarLifeProtocol.MEDIA_DATA, out)
+            if (clock() - lastDataAt >= QUIET_MS) stalled = true
+        }
     }
+
+    fun trackChanged() { trackChanged = true }
 
     /** Closes the stream if a reset was requested or if no audio arrived for [QUIET_MS]. Returns true if closed. */
     fun idle(): Boolean {
@@ -73,6 +91,8 @@ class MediaStream(
     /** Clears local stream state after link disconnect without sending wire messages. */
     fun forget() {
         open = false
+        stalled = false
+        trackChanged = false
         resetWanted = false
         lastDataAt = 0L
         resetAt = Long.MIN_VALUE / 2
@@ -88,6 +108,7 @@ class MediaStream(
 
     /** Sends `MEDIA_PAUSE` and notifies the head unit that `MODULE_MUSIC` is inactive. */
     private fun close() {
+        stalled = false
         send(CarLifeProtocol.MEDIA_PAUSE, EMPTY)
         status(CarLifeProtocol.MODULE_MUSIC, 0)
         open = false

@@ -29,12 +29,14 @@ FT is an app by Shko Maghdid ([OneAboveAll1964](https://github.com/OneAboveAll19
 
 ## Accessibility services
 
-FT includes two optional accessibility services. FT explains each one and asks for your agreement before you turn it on, and you can turn either off at any time in Android's accessibility settings.
+FT includes three optional accessibility services. You can turn each one on or off separately in Android's accessibility settings.
 
 - **FT car touch.** When your phone screen or a phone app is shown on the car, this service turns taps and swipes on the car's touchscreen into gestures on your phone, and lets the car's buttons press Back, Home and Recent apps and open notifications. It can see which window is on screen so touches land in the right place. It is used only while your phone is shown on the car.
 - **FT — Android Auto server.** When you start Android Auto from FT, or just before FT connects to your car while **Start Android Auto first** is on (it is by default), this service opens Android Auto's settings, reads that screen to find "Start head unit server", selects it and returns to FT. It works only inside the Android Auto app, and for at most eight seconds each time.
 
-Neither service collects, stores or shares anything it sees, and nothing they see leaves your phone.
+- **Turn on hotspot automatically.** If you enable this service and the option for your car, FT opens Android or Oplus hotspot settings on an unlocked phone when CarLife starts in hotspot mode. For up to four seconds, it looks for a matching hotspot switch and taps it only if it is off. Android grants window content access to the service. FT limits the search to the expected settings package and does not inject gestures.
+
+These services do not store or share screen content they read. It stays on your phone.
 
 ## Anonymous usage statistics
 
